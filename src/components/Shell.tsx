@@ -173,31 +173,23 @@ export const Shell: React.FC<ShellProps> = ({
             {nextEvent ? (
               <button
                 type="button"
+                className="rail-upnext-card"
                 onClick={() => onChangeView('calendar')}
-                style={{
-                  marginTop: 7,
-                  width: '100%',
-                  padding: '8px 10px',
-                  border: '1px solid var(--rule-soft)',
-                  borderLeft: '3px solid var(--accent)',
-                  borderRadius: 'var(--radius)',
-                  background: 'var(--paper)',
-                }}
               >
                 <div className="font-mono tabular" style={{ fontSize: 10, color: 'var(--accent-ink)' }}>
-                  {nextEvent.startMin <= nowMin ? 'HAPPENING NOW' : formatMin(nextEvent.startMin)}
+                  {nextEvent.startMin <= nowMin ? 'Happening now' : formatMin(nextEvent.startMin)}
                 </div>
-                <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {nextEvent.title}
                 </div>
                 {nextEvent.location && (
-                  <div className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)', marginTop: 1 }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginTop: 1 }}>
                     {nextEvent.location}
                   </div>
                 )}
               </button>
             ) : (
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 8, fontFamily: 'var(--font-display)', fontStyle: 'italic' }}>
                 Evening is clear.
               </div>
             )}

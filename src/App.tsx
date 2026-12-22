@@ -296,7 +296,7 @@ export const App: React.FC = () => {
           tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)),
         }))
       );
-    }, 640);
+    }, 780);
   };
 
   const handleScheduleTask = (task: TaskItem) => {

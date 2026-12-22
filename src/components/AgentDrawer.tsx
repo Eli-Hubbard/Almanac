@@ -133,14 +133,15 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
               style={{
                 alignSelf: msg.role === 'user' ? 'flex-end' : 'stretch',
                 maxWidth: msg.role === 'user' ? '85%' : '100%',
-                border: msg.role === 'user' ? '1px solid var(--ink)' : '1px solid var(--rule-soft)',
-                borderLeft: msg.role === 'agent' ? '3px solid var(--accent)' : '1px solid var(--ink)',
+                borderRadius: 'var(--radius)',
+                borderLeft: msg.role === 'agent' ? '3px solid var(--accent)' : 'none',
                 background: msg.role === 'user' ? 'var(--ink)' : 'var(--paper-tint)',
                 color: msg.role === 'user' ? 'var(--paper)' : 'var(--ink)',
-                padding: '11px 13px',
+                padding: '13px 15px',
                 fontSize: 13.5,
-                lineHeight: 1.5,
+                lineHeight: 1.55,
                 whiteSpace: 'pre-wrap',
+                animation: 'paneEnter 420ms var(--ease-lux) both',
               }}
             >
               {msg.text}

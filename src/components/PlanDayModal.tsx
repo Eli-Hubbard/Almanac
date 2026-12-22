@@ -132,7 +132,7 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
             </div>
 
             {/* Lunch */}
-            <div style={{ border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)', padding: '14px 15px', background: 'var(--paper-elevated)' }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '15px 16px', background: 'var(--paper-tint)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: skipLunch ? 0 : 10 }}>
                 <span style={{ fontWeight: 600, fontSize: 14 }}>When do you want lunch?</span>
                 <button
@@ -184,7 +184,7 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
             </div>
 
             {/* Dinner */}
-            <div style={{ border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)', padding: '14px 15px', background: 'var(--paper-elevated)' }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '15px 16px', background: 'var(--paper-tint)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: skipDinner ? 0 : 10 }}>
                 <span style={{ fontWeight: 600, fontSize: 14 }}>When do you want dinner?</span>
                 <button

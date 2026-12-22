@@ -332,10 +332,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
               {/* Postmaster Summary Box */}
               <div
                 style={{
-                  border: '1px solid var(--rule)',
+                  borderRadius: 'var(--radius)',
                   background: selected.needsReply ? 'var(--accent-wash)' : 'var(--paper-tint)',
-                  padding: '16px 18px',
-                  marginBottom: 24,
+                  padding: '18px 20px',
+                  marginBottom: 26,
                 }}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
@@ -444,9 +444,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 <div
                   style={{
                     marginTop: 24,
-                    border: '1px solid var(--rule)',
-                    padding: '16px 18px',
-                    background: 'var(--paper)',
+                    borderRadius: 'var(--radius)',
+                    padding: '18px 20px',
+                    background: 'var(--paper-card)',
+                    boxShadow: 'var(--shadow-soft)',
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>

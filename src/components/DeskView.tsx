@@ -388,19 +388,21 @@ export const DeskView: React.FC<DeskViewProps> = ({
                           gridTemplateColumns: '68px 1fr',
                           gap: 12,
                           alignItems: 'center',
-                          padding: '9px 10px',
-                          border: '1px dotted var(--rule-soft)',
+                          padding: '10px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--paper-tint)',
                           color: 'var(--ink-muted)',
+                          transition: 'background-color 280ms var(--ease-lux)',
                         }}
                       >
                         <span className="font-mono tabular" style={{ fontSize: 11 }}>
                           {formatMin(item.startMin, true)}
                         </span>
-                        <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                        <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13 }}>
                           <span style={{ fontFamily: 'var(--font-display)', fontStyle: 'italic' }}>
                             Open · {formatDuration(item.durationMin)}
                           </span>
-                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}>
+                          <span style={{ fontSize: 11.5, color: 'var(--accent-ink)', fontWeight: 500 }}>
                             + Fill
                           </span>
                         </span>
