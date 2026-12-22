@@ -208,21 +208,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div style={{ display: 'inline-flex', border: '1px solid var(--rule)' }}>
+          <div className="seg-group">
             {(['day', 'week', 'agenda'] as CalMode[]).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setMode(m)}
-                style={{
-                  padding: '6px 11px',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 11,
-                  textTransform: 'uppercase',
-                  background: mode === m ? 'var(--ink)' : 'var(--paper)',
-                  color: mode === m ? 'var(--paper)' : 'var(--ink)',
-                  borderRight: m !== 'agenda' ? '1px solid var(--rule)' : 'none',
-                }}
+                className={`seg-btn ${mode === m ? 'active' : ''}`}
+                style={{ textTransform: 'capitalize' }}
               >
                 {m}
               </button>
@@ -632,12 +625,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     })
                   }
                   style={{
-                    border: '1px dotted var(--rule-soft)',
-                    padding: '7px 9px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--paper-card)',
+                    boxShadow: 'var(--shadow-soft)',
+                    padding: '9px 11px',
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    fontSize: 12,
+                    fontSize: 12.5,
+                    transition: 'transform 260ms var(--ease-lux)',
                   }}
                 >
                   <span className="font-mono tabular">
@@ -665,10 +661,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 onDragStart={() => setDragTaskId(t.id)}
                 onDragEnd={() => setDragTaskId(null)}
                 style={{
-                  border: '1px solid var(--rule-soft)',
-                  padding: '8px 10px',
-                  background: 'var(--paper)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '10px 12px',
+                  background: 'var(--paper-card)',
+                  boxShadow: 'var(--shadow-soft)',
                   cursor: 'grab',
+                  transition: 'transform 260ms var(--ease-lux)',
                 }}
               >
                 <div style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>{t.title}</div>

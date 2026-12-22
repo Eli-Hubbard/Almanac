@@ -342,7 +342,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'agents' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div style={{ border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
               <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 6 }}>
                 Postmaster Reply Notifications
               </div>
@@ -363,7 +363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            <div style={{ border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)', padding: '14px 16px' }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
               <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 6 }}>
                 Optional Live Model Key (Gemini)
               </div>

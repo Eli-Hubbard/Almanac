@@ -202,8 +202,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
         }}
         style={{
           marginTop: 18,
-          padding: '16px 18px',
-          border: `1px dashed ${dragActive ? 'var(--accent)' : 'var(--rule-soft)'}`,
+          padding: '18px 20px',
+          border: `1px dashed ${dragActive ? 'var(--accent)' : 'transparent'}`,
           borderRadius: 'var(--radius)',
           background: dragActive ? 'var(--accent-wash)' : 'var(--paper-tint)',
           display: 'flex',
@@ -211,7 +211,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
           alignItems: 'center',
           gap: 12,
           flexWrap: 'wrap',
-          transition: 'border-color 150ms var(--ease), background-color 150ms var(--ease)',
+          transition: 'border-color 300ms var(--ease-lux), background-color 300ms var(--ease-lux)',
         }}
       >
         <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
@@ -387,10 +387,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
                             whiteSpace: 'pre-wrap',
                             fontSize: 12.5,
                             lineHeight: 1.6,
-                            padding: 14,
-                            background: 'var(--paper)',
-                            border: '1px solid var(--rule-soft)',
-                            borderRadius: 'var(--radius)',
+                            padding: 16,
+                            background: 'var(--paper-tint)',
+                            borderRadius: 'var(--radius-sm)',
                             maxHeight: 240,
                             overflowY: 'auto',
                             margin: 0,
