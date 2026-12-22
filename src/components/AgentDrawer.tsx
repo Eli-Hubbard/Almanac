@@ -1,0 +1,255 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AgentId, AgentMessage, ProposedBlock, TaskPriority } from '../types';
+import { formatDateShort, formatMinShort } from '../lib/date';
+import { IconSend, IconX } from './Icons';
+
+interface AgentDrawerProps {
+  open: boolean;
+  activeAgent: AgentId;
+  onSelectAgent: (agent: AgentId) => void;
+  onClose: () => void;
+  messages: AgentMessage[];
+  busy: boolean;
+  hasLiveKey: boolean;
+  onSendMessage: (agent: AgentId, text: string) => void;
+  onApplyBlocks: (msgId: string, blocks: ProposedBlock[]) => void;
+  onAddSuggestedTasks: (
+    msgId: string,
+    tasks: Array<{ title: string; courseId?: string; dueDate: string | null; estMinutes: number; priority: TaskPriority }>
+  ) => void;
+  onOpenEmail: (emailId: string) => void;
+}
+
+const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string[] }> = {
+  inbox: {
+    label: 'Inbox Clerk',
+    desc: 'Summarizes threads, flags replies, drafts answers.',
+    prompts: [
+      'What emails need a reply?',
+      'Summarize my inbox',
+      'Anything from Bio?',
+      'Draft a reply to Marcus',
+    ],
+  },
+  calendar: {
+    label: 'Time Architect',
+    desc: 'Schedules clubs & events, protects free time, fits homework.',
+    prompts: [
+      'Plan my homework today and protect 2 hours free tonight',
+      'Add debate club Wed 5:30 to 7:00 PM at Halloran 202',
+      'Where am I free tomorrow?',
+    ],
+  },
+  course: {
+    label: 'Course Clerk',
+    desc: 'Turns raw syllabus notes or homework lists into dated tasks.',
+    prompts: [
+      'Read ch 14 for HIST by tomorrow 45m\nSubmit lab sheet Friday 30m !high',
+      'Finish Calc study guide due Thursday 90m !high',
+    ],
+  },
+};
+
+export const AgentDrawer: React.FC<AgentDrawerProps> = ({
+  open,
+  activeAgent,
+  onSelectAgent,
+  onClose,
+  messages,
+  busy,
+  hasLiveKey,
+  onSendMessage,
+  onApplyBlocks,
+  onAddSuggestedTasks,
+  onOpenEmail,
+}) => {
+  const [input, setInput] = useState('');
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const thread = messages.filter((m) => m.agent === activeAgent);
+
+  useEffect(() => {
+    if (open) endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [open, thread.length, activeAgent]);
+
+  if (!open) return null;
+
+  const meta = AGENT_META[activeAgent];
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!input.trim() || busy) return;
+    onSendMessage(activeAgent, input.trim());
+    setInput('');
+  };
+
+  return (
+    <div className="backdrop backdrop-right" onClick={onClose}>
+      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()} aria-label="Assistants">
+        {/* Header */}
+        <div
+          style={{
+            padding: '18px 20px 14px',
+            borderBottom: '1px solid var(--rule)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 4 }}>
+              {hasLiveKey ? 'Live AI + Local Rules' : 'On-device Assistant'}
+            </div>
+            <h2 className="display-sm">{meta.label}</h2>
+            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>{meta.desc}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close drawer" style={{ padding: 4 }}>
+            <IconX size={18} />
+          </button>
+        </div>
+
+        {/* Agent Switcher */}
+        <div className="tab-strip">
+          {(['inbox', 'calendar', 'course'] as AgentId[]).map((id) => (
+            <button
+              key={id}
+              type="button"
+              className={`tab-btn ${activeAgent === id ? 'active' : ''}`}
+              onClick={() => onSelectAgent(id)}
+              style={{ flex: 1, justifyContent: 'center' }}
+            >
+              {AGENT_META[id].label}
+            </button>
+          ))}
+        </div>
+
+        {/* Thread */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {thread.map((msg) => (
+            <div
+              key={msg.id}
+              style={{
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'stretch',
+                maxWidth: msg.role === 'user' ? '85%' : '100%',
+                border: msg.role === 'user' ? '1px solid var(--ink)' : '1px solid var(--rule-soft)',
+                borderLeft: msg.role === 'agent' ? '3px solid var(--accent)' : '1px solid var(--ink)',
+                background: msg.role === 'user' ? 'var(--ink)' : 'var(--paper-tint)',
+                color: msg.role === 'user' ? 'var(--paper)' : 'var(--ink)',
+                padding: '11px 13px',
+                fontSize: 13.5,
+                lineHeight: 1.5,
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {msg.text}
+
+              {msg.proposedBlocks && msg.proposedBlocks.length > 0 && (
+                <div style={{ marginTop: 12, borderTop: '1px solid var(--rule-soft)', paddingTop: 10 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 10 }}>
+                    {msg.proposedBlocks.map((b) => (
+                      <div
+                        key={b.id}
+                        style={{
+                          background: 'var(--paper)',
+                          border: '1px solid var(--rule-soft)',
+                          padding: '6px 9px',
+                          fontSize: 12,
+                        }}
+                      >
+                        <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}>
+                          {formatDateShort(b.date)} · {formatMinShort(b.startMin)}–{formatMinShort(b.endMin)}
+                        </span>
+                        <div style={{ fontWeight: 600 }}>{b.title}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${msg.applied ? 'btn-soft' : 'btn-primary'}`}
+                    disabled={msg.applied}
+                    onClick={() => onApplyBlocks(msg.id, msg.proposedBlocks!)}
+                  >
+                    {msg.applied
+                      ? 'Applied to calendar'
+                      : `Apply ${msg.proposedBlocks.length} block${msg.proposedBlocks.length === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              )}
+
+              {msg.suggestedTasks && msg.suggestedTasks.length > 0 && (
+                <div style={{ marginTop: 12, borderTop: '1px solid var(--rule-soft)', paddingTop: 10 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${msg.applied ? 'btn-soft' : 'btn-primary'}`}
+                    disabled={msg.applied}
+                    onClick={() => onAddSuggestedTasks(msg.id, msg.suggestedTasks!)}
+                  >
+                    {msg.applied
+                      ? 'Added to tasks'
+                      : `Add ${msg.suggestedTasks.length} task${msg.suggestedTasks.length === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              )}
+
+              {msg.emailAction && (
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => {
+                      onOpenEmail(msg.emailAction!.emailId);
+                      onClose();
+                    }}
+                  >
+                    {msg.emailAction.label}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+          {busy && (
+            <div className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              Thinking…
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        {/* Starter chips + input */}
+        <div style={{ borderTop: '1px solid var(--rule)', padding: '12px 16px calc(16px + env(safe-area-inset-bottom))', background: 'var(--paper)' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+            {meta.prompts.map((p) => (
+              <button
+                key={p}
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={() => onSendMessage(activeAgent, p)}
+                style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}
+              >
+                {p.replace(/\n/g, ' · ').slice(0, 42)}
+              </button>
+            ))}
+          </div>
+          <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8 }}>
+            <input
+              className="field-input"
+              placeholder={
+                activeAgent === 'inbox'
+                  ? 'Ask about emails or request a draft...'
+                  : activeAgent === 'calendar'
+                  ? 'Add an event or plan homework...'
+                  : 'Paste tasks or syllabus lines...'
+              }
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!input.trim() || busy} aria-label="Send">
+              <IconSend size={15} />
+            </button>
+          </form>
+        </div>
+      </aside>
+    </div>
+  );
+};

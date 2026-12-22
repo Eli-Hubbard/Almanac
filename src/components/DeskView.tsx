@@ -1,0 +1,571 @@
+import React, { useState } from 'react';
+import {
+  AgentId,
+  CalendarEvent,
+  ClassFile,
+  Course,
+  EmailMessage,
+  NoteItem,
+  SchedulePreferences,
+  TaskItem,
+  ViewId,
+} from '../types';
+import {
+  diffDays,
+  formatDateHeading,
+  formatDuration,
+  formatMin,
+  formatRelativeDay,
+  nowMinutes,
+  todayKey,
+} from '../lib/date';
+import { eventsOnDate, findOpenGaps, totalOpenMinutes } from '../agents/calendarAgent';
+import { IconArrowRight, IconCheck, IconDownload, IconPlus } from './Icons';
+
+interface DeskViewProps {
+  studentName: string;
+  termLabel: string;
+  courses: Course[];
+  events: CalendarEvent[];
+  emails: EmailMessage[];
+  tasks: TaskItem[];
+  notes: NoteItem[];
+  files: ClassFile[];
+  prefs: SchedulePreferences;
+  onNavigate: (view: ViewId) => void;
+  onOpenEmail: (emailId: string) => void;
+  onArchiveEmail: (emailId: string) => void;
+  onToggleTask: (taskId: string) => void;
+  onQuickAddTask: (text: string) => void;
+  onScheduleTask: (task: TaskItem) => void;
+  onOpenEventModal: (preset?: Partial<CalendarEvent>) => void;
+  onOpenNote: (noteId: string) => void;
+  onDownloadFile: (file: ClassFile) => void;
+  onOpenAgent: (agent: AgentId, prompt?: string) => void;
+}
+
+export const DeskView: React.FC<DeskViewProps> = ({
+  courses,
+  events,
+  emails,
+  tasks,
+  notes,
+  files,
+  prefs,
+  onNavigate,
+  onOpenEmail,
+  onArchiveEmail,
+  onToggleTask,
+  onQuickAddTask,
+  onScheduleTask,
+  onOpenEventModal,
+  onOpenNote,
+  onDownloadFile,
+  onOpenAgent,
+}) => {
+  const [quickTask, setQuickTask] = useState('');
+  const today = todayKey();
+  const nowMin = nowMinutes();
+
+  const courseById = (id?: string) => courses.find((c) => c.id === id);
+
+  const replyEmails = emails
+    .filter((e) => !e.done && e.needsReply)
+    .sort((a, b) => (b.urgencyScore ?? 0) - (a.urgencyScore ?? 0));
+
+  const openTasks = tasks
+    .filter((t) => t.status !== 'done')
+    .sort((a, b) => {
+      const ad = a.dueDate ? diffDays(today, a.dueDate) : 999;
+      const bd = b.dueDate ? diffDays(today, b.dueDate) : 999;
+      if (ad !== bd) return ad - bd;
+      const pw = { high: 0, normal: 1, low: 2 };
+      return pw[a.priority] - pw[b.priority];
+    });
+
+  const dueSoonTasks = openTasks.filter((t) => !t.dueDate || diffDays(today, t.dueDate) <= 3).slice(0, 6);
+  const dueTodayCount = openTasks.filter((t) => t.dueDate && diffDays(today, t.dueDate) <= 0).length;
+
+  const todayEvents = eventsOnDate(events, today);
+  const gaps = findOpenGaps(events, today, prefs, { respectCurrentTime: true, minGapMin: 30 });
+  const openMinToday = totalOpenMinutes(events, today, prefs, true);
+
+  // Merge today's events & notable open gaps chronologically
+  type TimelineItem =
+    | { kind: 'event'; event: CalendarEvent; sortMin: number }
+    | { kind: 'gap'; startMin: number; endMin: number; durationMin: number; sortMin: number };
+
+  const timelineItems: TimelineItem[] = [
+    ...todayEvents.map((event) => ({ kind: 'event' as const, event, sortMin: event.startMin })),
+    ...gaps
+      .filter((g) => g.durationMin >= 45)
+      .slice(0, 3)
+      .map((g) => ({
+        kind: 'gap' as const,
+        startMin: g.startMin,
+        endMin: g.endMin,
+        durationMin: g.durationMin,
+        sortMin: g.startMin,
+      })),
+  ].sort((a, b) => a.sortMin - b.sortMin);
+
+  const pinnedFiles = files.filter((f) => f.pinned).slice(0, 3);
+  const recentNotes = [...notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 2);
+
+  const headlineSummary = [
+    replyEmails.length === 0
+      ? 'No emails waiting on you.'
+      : `${replyEmails.length} email${replyEmails.length === 1 ? '' : 's'} want a reply.`,
+    dueTodayCount > 0 ? `${dueTodayCount} task${dueTodayCount === 1 ? '' : 's'} due today.` : `${openTasks.length} tasks on your list.`,
+    openMinToday > 0 ? `${formatDuration(openMinToday)} open today.` : 'Calendar is packed.',
+  ].join(' ');
+
+  const handleTaskSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickTask.trim()) return;
+    onQuickAddTask(quickTask.trim());
+    setQuickTask('');
+  };
+
+  return (
+    <div className="page-pad">
+      {/* Masthead */}
+      <header className="desk-masthead">
+        <div>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>
+            Desk · Today
+          </div>
+          <h1 className="display-lg">{formatDateHeading(today)}</h1>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
+          <p style={{ fontSize: 15.5, color: 'var(--ink-muted)', maxWidth: '46ch', lineHeight: 1.5 }}>
+            {headlineSummary}
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onOpenAgent('calendar', 'Plan my homework today and protect 90 minutes free tonight')}
+            >
+              Plan my day
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onOpenEventModal({ date: today })}>
+              <IconPlus size={13} />
+              New event
+            </button>
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenAgent('inbox')}>
+              Check inbox
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Asymmetric Two-Column Editorial Grid */}
+      <div className="desk-grid">
+        {/* LEFT: Inbox Digest + Priority Tasks */}
+        <section className="desk-col-left">
+          {/* Inbox needing reply */}
+          <div style={{ marginBottom: 38 }}>
+            <div className="section-label">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {replyEmails.length > 0 && <span className="dot-accent" />}
+                <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                  Inbox · Needs Reply
+                </span>
+                <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {replyEmails.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="font-mono"
+                style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => onNavigate('inbox')}
+              >
+                Open inbox <IconArrowRight size={12} />
+              </button>
+            </div>
+
+            {replyEmails.length === 0 ? (
+              <div style={{ padding: '22px 0', color: 'var(--ink-muted)', fontSize: 14 }}>
+                Nothing waiting on a reply. Check class updates whenever you have a minute.
+              </div>
+            ) : (
+              <div>
+                {replyEmails.slice(0, 3).map((em) => {
+                  const course = courseById(em.courseId);
+                  return (
+                    <article key={em.id} className="ledger-row" style={{ flexDirection: 'column', gap: 6 }}>
+                      <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span style={{ fontWeight: 600, fontSize: 14.5 }}>{em.from}</span>
+                          {course && <span className="tag">{course.code}</span>}
+                        </div>
+                        <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}>
+                          {em.detectedDue ? `BY ${formatRelativeDay(em.detectedDue).toUpperCase()}` : 'REPLY'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenEmail(em.id)}
+                        style={{ fontFamily: 'var(--font-display)', fontSize: 18, lineHeight: 1.25, letterSpacing: '-0.01em' }}
+                      >
+                        {em.subject}
+                      </button>
+
+                      <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.48, maxWidth: '62ch' }}>
+                        {em.summary}
+                      </p>
+
+                      <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                        <button type="button" className="btn btn-xs btn-primary" onClick={() => onOpenEmail(em.id)}>
+                          Reply
+                        </button>
+                        <button type="button" className="btn btn-xs btn-soft" onClick={() => onArchiveEmail(em.id)}>
+                          Done
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Priority Tasks */}
+          <div>
+            <div className="section-label">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                  Tasks · Next 72 Hours
+                </span>
+                <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {openTasks.length} open
+                </span>
+              </div>
+              <button
+                type="button"
+                className="font-mono"
+                style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => onNavigate('tasks')}
+              >
+                All tasks <IconArrowRight size={12} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleTaskSubmit}
+              style={{
+                display: 'flex',
+                gap: 8,
+                padding: '12px 0',
+                borderBottom: '1px solid var(--rule-soft)',
+              }}
+            >
+              <input
+                type="text"
+                className="field-input"
+                style={{ border: 'none', background: 'transparent', padding: '4px 0', fontSize: 14 }}
+                placeholder='Add a task — e.g. "Finish Bio summary due thu 45m !high"'
+                value={quickTask}
+                onChange={(e) => setQuickTask(e.target.value)}
+              />
+              <button type="submit" className="btn btn-xs" disabled={!quickTask.trim()}>
+                Add
+              </button>
+            </form>
+
+            {dueSoonTasks.length === 0 ? (
+              <div style={{ padding: '22px 0', color: 'var(--ink-muted)', fontSize: 14 }}>
+                Clear for the next three days. Enjoy the breathing room.
+              </div>
+            ) : (
+              <div>
+                {dueSoonTasks.map((task) => {
+                  const course = courseById(task.courseId);
+                  const days = task.dueDate ? diffDays(today, task.dueDate) : null;
+                  const urgent = days !== null && days <= 0;
+                  return (
+                    <div key={task.id} className="ledger-row" style={{ alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="check-box"
+                        onClick={() => onToggleTask(task.id)}
+                        aria-label={`Mark "${task.title}" complete`}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 500, lineHeight: 1.35 }}>{task.title}</div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                          {course && <span className="tag">{course.code}</span>}
+                          <span
+                            className="font-mono"
+                            style={{
+                              fontSize: 11,
+                              color: urgent ? 'var(--accent-ink)' : 'var(--ink-muted)',
+                              fontWeight: urgent ? 600 : 400,
+                            }}
+                          >
+                            {formatRelativeDay(task.dueDate)}
+                          </span>
+                          <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-faint)' }}>
+                            {task.estMinutes}m
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-soft hide-mobile"
+                        onClick={() => onScheduleTask(task)}
+                        title="Find an open time block for this task"
+                      >
+                        Block time
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* RIGHT: Today's Schedule Sheet + Notes & Files */}
+        <section className="desk-col-right">
+          <div style={{ marginBottom: 34 }}>
+            <div className="section-label">
+              <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                Schedule · Day Sheet
+              </span>
+              <button
+                type="button"
+                className="font-mono"
+                style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => onNavigate('calendar')}
+              >
+                Full calendar <IconArrowRight size={12} />
+              </button>
+            </div>
+
+            {timelineItems.length === 0 ? (
+              <div style={{ padding: '22px 0', color: 'var(--ink-muted)', fontSize: 14 }}>
+                Nothing on the calendar today. Add a class, club, or rest block.
+              </div>
+            ) : (
+              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {timelineItems.map((item, idx) => {
+                  if (item.kind === 'gap') {
+                    return (
+                      <button
+                        key={`gap_${idx}`}
+                        type="button"
+                        onClick={() =>
+                          onOpenEventModal({
+                            date: today,
+                            startMin: item.startMin,
+                            endMin: Math.min(item.endMin, item.startMin + 60),
+                            category: 'study',
+                          })
+                        }
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '68px 1fr',
+                          gap: 12,
+                          alignItems: 'center',
+                          padding: '9px 10px',
+                          border: '1px dotted var(--rule-soft)',
+                          color: 'var(--ink-muted)',
+                        }}
+                      >
+                        <span className="font-mono tabular" style={{ fontSize: 11 }}>
+                          {formatMin(item.startMin, true)}
+                        </span>
+                        <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                          <span style={{ fontFamily: 'var(--font-display)', fontStyle: 'italic' }}>
+                            Open · {formatDuration(item.durationMin)}
+                          </span>
+                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}>
+                            + Fill
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  const ev = item.event;
+                  const isPast = ev.endMin < nowMin;
+                  const isNow = ev.startMin <= nowMin && nowMin < ev.endMin;
+                  const cls =
+                    ev.category === 'class'
+                      ? 'ev-class'
+                      : ev.category === 'extracurricular'
+                      ? 'ev-extracurricular'
+                      : ev.category === 'study'
+                      ? 'ev-study'
+                      : ev.category === 'free'
+                      ? 'ev-free'
+                      : ev.category === 'exam'
+                      ? 'ev-exam'
+                      : 'ev-personal';
+
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => onOpenEventModal(ev)}
+                      className={cls}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '68px 1fr',
+                        gap: 12,
+                        alignItems: 'start',
+                        padding: '10px 12px',
+                        opacity: isPast ? 0.56 : 1,
+                        position: 'relative',
+                      }}
+                    >
+                      <span className="font-mono tabular" style={{ fontSize: 11.5, paddingTop: 2 }}>
+                        {formatMin(ev.startMin, true)}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 600, fontSize: 13.5, lineHeight: 1.25 }}>
+                            {ev.title}
+                          </span>
+                          {isNow && <span className="tag tag-solid-accent">NOW</span>}
+                        </div>
+                        <div
+                          className="font-mono"
+                          style={{
+                            fontSize: 10.5,
+                            marginTop: 3,
+                            opacity: ev.category === 'exam' ? 0.85 : 0.72,
+                          }}
+                        >
+                          {formatMin(ev.startMin)}–{formatMin(ev.endMin)}
+                          {ev.location ? ` · ${ev.location}` : ''}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 14, fontSize: 10.5 }} className="font-mono">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
+                <span style={{ width: 10, height: 10, background: 'var(--paper-tint)', borderLeft: '3px solid var(--ink)', display: 'inline-block' }} />
+                Class
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
+                <span style={{ width: 10, height: 10, border: '1px dashed var(--ink)', display: 'inline-block' }} />
+                Club/Sport
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
+                <span style={{ width: 10, height: 10, background: 'var(--accent-wash)', borderLeft: '3px solid var(--accent)', display: 'inline-block' }} />
+                Study
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
+                <span style={{ width: 10, height: 10, border: '1px dotted var(--ink-faint)', display: 'inline-block' }} />
+                Free
+              </span>
+            </div>
+          </div>
+
+          {/* Pinned Class Downloads */}
+          <div style={{ marginBottom: 30 }}>
+            <div className="section-label">
+              <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                Class Downloads · Pinned
+              </span>
+              <button
+                type="button"
+                className="font-mono"
+                style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => onNavigate('files')}
+              >
+                All files <IconArrowRight size={12} />
+              </button>
+            </div>
+            <div>
+              {pinnedFiles.map((f) => {
+                const c = courseById(f.courseId);
+                return (
+                  <div key={f.id} className="ledger-row" style={{ alignItems: 'center' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {f.name}
+                      </div>
+                      <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        {c ? c.code : 'General'} · {f.kind.replace('_', ' ')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-soft"
+                      onClick={() => onDownloadFile(f)}
+                      aria-label={`Download ${f.name}`}
+                    >
+                      <IconDownload size={12} />
+                      Save
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Recent Notes */}
+          <div>
+            <div className="section-label">
+              <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                Notes · Recent
+              </span>
+              <button
+                type="button"
+                className="font-mono"
+                style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => onNavigate('notes')}
+              >
+                All notes <IconArrowRight size={12} />
+              </button>
+            </div>
+            <div>
+              {recentNotes.map((n) => {
+                const c = courseById(n.courseId);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    className="ledger-row"
+                    style={{ width: '100%', flexDirection: 'column', gap: 3 }}
+                    onClick={() => onOpenNote(n.id)}
+                  >
+                    <span className="font-display" style={{ fontSize: 17, fontWeight: 500 }}>
+                      {n.title}
+                    </span>
+                    <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                      {c ? c.code : 'General'} · {n.tags.slice(0, 2).join(', ') || 'note'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Subtle Sprint Marker */}
+          <div style={{ marginTop: 26, paddingTop: 14, borderTop: '1px solid var(--rule-soft)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5 }} className="font-mono">
+            <span style={{ color: 'var(--ink-muted)' }}>
+              {tasks.filter((t) => t.status === 'done').length} of {tasks.length} tasks done
+            </span>
+            <span style={{ color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <IconCheck size={12} />
+              {openMinToday >= prefs.dailyFreeTargetMin ? 'Free time looks good' : 'Tight day — protect rest'}
+            </span>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

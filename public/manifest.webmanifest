@@ -1,0 +1,18 @@
+{
+  "name": "Almanac — Student Desk",
+  "short_name": "Almanac",
+  "description": "Calendar, inbox triage, tasks, notes, and class downloads for school.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F9F8F6",
+  "theme_color": "#F9F8F6",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,550 @@
+import { AlmanacState, CalendarEvent, ClassFile, Course, EmailMessage, NoteItem, TaskItem } from '../types';
+import { addDays, dayOfWeekFromKey, todayKey, uid } from '../lib/date';
+import { analyzeInbox } from '../agents/inboxAgent';
+
+export function buildSeedState(): AlmanacState {
+  const today = todayKey();
+  const tomorrow = addDays(today, 1);
+  const plus2 = addDays(today, 2);
+  const plus3 = addDays(today, 3);
+  const plus4 = addDays(today, 4);
+  const minus1 = addDays(today, -1);
+
+  const courses: Course[] = [
+    {
+      id: 'c_calc',
+      code: 'CALC 240',
+      name: 'Multivariable Calculus',
+      instructor: 'Dr. Henrik Lindholm',
+      room: 'Science 214',
+      days: [1, 3, 5],
+      startMin: 570, // 9:30 AM
+      endMin: 635, // 10:35 AM
+    },
+    {
+      id: 'c_hist',
+      code: 'HIST 212',
+      name: 'Modern European History',
+      instructor: 'Prof. Nadia Okafor',
+      room: 'Halloran 108',
+      days: [2, 4],
+      startMin: 660, // 11:00 AM
+      endMin: 735, // 12:15 PM
+    },
+    {
+      id: 'c_bio',
+      code: 'BIO 180',
+      name: 'Cell Biology & Lab',
+      instructor: 'Dr. Priya Patel',
+      room: 'Life Sci 302',
+      days: [1, 3],
+      startMin: 810, // 1:30 PM
+      endMin: 900, // 3:00 PM
+    },
+    {
+      id: 'c_eng',
+      code: 'ENG 155',
+      name: 'Rhetoric & Essay Craft',
+      instructor: 'Prof. Sam Gallagher',
+      room: 'Bates 12',
+      days: [2, 4],
+      startMin: 840, // 2:00 PM
+      endMin: 915, // 3:15 PM
+    },
+    {
+      id: 'c_cs',
+      code: 'CS 104',
+      name: 'Data Structures',
+      instructor: 'Dr. Mei-Ling Zhou',
+      room: 'Eng Hall 110',
+      days: [1, 3, 5],
+      startMin: 690, // 11:30 AM
+      endMin: 740, // 12:20 PM
+    },
+  ];
+
+  // Expand recurring course meetings across -3..+10 days
+  const events: CalendarEvent[] = [];
+  for (let offset = -2; offset <= 10; offset++) {
+    const dk = addDays(today, offset);
+    const wd = dayOfWeekFromKey(dk);
+    for (const c of courses) {
+      if (c.days.includes(wd)) {
+        // Avoid duplicating the regular Calc lecture on the Quiz day (plus3)
+        if (c.id === 'c_calc' && dk === plus3) continue;
+        events.push({
+          id: `ev_${c.id}_${dk}`,
+          title: `${c.code} · ${c.name}`,
+          date: dk,
+          startMin: c.startMin,
+          endMin: c.endMin,
+          category: 'class',
+          courseId: c.id,
+          location: c.room,
+          source: 'recurring',
+        });
+      }
+    }
+    // Extracurricular: Cross-country / Track on Mon/Wed/Fri 4:00-5:30 PM, Robotics Tue/Thu 4:00-5:15 PM
+    if ([1, 3, 5].includes(wd)) {
+      events.push({
+        id: `ev_track_${dk}`,
+        title: 'Intramural Track Practice',
+        date: dk,
+        startMin: 960,
+        endMin: 1050,
+        category: 'extracurricular',
+        location: 'West Fieldhouse',
+        source: 'recurring',
+      });
+    }
+    if ([2, 4].includes(wd)) {
+      events.push({
+        id: `ev_robotics_${dk}`,
+        title: 'Robotics Club Build',
+        date: dk,
+        startMin: 960,
+        endMin: 1035,
+        category: 'extracurricular',
+        location: 'Maker Lab B04',
+        source: 'recurring',
+      });
+    }
+  }
+
+  // Add concrete study blocks, office hours, and upcoming exam
+  events.push(
+    {
+      id: 'ev_today_lab_prep',
+      title: 'BIO 180 · Prep microscopy slides',
+      date: today,
+      startMin: 585,
+      endMin: 635,
+      category: 'study',
+      courseId: 'c_bio',
+      location: 'Library 3F Quiet',
+      source: 'agent',
+    },
+    {
+      id: 'ev_today_free',
+      title: 'Free time · Walk & dinner',
+      date: today,
+      startMin: 1170,
+      endMin: 1260,
+      category: 'free',
+      notes: 'Phone on silent.',
+      source: 'manual',
+    },
+    {
+      id: 'ev_tom_oh',
+      title: 'CALC 240 · Office Hours',
+      date: tomorrow,
+      startMin: 810,
+      endMin: 855,
+      category: 'personal',
+      courseId: 'c_calc',
+      location: 'Science 220',
+      source: 'manual',
+    },
+    {
+      id: 'ev_exam_calc',
+      title: 'CALC 240 · Problem Set 8 & Quiz',
+      date: plus3,
+      startMin: 570,
+      endMin: 645,
+      category: 'exam',
+      courseId: 'c_calc',
+      location: 'Science 214',
+      notes: 'Stokes’ Theorem & line integrals. Bring formula card.',
+      source: 'manual',
+    }
+  );
+
+  const now = Date.now();
+  const hoursAgo = (h: number) => new Date(now - h * 3600000).toISOString();
+
+  const rawEmails: EmailMessage[] = [
+    {
+      id: 'em_1',
+      from: 'Dr. Priya Patel',
+      fromEmail: 'p.patel@university.edu',
+      role: 'professor',
+      subject: 'Lab partner confirmation for Thursday microscopy session',
+      body: `Hi Alex,\n\nWe are finalizing bench assignments for Thursday's Cell Biology lab (2:00 PM to 3:30 PM in Life Sci 302). Could you please confirm whether you are still pairing with Maya Chen by tomorrow at 5:00 PM?\n\nAlso remember to bring your printed staining protocol and safety goggles.\n\nBest,\nDr. Patel`,
+      receivedAt: hoursAgo(2),
+      courseId: 'c_bio',
+      unread: true,
+    },
+    {
+      id: 'em_2',
+      from: 'Marcus Reyes',
+      fromEmail: 'm.reyes@university.edu',
+      role: 'classmate',
+      subject: 'Robotics Club — parts order & Thursday demo slides',
+      body: `Hey Alex,\n\nI'm ordering the servo mounts tonight so they arrive before the demo. Can you send over the updated chassis weight number and let me know if you can present slides 4–6 on Thursday at 4:15 PM in Maker Lab B04?\n\nThanks,\nMarcus`,
+      receivedAt: hoursAgo(5),
+      unread: true,
+    },
+    {
+      id: 'em_3',
+      from: 'Elena Torres (Advisor)',
+      fromEmail: 'e.torres@university.edu',
+      role: 'advisor',
+      subject: 'Spring registration hold — 15-minute check-in',
+      body: `Hi Alex,\n\nYour spring course cart looks strong, but I still need to clear your advising hold before Friday. Are you free tomorrow at 10:00 AM or 1:00 PM for a quick check-in in Advising Room 112?\n\nPlease reply with whichever slot works best so I can lock it in.\n\nWarmly,\nElena`,
+      receivedAt: hoursAgo(11),
+      unread: true,
+    },
+    {
+      id: 'em_4',
+      from: 'Prof. Nadia Okafor',
+      fromEmail: 'n.okafor@university.edu',
+      role: 'professor',
+      subject: 'HIST 212 — Primary source packet posted + deadline note',
+      body: `Hello everyone,\n\nI uploaded the 1919 Paris Peace Conference packet to the course downloads folder. Please read pages 1–18 before our next seminar discussion. Note that the short response essay is due Friday at 11:59 PM (not Thursday as listed on the old draft syllabus).\n\nNo reply needed—see you in Halloran 108.`,
+      receivedAt: hoursAgo(19),
+      courseId: 'c_hist',
+      unread: false,
+    },
+    {
+      id: 'em_5',
+      from: 'Dr. Henrik Lindholm',
+      fromEmail: 'h.lindholm@university.edu',
+      role: 'professor',
+      subject: 'CALC 240 — Room change for Friday quiz review',
+      body: `Class,\n\nFriday's optional quiz review session is moving from Science 214 to Science 105 due to projector repairs. We'll walk through three line-integral problems from Problem Set 8 and keep the second half open for questions.\n\nBring any questions from the homework sheet.`,
+      receivedAt: hoursAgo(27),
+      courseId: 'c_calc',
+      unread: false,
+    },
+    {
+      id: 'em_6',
+      from: 'Campus Digest',
+      fromEmail: 'noreply-digest@university.edu',
+      role: 'newsletter',
+      subject: 'This week on campus: extended library hours & print credits',
+      body: `Extended quiet floor hours begin this week: the Main Library 3F Reading Room stays open until midnight Mon–Thu. All students also receive 250 bonus print pages loaded automatically to your ID card.\n\nUnsubscribe anytime in your campus portal.`,
+      receivedAt: hoursAgo(38),
+      unread: false,
+    },
+  ];
+
+  const emails = analyzeInbox(rawEmails, courses);
+
+  const tasks: TaskItem[] = [
+    {
+      id: 't_1',
+      title: 'Confirm lab partner with Dr. Patel',
+      courseId: 'c_bio',
+      dueDate: tomorrow,
+      estMinutes: 15,
+      priority: 'high',
+      status: 'todo',
+      sourceEmailId: 'em_1',
+      subtasks: [],
+      createdAt: hoursAgo(2),
+    },
+    {
+      id: 't_2',
+      title: 'Finish Problem Set 8 (Stokes’ Theorem)',
+      courseId: 'c_calc',
+      dueDate: plus2,
+      estMinutes: 90,
+      priority: 'high',
+      status: 'in_progress',
+      notes: 'Questions 4 and 7 take the longest—check orientation of surface normal.',
+      subtasks: [
+        { id: 'st_1', title: 'Problems 1–3 (line integrals)', done: true },
+        { id: 'st_2', title: 'Problems 4–6 (curl & flux)', done: false },
+        { id: 'st_3', title: 'Problem 7 + scan PDF', done: false },
+      ],
+      createdAt: hoursAgo(24),
+    },
+    {
+      id: 't_3',
+      title: 'Read 1919 Paris Peace Conference packet (pp. 1–18)',
+      courseId: 'c_hist',
+      dueDate: today,
+      estMinutes: 45,
+      priority: 'high',
+      status: 'todo',
+      subtasks: [],
+      createdAt: hoursAgo(18),
+    },
+    {
+      id: 't_4',
+      title: 'Outline HIST 212 response essay',
+      courseId: 'c_hist',
+      dueDate: plus3,
+      estMinutes: 60,
+      priority: 'normal',
+      status: 'todo',
+      subtasks: [
+        { id: 'st_4', title: 'Pick two primary quotes', done: false },
+        { id: 'st_5', title: 'Draft thesis paragraph', done: false },
+      ],
+      createdAt: hoursAgo(16),
+    },
+    {
+      id: 't_5',
+      title: 'Send chassis weight & slide note to Marcus',
+      dueDate: today,
+      estMinutes: 20,
+      priority: 'normal',
+      status: 'todo',
+      sourceEmailId: 'em_2',
+      subtasks: [],
+      createdAt: hoursAgo(5),
+    },
+    {
+      id: 't_6',
+      title: 'Refactor binary heap lab tests',
+      courseId: 'c_cs',
+      dueDate: plus4,
+      estMinutes: 75,
+      priority: 'normal',
+      status: 'waiting',
+      notes: 'Waiting on test fixture CSV from lab TA.',
+      subtasks: [],
+      createdAt: hoursAgo(40),
+    },
+    {
+      id: 't_7',
+      title: 'Revise ENG 155 opening anecdote',
+      courseId: 'c_eng',
+      dueDate: plus2,
+      estMinutes: 40,
+      priority: 'low',
+      status: 'todo',
+      subtasks: [],
+      createdAt: hoursAgo(50),
+    },
+    {
+      id: 't_8',
+      title: 'Submit BIO 180 pre-lab quiz',
+      courseId: 'c_bio',
+      dueDate: minus1,
+      estMinutes: 20,
+      priority: 'high',
+      status: 'done',
+      subtasks: [],
+      createdAt: hoursAgo(72),
+    },
+    {
+      id: 't_9',
+      title: 'Return textbook rental reminder check',
+      dueDate: plus4,
+      estMinutes: 15,
+      priority: 'low',
+      status: 'done',
+      subtasks: [],
+      createdAt: hoursAgo(80),
+    },
+  ];
+
+  const notes: NoteItem[] = [
+    {
+      id: 'n_1',
+      title: 'CALC 240 — Stokes’ Theorem Cheat Sheet',
+      courseId: 'c_calc',
+      pinned: true,
+      tags: ['exam', 'formulas'],
+      updatedAt: hoursAgo(4),
+      summary: [
+        'Covers: Core Identity · Orientation Rule · Common Traps',
+        'Line integral around closed boundary C equals surface flux of curl(F) across S.',
+        'Use the right-hand rule: thumb along normal vector n, fingers curl along positive boundary C.',
+      ],
+      content: `# Core Identity
+
+Connects the circulation around a closed boundary curve **C** to the flux of the curl across the surface **S**:
+
+\`\`\`
+∮_C F · dr = ∬_S (∇ × F) · dS
+\`\`\`
+
+## Orientation Rule
+
+- Thumb points along the chosen unit normal **n**.
+- Fingers curl in the positive direction along **C**.
+- If the curve runs clockwise when viewed from above, negate the normal.
+
+> Always check whether the problem asks for *upward* or *outward* orientation before integrating.
+
+## Common Traps
+
+- [ ] Practice converting paraboloid boundary into polar coordinates
+- [ ] Review Problem Set 8 #7 before Friday's quiz
+- Don't forget the Jacobian factor \`r\` when switching \`dA = r dr dθ\`.
+- If **F** is conservative (\`curl F = 0\`), the closed integral is automatically \`0\`.
+`,
+    },
+    {
+      id: 'n_2',
+      title: 'HIST 212 — Seminar Notes: 1919 Treaties',
+      courseId: 'c_hist',
+      pinned: true,
+      tags: ['reading', 'essay'],
+      updatedAt: hoursAgo(14),
+      summary: [
+        'Covers: Key Tension · Primary Quotes · Essay Angle',
+        'Wilson pushed self-determination; Clemenceau prioritized concrete security guarantees.',
+      ],
+      content: `## Key Tension
+
+- **France (Clemenceau):** security first, Rhineland buffer, war reparations.
+- **US (Wilson):** League of Nations, Fourteen Points, self-determination.
+- **Britain (Lloyd George):** balance between punishing Germany and keeping European trade alive.
+
+## Essay Angle
+
+Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace* (1919). Focus on short-term domestic politics rather than hindsight from the 1930s.
+
+## Follow-ups
+
+- [ ] Pull two direct citations from packet pages 7–11
+- [ ] Need to finish thesis paragraph before Friday afternoon
+`,
+    },
+    {
+      id: 'n_3',
+      title: 'BIO 180 — Fluorescence Staining Steps',
+      courseId: 'c_bio',
+      pinned: false,
+      tags: ['lab'],
+      updatedAt: hoursAgo(30),
+      content: `## Pre-Lab Bench Prep
+
+1. Wipe slide deck and check 40× objective lens alignment.
+2. Dilute DAPI stain 1:1000 in PBS buffer (keep tube wrapped in foil).
+3. Incubate coverslip 8 minutes at room temperature.
+
+- [ ] Print staining protocol sheet from Class Downloads
+- [ ] Bring goggles and lab notebook Thursday
+`,
+    },
+  ];
+
+  const files: ClassFile[] = [
+    {
+      id: 'f_1',
+      name: 'CALC240_Problem_Set_08.md',
+      courseId: 'c_calc',
+      kind: 'problem_set',
+      mimeType: 'text/markdown',
+      sizeBytes: 1840,
+      uploadedAt: hoursAgo(9),
+      pinned: true,
+      hasBlob: false,
+      note: 'Covers line integrals & Stokes’ Theorem. Quiz Friday pulls two similar setups.',
+      generatedContent: `# CALC 240 — Problem Set 8\nInstructor: Dr. Henrik Lindholm\nDue: In class (Science 214)\n\n## Part A: Line Integrals\n1. Evaluate ∫_C (y dx + x^2 dy) along the arc from (0,0) to (1,1).\n2. Determine whether F(x,y) = (2xy, x^2 + 3y^2) is conservative. If so, find f(x,y).\n3. Compute the work done by F = (-y, x) around the circle of radius 2 centered at the origin.\n\n## Part B: Curl & Stokes' Theorem\n4. Compute ∇ × F for F = (z^2, x^2, y^2).\n5. Use Stokes' Theorem to evaluate ∮_C F · dr where S is the paraboloid z = 4 - x^2 - y^2 above z = 0.\n6. Verify Stokes' Theorem directly for the unit disk in the xy-plane.\n7. Explain physically what a nonzero z-component of curl implies for a small paddle wheel.\n`,
+    },
+    {
+      id: 'f_2',
+      name: 'HIST212_Paris_1919_Packet_Summary.md',
+      courseId: 'c_hist',
+      kind: 'reading',
+      mimeType: 'text/markdown',
+      sizeBytes: 2210,
+      uploadedAt: hoursAgo(18),
+      pinned: true,
+      hasBlob: false,
+      note: 'Primary source excerpt guide for pp. 1–18.',
+      generatedContent: `# HIST 212 — 1919 Paris Peace Conference Packet\nInstructor: Prof. Nadia Okafor\nSeminar reading: pp. 1–18\n\n## Guiding Questions\n- How did domestic voter pressure shape each delegation's demands?\n- Where did Article 231 originate, and how was it translated in Berlin?\n- What economic assumptions separated Keynes from the French treasury?\n\n## Key Dates\n- Jan 18, 1919: Conference opens in Versailles\n- May 7, 1919: Draft treaty handed to German delegation\n- Jun 28, 1919: Treaty of Versailles signed\n`,
+    },
+    {
+      id: 'f_3',
+      name: 'BIO180_Staining_Protocol_Lab06.txt',
+      courseId: 'c_bio',
+      kind: 'lab',
+      mimeType: 'text/plain',
+      sizeBytes: 1420,
+      uploadedAt: hoursAgo(26),
+      pinned: true,
+      hasBlob: false,
+      note: 'Print before Thursday 2:00 PM lab in Life Sci 302.',
+      generatedContent: `BIO 180 — LAB 06: FLUORESCENCE MICROSCOPY PROTOCOL\nLocation: Life Sci 302\nRequired: Safety goggles, closed shoes, lab notebook\n\nStep 1: Fix cells in 4% PFA for 12 minutes.\nStep 2: Wash 3x with PBS (5 minutes each).\nStep 3: Permeabilize with 0.1% Triton X-100 for 5 minutes.\nStep 4: Apply DAPI stain (1:1000) for 8 minutes, sheltered from light.\nStep 5: Mount coverslip cleanly and avoid air bubbles.\nStep 6: Record exposure time and objective magnification in notebook.\n`,
+    },
+    {
+      id: 'f_4',
+      name: 'CS104_Binary_Heaps_Slides.md',
+      courseId: 'c_cs',
+      kind: 'slides',
+      mimeType: 'text/markdown',
+      sizeBytes: 1680,
+      uploadedAt: hoursAgo(44),
+      pinned: false,
+      hasBlob: false,
+      note: 'Lecture 19 outline: array index math and heapify complexity.',
+      generatedContent: `# CS 104 — Lecture 19: Binary Heaps\n\n## Array Representation (0-indexed)\n- parent(i) = floor((i - 1) / 2)\n- left(i)   = 2*i + 1\n- right(i)  = 2*i + 2\n\n## Time Complexity\n- peek():       O(1)\n- push():       O(log n)\n- pop():        O(log n)\n- build_heap(): O(n) via bottom-up sift_down\n`,
+    },
+    {
+      id: 'f_5',
+      name: 'ENG155_Essay_Rubric_Fall.txt',
+      courseId: 'c_eng',
+      kind: 'syllabus',
+      mimeType: 'text/plain',
+      sizeBytes: 980,
+      uploadedAt: hoursAgo(96),
+      pinned: false,
+      hasBlob: false,
+      note: 'Final essay grading breakdown (40% argument, 30% evidence, 30% prose).',
+      generatedContent: `ENG 155 — FINAL ESSAY RUBRIC\nLength: 1,500–1,800 words, double-spaced.\n\n1. Claim & Structure (40%): Clear central tension, logical progression.\n2. Evidence & Close Reading (30%): Specific textual grounding.\n3. Sentence Craft & Revision (30%): Direct verbs, varied cadence, zero filler.\n`,
+    },
+  ];
+
+  const replyCount = emails.filter((e) => e.needsReply).length;
+
+  return {
+    version: 1,
+    courses,
+    events,
+    emails,
+    tasks,
+    notes,
+    files,
+    schedulePrefs: {
+      dayStartMin: 450, // 7:30 AM
+      dayEndMin: 1350, // 10:30 PM
+      bufferMin: 15,
+      maxBlockMin: 90,
+      dailyFreeTargetMin: 90,
+      lunchStartMin: 750, // 12:30 PM
+      lunchEndMin: 795, // 1:15 PM
+      dinnerStartMin: 1110, // 6:30 PM
+      dinnerEndMin: 1155, // 7:15 PM
+    },
+    agentSettings: {
+      notificationsEnabled: true,
+      aiApiKey: '',
+      aiModel: 'gemini-2.0-flash',
+      studentName: 'Alex',
+      termLabel: 'Fall Term',
+      sprintLabel: 'Final Two Weeks',
+    },
+    agentMessages: [
+      {
+        id: uid('msg'),
+        agent: 'inbox',
+        role: 'agent',
+        timestamp: hoursAgo(1),
+        text: `Morning sweep complete. ${replyCount} emails need your reply today: Dr. Patel (lab partner), Elena Torres (registration hold), and Marcus Reyes (robotics slides). Ask me to summarize a course or draft a reply.`,
+      },
+      {
+        id: uid('msg'),
+        agent: 'calendar',
+        role: 'agent',
+        timestamp: hoursAgo(1),
+        text: `Ready to schedule classes, clubs, homework, and protected free time. Try: "Add debate club Wednesdays 5:30 to 7:00 PM at Halloran 202" or "Plan my homework today and keep 2 hours free tonight."`,
+      },
+      {
+        id: uid('msg'),
+        agent: 'course',
+        role: 'agent',
+        timestamp: hoursAgo(1),
+        text: `Paste any syllabus snippet, homework list, or messy lecture notes and I'll break them into dated tasks with time estimates.`,
+      },
+    ],
+    dismissedAlerts: [],
+  };
+}

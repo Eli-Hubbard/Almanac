@@ -1,0 +1,811 @@
+import React, { useRef, useState } from 'react';
+import {
+  CalendarEvent,
+  Course,
+  ProposedBlock,
+  SchedulePreferences,
+  TaskItem,
+} from '../types';
+import {
+  addDays,
+  dayOfWeekFromKey,
+  formatDateShort,
+  formatDuration,
+  formatMin,
+  formatMinShort,
+  getWeekKeys,
+  nowMinutes,
+  parseDateKey,
+  todayKey,
+  weekdayShort,
+} from '../lib/date';
+import { eventsOnDate, findOpenGaps } from '../agents/calendarAgent';
+import { exportEventsToIcs, triggerTextDownload } from '../lib/ics';
+import { IconChevronLeft, IconChevronRight, IconDownload, IconPlus, IconUpload } from './Icons';
+
+type CalMode = 'week' | 'day' | 'agenda';
+
+interface CalendarViewProps {
+  courses: Course[];
+  events: CalendarEvent[];
+  tasks: TaskItem[];
+  prefs: SchedulePreferences;
+  onCreateEvent: (ev: Partial<CalendarEvent>) => void;
+  onEditEvent: (ev: CalendarEvent) => void;
+  onMoveEvent: (eventId: string, newDate: string, newStartMin: number) => void;
+  onDropTask: (taskId: string, date: string, startMin: number) => void;
+  onImportIcs: (text: string) => void;
+  onRunCalendarAgent: (prompt: string) => void;
+  onQuickPlanDay: (dateKey: string) => ProposedBlock[];
+  onApplyProposed: (blocks: ProposedBlock[]) => void;
+}
+
+const START_HOUR = 7;
+const END_HOUR = 23;
+const HOUR_H = 54;
+
+interface PositionedEvent {
+  event: CalendarEvent;
+  col: number;
+  totalCols: number;
+}
+
+function layoutOverlappingEvents(evs: CalendarEvent[]): PositionedEvent[] {
+  const sorted = [...evs].sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+  const clusters: CalendarEvent[][] = [];
+  let clusterEnd = -1;
+
+  for (const ev of sorted) {
+    if (clusters.length === 0 || ev.startMin >= clusterEnd) {
+      clusters.push([ev]);
+      clusterEnd = Math.max(ev.startMin + 25, ev.endMin);
+    } else {
+      clusters[clusters.length - 1].push(ev);
+      clusterEnd = Math.max(clusterEnd, ev.startMin + 25, ev.endMin);
+    }
+  }
+
+  const result: PositionedEvent[] = [];
+  for (const cluster of clusters) {
+    const laneEnds: number[] = [];
+    const assigned: Array<{ event: CalendarEvent; col: number }> = [];
+    for (const ev of cluster) {
+      const end = Math.max(ev.startMin + 25, ev.endMin);
+      let lane = laneEnds.findIndex((le) => ev.startMin >= le);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(end);
+      } else {
+        laneEnds[lane] = end;
+      }
+      assigned.push({ event: ev, col: lane });
+    }
+    const totalCols = laneEnds.length;
+    for (const a of assigned) {
+      result.push({ event: a.event, col: a.col, totalCols });
+    }
+  }
+  return result;
+}
+
+export const CalendarView: React.FC<CalendarViewProps> = ({
+  courses,
+  events,
+  tasks,
+  prefs,
+  onCreateEvent,
+  onEditEvent,
+  onMoveEvent,
+  onDropTask,
+  onImportIcs,
+  onRunCalendarAgent,
+  onQuickPlanDay,
+  onApplyProposed,
+}) => {
+  const [mode, setMode] = useState<CalMode>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
+  );
+  const [anchorDate, setAnchorDate] = useState(todayKey());
+  const [agentPrompt, setAgentPrompt] = useState('');
+  const [previewBlocks, setPreviewBlocks] = useState<ProposedBlock[]>([]);
+  const [dragEventId, setDragEventId] = useState<string | null>(null);
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const today = todayKey();
+  const weekKeys = getWeekKeys(anchorDate);
+  const activeDates = mode === 'day' ? [anchorDate] : weekKeys;
+  const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
+  const nowMin = nowMinutes();
+  const unscheduledTasks = tasks.filter((t) => t.status !== 'done').slice(0, 8);
+
+  const stepPeriod = (dir: -1 | 1) => {
+    setAnchorDate((d) => addDays(d, mode === 'day' ? dir : dir * 7));
+  };
+
+  const courseCode = (id?: string) => courses.find((c) => c.id === id)?.code;
+
+  const eventClass = (cat: CalendarEvent['category']) =>
+    cat === 'class'
+      ? 'ev-class'
+      : cat === 'extracurricular'
+      ? 'ev-extracurricular'
+      : cat === 'study'
+      ? 'ev-study'
+      : cat === 'free'
+      ? 'ev-free'
+      : cat === 'exam'
+      ? 'ev-exam'
+      : 'ev-personal';
+
+  const handleAgentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agentPrompt.trim()) return;
+    onRunCalendarAgent(agentPrompt.trim());
+    setAgentPrompt('');
+  };
+
+  const handleSlotDrop = (e: React.DragEvent, dateKey: string, hour: number) => {
+    e.preventDefault();
+    const startMin = hour * 60;
+    if (dragEventId) {
+      onMoveEvent(dragEventId, dateKey, startMin);
+      setDragEventId(null);
+    } else if (dragTaskId) {
+      onDropTask(dragTaskId, dateKey, startMin);
+      setDragTaskId(null);
+    }
+  };
+
+  const handleIcsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    onImportIcs(text);
+    e.target.value = '';
+  };
+
+  const handleIcsExport = () => {
+    const ics = exportEventsToIcs(events);
+    triggerTextDownload('almanac-schedule.ics', ics, 'text/calendar;charset=utf-8');
+  };
+
+  const handlePreviewAutoPlan = () => {
+    const proposed = onQuickPlanDay(anchorDate);
+    setPreviewBlocks(proposed);
+  };
+
+  const openGaps = findOpenGaps(events, anchorDate, prefs, {
+    respectCurrentTime: anchorDate === today,
+    minGapMin: 30,
+  });
+
+  const agendaDates = Array.from({ length: 7 }, (_, i) => addDays(anchorDate, i));
+
+  return (
+    <div>
+      {/* Top Toolbar */}
+      <div
+        style={{
+          padding: '20px clamp(16px, 3vw, 36px) 16px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+          <h1 className="display-md">
+            {parseDateKey(anchorDate).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+          </h1>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <button type="button" className="btn btn-xs btn-soft" onClick={() => stepPeriod(-1)} aria-label="Previous">
+              <IconChevronLeft size={13} />
+            </button>
+            <button type="button" className="btn btn-xs" onClick={() => setAnchorDate(today)}>
+              Today
+            </button>
+            <button type="button" className="btn btn-xs btn-soft" onClick={() => stepPeriod(1)} aria-label="Next">
+              <IconChevronRight size={13} />
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', border: '1px solid var(--rule)' }}>
+            {(['day', 'week', 'agenda'] as CalMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                style={{
+                  padding: '6px 11px',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11,
+                  textTransform: 'uppercase',
+                  background: mode === m ? 'var(--ink)' : 'var(--paper)',
+                  color: mode === m ? 'var(--paper)' : 'var(--ink)',
+                  borderRight: m !== 'agenda' ? '1px solid var(--rule)' : 'none',
+                }}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".ics,text/calendar"
+            onChange={handleIcsUpload}
+            style={{ display: 'none' }}
+          />
+          <button
+            type="button"
+            className="btn btn-sm btn-soft hide-mobile"
+            style={{ gap: 7, padding: '0 12px' }}
+            onClick={() => fileRef.current?.click()}
+            title="Import .ics calendar"
+          >
+            <IconUpload size={13} />
+            <span>Import .ics</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-soft hide-mobile"
+            style={{ gap: 7, padding: '0 12px' }}
+            onClick={handleIcsExport}
+            title="Export to Apple or Google Calendar"
+          >
+            <IconDownload size={13} />
+            <span>Export .ics</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => onCreateEvent({ date: anchorDate, startMin: 600, endMin: 660 })}
+          >
+            <IconPlus size={13} />
+            Event
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Time Architect Command Strip */}
+      <div
+        style={{
+          padding: '0 clamp(16px, 3vw, 36px) 16px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 8,
+          alignItems: 'center',
+        }}
+      >
+        <form onSubmit={handleAgentSubmit} style={{ display: 'flex', flex: 1, minWidth: 240, gap: 6 }}>
+          <input
+            type="text"
+            className="field-input"
+            style={{ padding: '7px 11px', fontSize: 13 }}
+            placeholder='Ask Time Architect — e.g. "Add debate Tue & Thu 5-6:30pm" or "Keep 2h free tonight"'
+            value={agentPrompt}
+            onChange={(e) => setAgentPrompt(e.target.value)}
+          />
+          <button type="submit" className="btn btn-sm" disabled={!agentPrompt.trim()}>
+            Ask
+          </button>
+        </form>
+        <button type="button" className="btn btn-sm btn-accent" onClick={handlePreviewAutoPlan}>
+          Auto-plan {anchorDate === today ? 'today' : weekdayShort(dayOfWeekFromKey(anchorDate))}
+        </button>
+      </div>
+
+      {/* Mobile Compact 7-day strip */}
+      <div
+        className="show-mobile"
+        style={{
+          width: '100%',
+          borderTop: '1px solid var(--rule-soft)',
+          padding: '6px 8px',
+          gap: 2,
+        }}
+      >
+        {weekKeys.map((dk) => {
+          const isSel = dk === anchorDate;
+          const isToday = dk === today;
+          const d = parseDateKey(dk);
+          return (
+            <button
+              key={dk}
+              type="button"
+              onClick={() => setAnchorDate(dk)}
+              style={{
+                padding: '6px 2px',
+                textAlign: 'center',
+                background: isSel ? 'var(--ink)' : 'transparent',
+                color: isSel ? 'var(--paper)' : isToday ? 'var(--accent-ink)' : 'var(--ink)',
+                fontFamily: 'var(--font-mono)',
+                flex: 1,
+                border: isToday && !isSel ? '1px solid var(--accent)' : '1px solid transparent',
+              }}
+            >
+              <div style={{ fontSize: 9.5, opacity: 0.72 }}>{weekdayShort(d.getDay()).slice(0, 1)}</div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{d.getDate()}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Preview Auto-Plan Banner */}
+      {previewBlocks.length > 0 && (
+        <div
+          style={{
+            margin: '0 clamp(16px, 3vw, 36px) 14px',
+            border: '1px solid var(--rule)',
+            background: 'var(--accent-wash)',
+            padding: '12px 16px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+            <span className="font-mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
+              Draft plan for {formatDateShort(anchorDate)} — {previewBlocks.length} suggested blocks
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                onClick={() => {
+                  onApplyProposed(previewBlocks);
+                  setPreviewBlocks([]);
+                }}
+              >
+                Apply to calendar
+              </button>
+              <button type="button" className="btn btn-xs btn-soft" onClick={() => setPreviewBlocks([])}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {previewBlocks.map((b) => (
+              <div
+                key={b.id}
+                style={{
+                  border: '1px solid var(--ink)',
+                  background: 'var(--paper)',
+                  padding: '5px 9px',
+                  fontSize: 12,
+                }}
+              >
+                <span className="font-mono" style={{ fontSize: 10.5, color: b.category === 'free' ? 'var(--ink-muted)' : 'var(--accent-ink)' }}>
+                  {formatMinShort(b.startMin)}–{formatMinShort(b.endMin)}
+                </span>{' '}
+                <strong>{b.title}</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="cal-shell">
+        {/* Calendar Grid or Agenda */}
+        <div style={{ minWidth: 0, overflowX: 'auto' }}>
+          {mode === 'agenda' ? (
+            <div style={{ padding: '18px clamp(16px, 3vw, 32px) 48px' }}>
+              {agendaDates.map((dk) => {
+                const dayEvs = eventsOnDate(events, dk);
+                const isToday = dk === today;
+                return (
+                  <div key={dk} style={{ marginBottom: 24 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'baseline',
+                        paddingBottom: 6,
+                        borderBottom: '1px solid var(--rule)',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <span
+                        className="font-display"
+                        style={{
+                          fontSize: 20,
+                          color: isToday ? 'var(--accent-ink)' : 'var(--ink)',
+                        }}
+                      >
+                        {formatDateShort(dk)}
+                        {isToday ? ' · Today' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        className="font-mono"
+                        style={{ fontSize: 11, color: 'var(--ink-muted)' }}
+                        onClick={() => onCreateEvent({ date: dk, startMin: 960, endMin: 1020 })}
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    {dayEvs.length === 0 ? (
+                      <div style={{ fontSize: 13, color: 'var(--ink-faint)', padding: '6px 0' }}>
+                        Nothing scheduled.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {dayEvs.map((ev) => (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => onEditEvent(ev)}
+                            className={eventClass(ev.category)}
+                            style={{ padding: '9px 12px', display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}
+                          >
+                            <div>
+                              <span className="font-mono tabular" style={{ fontSize: 11, marginRight: 10 }}>
+                                {formatMin(ev.startMin)}–{formatMin(ev.endMin)}
+                              </span>
+                              <span style={{ fontWeight: 600, fontSize: 14 }}>{ev.title}</span>
+                            </div>
+                            <span className="font-mono" style={{ fontSize: 10.5, opacity: 0.75 }}>
+                              {ev.location || ev.category}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ minWidth: mode === 'week' ? 760 : 320 }}>
+              {/* Column header row */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `58px repeat(${activeDates.length}, minmax(0, 1fr))`,
+                  borderBottom: '1px solid var(--rule)',
+                  position: 'sticky',
+                  top: 0,
+                  background: 'var(--paper)',
+                  zIndex: 5,
+                }}
+              >
+                <div style={{ borderRight: '1px solid var(--rule-soft)' }} />
+                {activeDates.map((dk) => {
+                  const d = parseDateKey(dk);
+                  const isToday = dk === today;
+                  return (
+                    <button
+                      key={dk}
+                      type="button"
+                      onClick={() => {
+                        setAnchorDate(dk);
+                        if (mode === 'week') setMode('day');
+                      }}
+                      style={{
+                        padding: '10px 8px',
+                        borderRight: '1px solid var(--rule-soft)',
+                        textAlign: 'left',
+                        background: isToday ? 'var(--accent-wash)' : 'transparent',
+                      }}
+                    >
+                      <div className="eyebrow" style={{ color: isToday ? 'var(--accent-ink)' : 'var(--ink-muted)' }}>
+                        {weekdayShort(d.getDay())}
+                      </div>
+                      <div
+                        className="font-display tabular"
+                        style={{
+                          fontSize: 22,
+                          lineHeight: 1.1,
+                          color: isToday ? 'var(--accent-ink)' : 'var(--ink)',
+                        }}
+                      >
+                        {d.getDate()}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Time grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `58px repeat(${activeDates.length}, minmax(0, 1fr))`,
+                  position: 'relative',
+                }}
+              >
+                {/* Hour Labels */}
+                <div style={{ borderRight: '1px solid var(--rule-soft)' }}>
+                  {hours.map((h) => (
+                    <div
+                      key={h}
+                      className="font-mono tabular"
+                      style={{
+                        height: HOUR_H,
+                        padding: '2px 7px 0 0',
+                        textAlign: 'right',
+                        fontSize: 10.5,
+                        color: 'var(--ink-faint)',
+                        borderBottom: '1px solid var(--rule-soft)',
+                      }}
+                    >
+                      {formatMin(h * 60, true)}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Day Columns */}
+                {activeDates.map((dk) => {
+                  const dayEvs = eventsOnDate(events, dk);
+                  const isToday = dk === today;
+                  const nowTop = ((nowMin - START_HOUR * 60) / 60) * HOUR_H;
+                  const showNowLine = isToday && nowMin >= START_HOUR * 60 && nowMin <= END_HOUR * 60;
+
+                  return (
+                    <div
+                      key={dk}
+                      style={{
+                        position: 'relative',
+                        borderRight: '1px solid var(--rule-soft)',
+                        height: hours.length * HOUR_H,
+                        background: isToday ? 'rgba(249, 234, 228, 0.25)' : 'transparent',
+                      }}
+                    >
+                      {/* Clickable hour slots */}
+                      {hours.map((h) => (
+                        <div
+                          key={h}
+                          onClick={() => onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 })}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => handleSlotDrop(e, dk, h)}
+                          style={{
+                            height: HOUR_H,
+                            borderBottom: '1px solid var(--rule-soft)',
+                            cursor: 'crosshair',
+                          }}
+                          title={`Add block at ${formatMin(h * 60)}`}
+                        />
+                      ))}
+
+                      {/* Preview blocks */}
+                      {previewBlocks
+                        .filter((b) => b.date === dk)
+                        .map((b) => {
+                          const top = Math.max(0, ((b.startMin - START_HOUR * 60) / 60) * HOUR_H);
+                          const height = Math.max(24, ((b.endMin - b.startMin) / 60) * HOUR_H - 2);
+                          const tight = height < 42;
+                          return (
+                            <div
+                              key={b.id}
+                              style={{
+                                position: 'absolute',
+                                top,
+                                left: 3,
+                                right: 3,
+                                height,
+                                border: '1px dashed var(--accent)',
+                                background: 'var(--accent-wash)',
+                                padding: tight ? '2px 5px' : '4px 6px',
+                                fontSize: tight ? 10.5 : 11,
+                                lineHeight: 1.2,
+                                overflow: 'hidden',
+                                display: 'flex',
+                                flexDirection: tight ? 'row' : 'column',
+                                alignItems: tight ? 'center' : 'flex-start',
+                                gap: tight ? 5 : 1,
+                                zIndex: 4,
+                                pointerEvents: 'none',
+                              }}
+                            >
+                              <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--accent-ink)', flexShrink: 0 }}>
+                                {tight ? formatMinShort(b.startMin) : `DRAFT · ${formatMinShort(b.startMin)}`}
+                              </div>
+                              <div style={{ fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', minWidth: 0 }}>
+                                {b.title}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                      {/* Scheduled Events */}
+                      {layoutOverlappingEvents(dayEvs).map(({ event: ev, col, totalCols }) => {
+                        const clampedStart = Math.max(START_HOUR * 60, ev.startMin);
+                        const clampedEnd = Math.min(END_HOUR * 60, Math.max(clampedStart + 25, ev.endMin));
+                        const top = ((clampedStart - START_HOUR * 60) / 60) * HOUR_H;
+                        const height = Math.max(24, ((clampedEnd - clampedStart) / 60) * HOUR_H - 2);
+                        const isCompact = height < 40;
+                        const widthPct = 100 / totalCols;
+                        const leftPct = col * widthPct;
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            draggable
+                            onDragStart={() => setDragEventId(ev.id)}
+                            onDragEnd={() => setDragEventId(null)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditEvent(ev);
+                            }}
+                            className={eventClass(ev.category)}
+                            style={{
+                              position: 'absolute',
+                              top,
+                              left: `calc(${leftPct}% + 3px)`,
+                              width: `calc(${widthPct}% - 6px)`,
+                              height,
+                              padding: isCompact ? '2px 6px' : '4px 7px',
+                              overflow: 'hidden',
+                              zIndex: 3,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'flex-start',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div
+                              style={{
+                                fontSize: isCompact ? 11 : 12,
+                                fontWeight: 600,
+                                lineHeight: 1.2,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {ev.title}
+                            </div>
+                            {!isCompact && (
+                              <div className="font-mono tabular" style={{ fontSize: 10, opacity: 0.78, marginTop: 1 }}>
+                                {formatMinShort(ev.startMin)}–{formatMinShort(ev.endMin)}
+                                {ev.location && mode === 'day' ? ` · ${ev.location}` : ''}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+
+                      {/* Current Time Hairline */}
+                      {showNowLine && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: nowTop,
+                            left: 0,
+                            right: 0,
+                            height: 2,
+                            background: 'var(--accent)',
+                            zIndex: 6,
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <span
+                            style={{
+                              position: 'absolute',
+                              left: -4,
+                              top: -3,
+                              width: 8,
+                              height: 8,
+                              background: 'var(--accent)',
+                              borderRadius: '999px',
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Side Panel: Open Gaps + Drag-to-Calendar Task Backlog */}
+        <aside className="cal-side">
+          <div className="eyebrow" style={{ color: 'var(--ink)', paddingBottom: 8, borderBottom: '1px solid var(--rule)' }}>
+            Open Gaps · {formatDateShort(anchorDate)}
+          </div>
+          <div style={{ marginTop: 10, marginBottom: 24, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {openGaps.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No open windows left.</div>
+            ) : (
+              openGaps.map((g, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() =>
+                    onCreateEvent({
+                      date: anchorDate,
+                      startMin: g.startMin,
+                      endMin: Math.min(g.endMin, g.startMin + 60),
+                      category: 'free',
+                      title: 'Free time · Unscheduled',
+                    })
+                  }
+                  style={{
+                    border: '1px dotted var(--rule-soft)',
+                    padding: '7px 9px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 12,
+                  }}
+                >
+                  <span className="font-mono tabular">
+                    {formatMinShort(g.startMin)}–{formatMinShort(g.endMin)}
+                  </span>
+                  <span style={{ color: 'var(--accent-ink)', fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
+                    {formatDuration(g.durationMin)}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="eyebrow" style={{ color: 'var(--ink)', paddingBottom: 8, borderBottom: '1px solid var(--rule)' }}>
+            Drag Tasks Onto Grid
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 6, marginBottom: 10 }}>
+            Pull any assignment into an hour slot, or tap to block it on {formatDateShort(anchorDate)}.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            {unscheduledTasks.map((t) => (
+              <div
+                key={t.id}
+                draggable
+                onDragStart={() => setDragTaskId(t.id)}
+                onDragEnd={() => setDragTaskId(null)}
+                style={{
+                  border: '1px solid var(--rule-soft)',
+                  padding: '8px 10px',
+                  background: 'var(--paper)',
+                  cursor: 'grab',
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>{t.title}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 5 }}>
+                  <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                    {courseCode(t.courseId) || 'Task'} · {t.estMinutes}m
+                  </span>
+                  <button
+                    type="button"
+                    className="font-mono"
+                    style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}
+                    onClick={() => {
+                      const gap = openGaps.find((g) => g.durationMin >= Math.min(45, t.estMinutes)) || openGaps[0];
+                      onDropTask(t.id, anchorDate, gap ? gap.startMin : 960);
+                    }}
+                  >
+                    + Place
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ marginTop: 22, paddingTop: 12, borderTop: '1px solid var(--rule-soft)' }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              style={{ width: '100%' }}
+              onClick={() => fileRef.current?.click()}
+            >
+              <IconUpload size={12} /> Import .ics file
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              style={{ width: '100%', marginTop: 6 }}
+              onClick={handleIcsExport}
+            >
+              <IconDownload size={12} /> Export .ics to phone
+            </button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+};
