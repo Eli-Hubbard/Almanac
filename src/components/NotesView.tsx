@@ -171,7 +171,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   };
 
   return (
-    <div>
+    <div className="view-enter">
       <div
         style={{
           padding: '20px clamp(16px, 3vw, 36px) 14px',
@@ -255,7 +255,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 Open a note or start a blank page.
               </div>
               <p style={{ fontSize: 14, maxWidth: '42ch' }}>
-                Write lecture outlines, pin exam cheat sheets, and let Course Clerk pull checklist items directly into your task list.
+                Write lecture outlines, pin exam cheat sheets, and let Archivist pull checklist items directly into your task list.
               </p>
             </div>
           ) : (

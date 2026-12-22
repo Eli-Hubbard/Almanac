@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { Course, TaskItem, TaskStatus } from '../types';
 import { extractTasksFromText } from '../agents/courseAgent';
 import { diffDays, formatDuration, formatRelativeDay, todayKey, uid } from '../lib/date';
-import { IconCheck, IconClock, IconPlus, IconTrash, IconX } from './Icons';
+import { IconArrowLeft, IconArrowRight, IconCheckAnimated, IconClock, IconPlus, IconTrash, IconX } from './Icons';
 
 interface TasksViewProps {
   sprintLabel: string;
   courses: Course[];
   tasks: TaskItem[];
+  completingIds: Set<string>;
   onQuickAdd: (text: string, defaultCourseId?: string) => void;
   onBulkAdd: (items: TaskItem[]) => void;
   onUpdateTask: (task: TaskItem) => void;
@@ -16,19 +17,33 @@ interface TasksViewProps {
   onScheduleTask: (task: TaskItem) => void;
 }
 
-type LayoutMode = 'list' | 'board';
+type LayoutMode = 'list' | 'kanban';
+type KanbanColId = 'not_started' | 'started' | 'completed';
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
-  todo: 'To Do',
-  in_progress: 'In Progress',
+  todo: 'Not Started',
+  in_progress: 'Started',
   waiting: 'Waiting',
-  done: 'Done',
+  done: 'Completed',
 };
+
+const KANBAN_COLS: Array<{ id: KanbanColId; label: string; targetStatus: TaskStatus; desc: string }> = [
+  { id: 'not_started', label: 'Not Started', targetStatus: 'todo', desc: 'Queued up next' },
+  { id: 'started', label: 'Started', targetStatus: 'in_progress', desc: 'In progress or waiting' },
+  { id: 'completed', label: 'Completed', targetStatus: 'done', desc: 'Finished' },
+];
+
+function colForStatus(status: TaskStatus): KanbanColId {
+  if (status === 'done') return 'completed';
+  if (status === 'in_progress' || status === 'waiting') return 'started';
+  return 'not_started';
+}
 
 export const TasksView: React.FC<TasksViewProps> = ({
   sprintLabel,
   courses,
   tasks,
+  completingIds,
   onQuickAdd,
   onBulkAdd,
   onUpdateTask,
@@ -44,6 +59,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [syllabusOpen, setSyllabusOpen] = useState(false);
   const [syllabusText, setSyllabusText] = useState('');
   const [syllabusCourse, setSyllabusCourse] = useState<string>('');
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<KanbanColId | null>(null);
 
   const today = todayKey();
   const courseById = (id?: string) => courses.find((c) => c.id === id);
@@ -127,9 +144,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setNewSubtask('');
   };
 
+  const moveKanban = (task: TaskItem, col: KanbanColId) => {
+    const targetStatus = KANBAN_COLS.find((c) => c.id === col)?.targetStatus ?? 'todo';
+    if (col === 'completed' && task.status !== 'done') {
+      onToggleTask(task.id);
+    } else if (col !== 'completed' && task.status === 'done') {
+      onUpdateTask({ ...task, status: targetStatus });
+    } else {
+      onUpdateTask({ ...task, status: targetStatus });
+    }
+  };
+
   return (
-    <div className="page-pad">
-      {/* Header + Cycle Bar */}
+    <div className="page-pad view-enter">
+      {/* Header + Progress */}
       <header
         style={{
           display: 'flex',
@@ -155,8 +183,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </span>
             <span style={{ color: 'var(--ink-muted)' }}>{formatDuration(remainingMin)} left</span>
           </div>
-          <div style={{ height: 4, background: 'var(--paper-deep)', position: 'relative' }}>
-            <div style={{ width: `${pct}%`, height: '100%', background: 'var(--accent)', transition: 'width 200ms var(--ease)' }} />
+          <div style={{ height: 5, background: 'var(--paper-deep)', borderRadius: 999, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${pct}%`,
+                height: '100%',
+                background: 'var(--accent)',
+                borderRadius: 999,
+                transition: 'width 420ms var(--ease-out)',
+              }}
+            />
           </div>
         </div>
       </header>
@@ -176,7 +212,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className={`btn btn-xs ${courseFilter === 'all' ? 'btn-primary' : 'btn-soft'}`}
+            className={`chip-btn ${courseFilter === 'all' ? 'active' : ''}`}
             onClick={() => setCourseFilter('all')}
           >
             All courses
@@ -185,7 +221,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             <button
               key={c.id}
               type="button"
-              className={`btn btn-xs ${courseFilter === c.id ? 'btn-primary' : 'btn-soft'}`}
+              className={`chip-btn ${courseFilter === c.id ? 'active' : ''}`}
               onClick={() => setCourseFilter(c.id)}
             >
               {c.code}
@@ -197,24 +233,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <button type="button" className="btn btn-xs btn-soft" onClick={() => setSyllabusOpen(true)}>
             <IconPlus size={12} /> Paste syllabus
           </button>
-          <div style={{ display: 'inline-flex', border: '1px solid var(--rule)' }}>
-            {(['list', 'board'] as LayoutMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setLayout(m)}
-                style={{
-                  padding: '5px 10px',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 10.5,
-                  textTransform: 'uppercase',
-                  background: layout === m ? 'var(--ink)' : 'var(--paper)',
-                  color: layout === m ? 'var(--paper)' : 'var(--ink)',
-                }}
-              >
-                {m}
-              </button>
-            ))}
+          <div className="seg-group">
+            <button
+              type="button"
+              className={`seg-btn ${layout === 'list' ? 'active' : ''}`}
+              onClick={() => setLayout('list')}
+            >
+              List
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${layout === 'kanban' ? 'active' : ''}`}
+              onClick={() => setLayout('kanban')}
+            >
+              Board
+            </button>
           </div>
         </div>
       </div>
@@ -246,10 +279,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             g.items.length === 0 ? null : (
               <section key={g.title}>
                 <div className="section-label">
-                  <span
-                    className="eyebrow"
-                    style={{ color: g.accent ? 'var(--accent-ink)' : 'var(--ink)' }}
-                  >
+                  <span className="eyebrow" style={{ color: g.accent ? 'var(--accent-ink)' : 'var(--ink)' }}>
                     {g.title}
                   </span>
                   <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
@@ -261,17 +291,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   {g.items.map((task) => {
                     const course = courseById(task.courseId);
                     const isOpen = expandedId === task.id;
+                    const isCompleting = completingIds.has(task.id);
+                    const visualDone = task.status === 'done' || isCompleting;
                     const subDone = task.subtasks.filter((s) => s.done).length;
                     return (
-                      <div key={task.id} style={{ borderBottom: '1px solid var(--rule-soft)' }}>
+                      <div
+                        key={task.id}
+                        className={isCompleting ? 'task-completing' : ''}
+                        style={{ borderBottom: '1px solid var(--rule-soft)' }}
+                      >
                         <div className="ledger-row" style={{ borderBottom: 'none', alignItems: 'center' }}>
                           <button
                             type="button"
-                            className={`check-box ${task.status === 'done' ? 'checked' : ''}`}
+                            className={`check-box ${visualDone ? 'checked' : ''}`}
                             onClick={() => onToggleTask(task.id)}
                             aria-label={`Toggle ${task.title}`}
                           >
-                            {task.status === 'done' && <IconCheck size={12} />}
+                            {visualDone && <IconCheckAnimated size={12} />}
                           </button>
 
                           <button
@@ -279,19 +315,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             style={{ flex: 1, minWidth: 0 }}
                             onClick={() => setExpandedId(isOpen ? null : task.id)}
                           >
-                            <div
-                              style={{
-                                fontSize: 14.5,
-                                fontWeight: 500,
-                                textDecoration: task.status === 'done' ? 'line-through' : 'none',
-                                color: task.status === 'done' ? 'var(--ink-faint)' : 'var(--ink)',
-                              }}
-                            >
-                              {task.title}
+                            <div style={{ fontSize: 14.5, fontWeight: 500 }}>
+                              <span className={`task-title-wrap ${visualDone ? 'done' : ''}`}>
+                                {task.title}
+                              </span>
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
                               {course && <span className="tag">{course.code}</span>}
-                              {task.priority === 'high' && task.status !== 'done' && (
+                              {task.priority === 'high' && !visualDone && (
                                 <span className="tag tag-accent">High</span>
                               )}
                               {task.status !== 'todo' && task.status !== 'done' && (
@@ -311,7 +342,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             </div>
                           </button>
 
-                          {task.status !== 'done' && (
+                          {!visualDone && (
                             <button
                               type="button"
                               className="btn btn-xs btn-soft hide-mobile"
@@ -322,148 +353,145 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           )}
                         </div>
 
-                        {isOpen && (
-                          <div
-                            style={{
-                              padding: '12px 16px 16px 32px',
-                              background: 'var(--paper-tint)',
-                              borderTop: '1px solid var(--rule-soft)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 12,
-                            }}
-                          >
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
-                              <div>
-                                <label className="field-label">Status</label>
-                                <select
-                                  className="field-select"
-                                  value={task.status}
-                                  onChange={(e) => onUpdateTask({ ...task, status: e.target.value as TaskStatus })}
-                                >
-                                  {Object.entries(STATUS_LABELS).map(([k, lbl]) => (
-                                    <option key={k} value={k}>
-                                      {lbl}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div>
-                                <label className="field-label">Due Date</label>
-                                <input
-                                  type="date"
-                                  className="field-input"
-                                  value={task.dueDate ?? ''}
-                                  onChange={(e) => onUpdateTask({ ...task, dueDate: e.target.value || null })}
-                                />
-                              </div>
-                              <div>
-                                <label className="field-label">Estimate (min)</label>
-                                <input
-                                  type="number"
-                                  min={15}
-                                  max={360}
-                                  step={15}
-                                  className="field-input"
-                                  value={task.estMinutes}
-                                  onChange={(e) =>
-                                    onUpdateTask({ ...task, estMinutes: Math.max(15, Number(e.target.value) || 30) })
-                                  }
-                                />
-                              </div>
-                              <div>
-                                <label className="field-label">Course</label>
-                                <select
-                                  className="field-select"
-                                  value={task.courseId ?? ''}
-                                  onChange={(e) => onUpdateTask({ ...task, courseId: e.target.value || undefined })}
-                                >
-                                  <option value="">General</option>
-                                  {courses.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.code}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="field-label">Notes</label>
-                              <textarea
-                                className="field-textarea"
-                                rows={2}
-                                style={{ minHeight: 56 }}
-                                value={task.notes ?? ''}
-                                onChange={(e) => onUpdateTask({ ...task, notes: e.target.value })}
-                                placeholder="Links, rubric notes, or reminders..."
-                              />
-                            </div>
-
-                            <div>
-                              <label className="field-label">Subtasks</label>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
-                                {task.subtasks.map((st) => (
-                                  <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <button
-                                      type="button"
-                                      className={`check-box ${st.done ? 'checked' : ''}`}
-                                      style={{ width: 15, height: 15 }}
-                                      onClick={() => toggleSubtask(task, st.id)}
-                                    >
-                                      {st.done && <IconCheck size={10} />}
-                                    </button>
-                                    <span
-                                      style={{
-                                        fontSize: 13.5,
-                                        textDecoration: st.done ? 'line-through' : 'none',
-                                        color: st.done ? 'var(--ink-faint)' : 'var(--ink)',
-                                      }}
-                                    >
-                                      {st.title}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                              <div style={{ display: 'flex', gap: 6 }}>
-                                <input
-                                  className="field-input"
-                                  style={{ padding: '6px 9px', fontSize: 13 }}
-                                  placeholder="Add a step..."
-                                  value={newSubtask}
-                                  onChange={(e) => setNewSubtask(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      addSubtask(task);
+                        <div className={`accordion ${isOpen ? 'open' : ''}`}>
+                          <div className="accordion-inner">
+                            <div
+                              style={{
+                                padding: '14px 16px 16px 34px',
+                                background: 'var(--paper-tint)',
+                                borderTop: '1px solid var(--rule-soft)',
+                                borderRadius: '0 0 var(--radius) var(--radius)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 12,
+                              }}
+                            >
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
+                                <div>
+                                  <label className="field-label">Status</label>
+                                  <select
+                                    className="field-select"
+                                    value={task.status}
+                                    onChange={(e) => onUpdateTask({ ...task, status: e.target.value as TaskStatus })}
+                                  >
+                                    {Object.entries(STATUS_LABELS).map(([k, lbl]) => (
+                                      <option key={k} value={k}>
+                                        {lbl}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="field-label">Due Date</label>
+                                  <input
+                                    type="date"
+                                    className="field-input"
+                                    value={task.dueDate ?? ''}
+                                    onChange={(e) => onUpdateTask({ ...task, dueDate: e.target.value || null })}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="field-label">Estimate (min)</label>
+                                  <input
+                                    type="number"
+                                    min={15}
+                                    max={360}
+                                    step={15}
+                                    className="field-input"
+                                    value={task.estMinutes}
+                                    onChange={(e) =>
+                                      onUpdateTask({ ...task, estMinutes: Math.max(15, Number(e.target.value) || 30) })
                                     }
-                                  }}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="field-label">Course</label>
+                                  <select
+                                    className="field-select"
+                                    value={task.courseId ?? ''}
+                                    onChange={(e) => onUpdateTask({ ...task, courseId: e.target.value || undefined })}
+                                  >
+                                    <option value="">General</option>
+                                    {courses.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.code}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="field-label">Notes</label>
+                                <textarea
+                                  className="field-textarea"
+                                  rows={2}
+                                  style={{ minHeight: 56 }}
+                                  value={task.notes ?? ''}
+                                  onChange={(e) => onUpdateTask({ ...task, notes: e.target.value })}
+                                  placeholder="Links, rubric notes, or reminders..."
                                 />
-                                <button type="button" className="btn btn-xs" onClick={() => addSubtask(task)}>
-                                  Add
+                              </div>
+
+                              <div>
+                                <label className="field-label">Subtasks</label>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+                                  {task.subtasks.map((st) => (
+                                    <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                      <button
+                                        type="button"
+                                        className={`check-box ${st.done ? 'checked' : ''}`}
+                                        style={{ width: 16, height: 16 }}
+                                        onClick={() => toggleSubtask(task, st.id)}
+                                      >
+                                        {st.done && <IconCheckAnimated size={10} />}
+                                      </button>
+                                      <span className={`task-title-wrap ${st.done ? 'done' : ''}`} style={{ fontSize: 13.5 }}>
+                                        {st.title}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  <input
+                                    className="field-input"
+                                    style={{ padding: '6px 9px', fontSize: 13 }}
+                                    placeholder="Add a step..."
+                                    value={newSubtask}
+                                    onChange={(e) => setNewSubtask(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        addSubtask(task);
+                                      }
+                                    }}
+                                  />
+                                  <button type="button" className="btn btn-xs" onClick={() => addSubtask(task)}>
+                                    Add
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-soft"
+                                  style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+                                  onClick={() => onDeleteTask(task.id)}
+                                >
+                                  <IconTrash size={12} /> Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-primary"
+                                  onClick={() => onScheduleTask(task)}
+                                >
+                                  Schedule block
                                 </button>
                               </div>
                             </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6 }}>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-soft"
-                                style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-                                onClick={() => onDeleteTask(task.id)}
-                              >
-                                <IconTrash size={12} /> Delete
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-primary"
-                                onClick={() => onScheduleTask(task)}
-                              >
-                                Schedule block
-                              </button>
-                            </div>
                           </div>
-                        )}
+                        </div>
                       </div>
                     );
                   })}
@@ -473,55 +501,150 @@ export const TasksView: React.FC<TasksViewProps> = ({
           )}
         </div>
       ) : (
+        /* 3-Column Kanban Board: Not Started / Started / Completed */
         <div className="board-grid">
-          {(['todo', 'in_progress', 'waiting', 'done'] as TaskStatus[]).map((status) => {
-            const colItems = filtered.filter((t) => t.status === status);
+          {KANBAN_COLS.map((col, colIdx) => {
+            const colItems = filtered.filter((t) => colForStatus(t.status) === col.id);
+            const isOver = dragOverCol === col.id;
             return (
-              <div key={status} className="board-col">
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 10, borderBottom: '1px solid var(--rule)', marginBottom: 12 }}>
-                  <span className="eyebrow" style={{ color: 'var(--ink)' }}>
-                    {STATUS_LABELS[status]}
-                  </span>
-                  <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+              <div
+                key={col.id}
+                className={`board-col ${isOver ? 'drag-over' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverCol(col.id);
+                }}
+                onDragLeave={() => setDragOverCol(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverCol(null);
+                  const id = dragTaskId || e.dataTransfer.getData('text/plain');
+                  const target = tasks.find((t) => t.id === id);
+                  if (target) moveKanban(target, col.id);
+                  setDragTaskId(null);
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'baseline',
+                    paddingBottom: 10,
+                    borderBottom: `2px solid ${col.id === 'started' ? 'var(--accent)' : col.id === 'completed' ? 'var(--ink-faint)' : 'var(--rule)'}`,
+                    marginBottom: 12,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{col.label}</div>
+                    <div className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)' }}>
+                      {col.desc}
+                    </div>
+                  </div>
+                  <span className="font-mono" style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
                     {colItems.length}
                   </span>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {colItems.map((task) => {
-                    const course = courseById(task.courseId);
-                    return (
-                      <div
-                        key={task.id}
-                        style={{
-                          border: '1px solid var(--rule-soft)',
-                          background: 'var(--paper)',
-                          padding: '10px 12px',
-                        }}
-                      >
-                        <div style={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.35 }}>{task.title}</div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                          {course && <span className="tag">{course.code}</span>}
-                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                            {formatRelativeDay(task.dueDate)} · {task.estMinutes}m
-                          </span>
-                        </div>
-                        <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                          <select
-                            className="field-select"
-                            style={{ padding: '3px 6px', fontSize: 11, fontFamily: 'var(--font-mono)' }}
-                            value={task.status}
-                            onChange={(e) => onUpdateTask({ ...task, status: e.target.value as TaskStatus })}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  {colItems.length === 0 ? (
+                    <div
+                      style={{
+                        border: '1px dashed var(--rule-soft)',
+                        borderRadius: 'var(--radius)',
+                        padding: '22px 12px',
+                        textAlign: 'center',
+                        fontSize: 12,
+                        color: 'var(--ink-faint)',
+                      }}
+                    >
+                      Drop a task here
+                    </div>
+                  ) : (
+                    colItems.map((task) => {
+                      const course = courseById(task.courseId);
+                      const isCompleting = completingIds.has(task.id);
+                      const visualDone = task.status === 'done' || isCompleting;
+                      return (
+                        <div
+                          key={task.id}
+                          draggable
+                          onDragStart={(e) => {
+                            setDragTaskId(task.id);
+                            e.dataTransfer.setData('text/plain', task.id);
+                          }}
+                          onDragEnd={() => {
+                            setDragTaskId(null);
+                            setDragOverCol(null);
+                          }}
+                          className={`board-card item-enter ${isCompleting ? 'task-completing' : ''}`}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9 }}>
+                            <button
+                              type="button"
+                              className={`check-box ${visualDone ? 'checked' : ''}`}
+                              style={{ width: 17, height: 17, marginTop: 2 }}
+                              onClick={() => onToggleTask(task.id)}
+                              aria-label={`Toggle ${task.title}`}
+                            >
+                              {visualDone && <IconCheckAnimated size={11} />}
+                            </button>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.35 }}>
+                                <span className={`task-title-wrap ${visualDone ? 'done' : ''}`}>
+                                  {task.title}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+                            {course && <span className="tag">{course.code}</span>}
+                            {task.status === 'waiting' && <span className="tag tag-accent">Waiting</span>}
+                            {task.priority === 'high' && !visualDone && <span className="tag tag-accent">High</span>}
+                            <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                              {formatRelativeDay(task.dueDate)} · {task.estMinutes}m
+                            </span>
+                          </div>
+
+                          <div
+                            style={{
+                              marginTop: 10,
+                              paddingTop: 8,
+                              borderTop: '1px solid var(--paper-tint)',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 6,
+                            }}
                           >
-                            {Object.entries(STATUS_LABELS).map(([k, lbl]) => (
-                              <option key={k} value={k}>
-                                {lbl}
-                              </option>
-                            ))}
-                          </select>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-ghost"
+                              disabled={colIdx === 0}
+                              onClick={() => moveKanban(task, KANBAN_COLS[colIdx - 1].id)}
+                              title={colIdx > 0 ? `Move to ${KANBAN_COLS[colIdx - 1].label}` : undefined}
+                            >
+                              <IconArrowLeft size={12} />
+                            </button>
+
+                            <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)' }}>
+                              {col.label}
+                            </span>
+
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-ghost"
+                              disabled={colIdx === KANBAN_COLS.length - 1}
+                              onClick={() => moveKanban(task, KANBAN_COLS[colIdx + 1].id)}
+                              title={colIdx < KANBAN_COLS.length - 1 ? `Move to ${KANBAN_COLS[colIdx + 1].label}` : undefined}
+                            >
+                              <IconArrowRight size={12} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               </div>
             );
@@ -540,7 +663,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </button>
             </div>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginBottom: 14 }}>
-              Paste lines from a syllabus, rubric, or assignment email. Course Clerk pulls out due dates, durations, and priorities.
+              Paste lines from a syllabus, rubric, or assignment email. Archivist pulls out due dates, durations, and priorities.
             </p>
             <form onSubmit={handleSyllabusImport} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>

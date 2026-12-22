@@ -1,8 +1,18 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ClassFile, Course, FileKind } from '../types';
 import { formatBytes, formatTimestamp } from '../lib/date';
 import { getFileBlob } from '../lib/storage';
-import { IconDownload, IconTrash, IconUpload, IconX } from './Icons';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCopy,
+  IconDownload,
+  IconExpand,
+  IconTrash,
+  IconUpload,
+  IconX,
+} from './Icons';
 
 interface FilesViewProps {
   courses: Course[];
@@ -22,6 +32,12 @@ const KIND_LABELS: Record<FileKind, string> = {
   handout: 'Handout',
 };
 
+interface PreviewData {
+  file: ClassFile;
+  text?: string;
+  url?: string;
+}
+
 export const FilesView: React.FC<FilesViewProps> = ({
   courses,
   files,
@@ -35,7 +51,10 @@ export const FilesView: React.FC<FilesViewProps> = ({
   const [uploadCourse, setUploadCourse] = useState('');
   const [uploadKind, setUploadKind] = useState<FileKind>('handout');
   const [dragActive, setDragActive] = useState(false);
-  const [preview, setPreview] = useState<{ file: ClassFile; text?: string; url?: string } | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [inlinePreview, setInlinePreview] = useState<Record<string, { text?: string; url?: string }>>({});
+  const [fullView, setFullView] = useState<PreviewData | null>(null);
+  const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const courseCode = (id?: string) => courses.find((c) => c.id === id)?.code ?? 'General';
@@ -45,6 +64,60 @@ export const FilesView: React.FC<FilesViewProps> = ({
     .filter((f) => kindFilter === 'all' || f.kind === kindFilter)
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.uploadedAt.localeCompare(a.uploadedAt));
 
+  const loadFilePreview = async (f: ClassFile): Promise<{ text?: string; url?: string }> => {
+    if (f.hasBlob) {
+      const blob = await getFileBlob(f.id);
+      if (blob) {
+        if (f.mimeType.startsWith('text/') || f.mimeType === 'application/json' || /\.(md|txt|csv)$/i.test(f.name)) {
+          return { text: await blob.text() };
+        }
+        return { url: URL.createObjectURL(blob) };
+      }
+    }
+    return {
+      text: f.generatedContent ?? 'File metadata saved locally. Upload a document to read its full contents here.',
+    };
+  };
+
+  const toggleExpand = async (f: ClassFile) => {
+    if (expandedId === f.id) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(f.id);
+    if (!inlinePreview[f.id]) {
+      const data = await loadFilePreview(f);
+      setInlinePreview((prev) => ({ ...prev, [f.id]: data }));
+    }
+  };
+
+  const openFullView = async (f: ClassFile) => {
+    setCopied(false);
+    const cached = inlinePreview[f.id];
+    const data = cached ?? (await loadFilePreview(f));
+    if (!cached) setInlinePreview((prev) => ({ ...prev, [f.id]: data }));
+    setFullView({ file: f, ...data });
+  };
+
+  const stepFullView = (dir: -1 | 1) => {
+    if (!fullView || filtered.length <= 1) return;
+    const idx = filtered.findIndex((x) => x.id === fullView.file.id);
+    const next = filtered[(idx + dir + filtered.length) % filtered.length];
+    if (next) openFullView(next);
+  };
+
+  // Keyboard arrows & escape inside expanded reader
+  useEffect(() => {
+    if (!fullView) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullView(null);
+      else if (e.key === 'ArrowRight') stepFullView(1);
+      else if (e.key === 'ArrowLeft') stepFullView(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullView, filtered]);
+
   const handleFiles = async (list: FileList | null) => {
     if (!list) return;
     for (const f of Array.from(list)) {
@@ -52,33 +125,10 @@ export const FilesView: React.FC<FilesViewProps> = ({
     }
   };
 
-  const openPreview = async (f: ClassFile) => {
-    if (f.hasBlob) {
-      const blob = await getFileBlob(f.id);
-      if (blob) {
-        if (f.mimeType.startsWith('text/') || f.mimeType === 'application/json' || /\.(md|txt|csv)$/i.test(f.name)) {
-          const text = await blob.text();
-          setPreview({ file: f, text });
-          return;
-        }
-        const url = URL.createObjectURL(blob);
-        setPreview({ file: f, url });
-        return;
-      }
-    }
-    setPreview({
-      file: f,
-      text: f.generatedContent ?? 'File metadata saved locally. Upload a file to preview binary contents.',
-    });
-  };
-
-  const closePreview = () => {
-    if (preview?.url) URL.revokeObjectURL(preview.url);
-    setPreview(null);
-  };
+  const fullIdx = fullView ? filtered.findIndex((x) => x.id === fullView.file.id) : -1;
 
   return (
-    <div className="page-pad">
+    <div className="page-pad view-enter">
       <header
         style={{
           display: 'flex',
@@ -92,7 +142,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
       >
         <div>
           <div className="eyebrow" style={{ marginBottom: 6 }}>
-            Stored offline in your browser
+            Click any file row to expand preview
           </div>
           <h1 className="display-md">Class Downloads</h1>
         </div>
@@ -152,18 +202,20 @@ export const FilesView: React.FC<FilesViewProps> = ({
         }}
         style={{
           marginTop: 18,
-          padding: '18px 20px',
+          padding: '16px 18px',
           border: `1px dashed ${dragActive ? 'var(--accent)' : 'var(--rule-soft)'}`,
+          borderRadius: 'var(--radius)',
           background: dragActive ? 'var(--accent-wash)' : 'var(--paper-tint)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           gap: 12,
           flexWrap: 'wrap',
+          transition: 'border-color 150ms var(--ease), background-color 150ms var(--ease)',
         }}
       >
         <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-          Drop PDFs, lecture slides, problem sets, or images here. Files save locally via IndexedDB for instant phone or laptop access.
+          Drop PDFs, slides, problem sets, or images here. Stored offline in your browser via IndexedDB.
         </div>
         <button type="button" className="btn btn-xs" onClick={() => inputRef.current?.click()}>
           Choose files
@@ -175,7 +227,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className={`btn btn-xs ${courseFilter === 'all' ? 'btn-primary' : 'btn-soft'}`}
+            className={`chip-btn ${courseFilter === 'all' ? 'active' : ''}`}
             onClick={() => setCourseFilter('all')}
           >
             All courses
@@ -184,7 +236,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             <button
               key={c.id}
               type="button"
-              className={`btn btn-xs ${courseFilter === c.id ? 'btn-primary' : 'btn-soft'}`}
+              className={`chip-btn ${courseFilter === c.id ? 'active' : ''}`}
               onClick={() => setCourseFilter(c.id)}
             >
               {c.code}
@@ -207,127 +259,283 @@ export const FilesView: React.FC<FilesViewProps> = ({
         </select>
       </div>
 
-      {/* Editorial Ledger */}
-      <div>
+      {/* Expandable Editorial Ledger */}
+      <div style={{ marginTop: 4 }}>
         {filtered.length === 0 ? (
           <div style={{ padding: '36px 0', color: 'var(--ink-muted)', fontSize: 14 }}>
             No class downloads match these filters.
           </div>
         ) : (
-          filtered.map((f) => (
-            <div key={f.id} className="file-row">
-              <span className="font-mono" style={{ fontSize: 11, color: f.pinned ? 'var(--accent-ink)' : 'var(--ink-muted)' }}>
-                {courseCode(f.courseId)}
-              </span>
-
-              <div style={{ minWidth: 0 }}>
-                <button
-                  type="button"
-                  onClick={() => openPreview(f)}
-                  style={{
-                    fontWeight: 500,
-                    fontSize: 14.5,
-                    display: 'block',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    maxWidth: '100%',
+          filtered.map((f) => {
+            const isExpanded = expandedId === f.id;
+            const data = inlinePreview[f.id];
+            return (
+              <div key={f.id} className={`file-item ${isExpanded ? 'expanded' : ''}`}>
+                <div
+                  className="file-row"
+                  onClick={() => toggleExpand(f)}
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleExpand(f);
+                    }
                   }}
                 >
-                  {f.name}
-                </button>
-                {f.note && (
-                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>{f.note}</div>
-                )}
+                  <span className="font-mono" style={{ fontSize: 11, color: f.pinned ? 'var(--accent-ink)' : 'var(--ink-muted)', fontWeight: f.pinned ? 600 : 400 }}>
+                    {courseCode(f.courseId)}
+                  </span>
+
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span
+                        style={{
+                          fontWeight: 500,
+                          fontSize: 14.5,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {f.name}
+                      </span>
+                      <span className="file-chevron" aria-hidden="true">
+                        <IconChevronDown size={14} />
+                      </span>
+                    </div>
+                    {f.note && (
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>{f.note}</div>
+                    )}
+                  </div>
+
+                  <span className="tag file-row-meta" style={{ justifySelf: 'start' }}>
+                    {KIND_LABELS[f.kind]}
+                  </span>
+
+                  <span className="font-mono tabular file-row-meta" style={{ fontSize: 11, color: 'var(--ink-faint)' }}>
+                    {formatBytes(f.sizeBytes)} · {formatTimestamp(f.uploadedAt)}
+                  </span>
+
+                  <div
+                    className="file-row-actions"
+                    style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-soft"
+                      onClick={() => openFullView(f)}
+                      title="Open expanded full-screen reader"
+                    >
+                      <IconExpand size={12} /> Expand
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-xs ${f.pinned ? 'btn-accent' : 'btn-soft'}`}
+                      onClick={() => onTogglePin(f.id)}
+                    >
+                      {f.pinned ? 'Pinned' : 'Pin'}
+                    </button>
+                    <button type="button" className="btn btn-xs" onClick={() => onDownloadFile(f)}>
+                      <IconDownload size={12} /> Save
+                    </button>
+                  </div>
+                </div>
+
+                {/* Smooth Inline Expanded Drawer */}
+                <div className={`accordion ${isExpanded ? 'open' : ''}`}>
+                  <div className="accordion-inner">
+                    <div
+                      style={{
+                        padding: '0 14px 16px',
+                        borderTop: '1px solid var(--rule-soft)',
+                        paddingTop: 14,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
+                        <span className="eyebrow">
+                          Quick preview · {KIND_LABELS[f.kind]} · {formatBytes(f.sizeBytes)}
+                        </span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button type="button" className="btn btn-xs btn-primary" onClick={() => openFullView(f)}>
+                            <IconExpand size={12} /> Open full view
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-soft"
+                            style={{ color: 'var(--accent-ink)' }}
+                            onClick={() => {
+                              setExpandedId(null);
+                              onDeleteFile(f.id);
+                            }}
+                          >
+                            <IconTrash size={12} /> Remove
+                          </button>
+                        </div>
+                      </div>
+
+                      {!data ? (
+                        <div className="font-mono" style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '12px 0' }}>
+                          Loading preview…
+                        </div>
+                      ) : data.text !== undefined ? (
+                        <pre
+                          className="font-mono"
+                          style={{
+                            whiteSpace: 'pre-wrap',
+                            fontSize: 12.5,
+                            lineHeight: 1.6,
+                            padding: 14,
+                            background: 'var(--paper)',
+                            border: '1px solid var(--rule-soft)',
+                            borderRadius: 'var(--radius)',
+                            maxHeight: 240,
+                            overflowY: 'auto',
+                            margin: 0,
+                          }}
+                        >
+                          {data.text}
+                        </pre>
+                      ) : data.url && f.mimeType.startsWith('image/') ? (
+                        <img
+                          src={data.url}
+                          alt={f.name}
+                          style={{ maxWidth: '100%', maxHeight: 260, borderRadius: 'var(--radius)', border: '1px solid var(--rule-soft)' }}
+                        />
+                      ) : (
+                        <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', padding: '10px 0' }}>
+                          Click <strong>Open full view</strong> or <strong>Save</strong> to inspect this file.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
-
-              <span className="tag file-row-meta" style={{ justifySelf: 'start' }}>
-                {KIND_LABELS[f.kind]}
-              </span>
-
-              <span className="font-mono tabular file-row-meta" style={{ fontSize: 11, color: 'var(--ink-faint)' }}>
-                {formatBytes(f.sizeBytes)} · {formatTimestamp(f.uploadedAt)}
-              </span>
-
-              <div className="file-row-actions" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className={`btn btn-xs ${f.pinned ? 'btn-accent' : 'btn-soft'}`}
-                  onClick={() => onTogglePin(f.id)}
-                >
-                  {f.pinned ? 'Pinned' : 'Pin'}
-                </button>
-                <button type="button" className="btn btn-xs" onClick={() => onDownloadFile(f)}>
-                  <IconDownload size={12} /> Save
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-soft"
-                  onClick={() => onDeleteFile(f.id)}
-                  aria-label={`Delete ${f.name}`}
-                >
-                  <IconTrash size={12} />
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
-      {/* Preview Modal */}
-      {preview && (
-        <div className="backdrop" onClick={closePreview}>
-          <div className="modal-panel" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+      {/* Full Expanded Reader Modal */}
+      {fullView && (
+        <div className="backdrop" onClick={() => setFullView(null)}>
+          <div className="modal-panel modal-expanded" onClick={(e) => e.stopPropagation()}>
+            {/* Header bar */}
+            <div
+              style={{
+                padding: '16px 22px',
+                borderBottom: '1px solid var(--rule-soft)',
+                background: 'var(--paper-elevated)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 14,
+                flexWrap: 'wrap',
+              }}
+            >
               <div style={{ minWidth: 0 }}>
-                <div className="eyebrow">{courseCode(preview.file.courseId)} · {KIND_LABELS[preview.file.kind]}</div>
-                <h2 className="display-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {preview.file.name}
+                <div className="eyebrow">
+                  {courseCode(fullView.file.courseId)} · {KIND_LABELS[fullView.file.kind]} · {formatBytes(fullView.file.sizeBytes)}
+                </div>
+                <h2 className="display-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2 }}>
+                  {fullView.file.name}
                 </h2>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn btn-xs btn-primary" onClick={() => onDownloadFile(preview.file)}>
+
+              <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
+                {filtered.length > 1 && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 4 }}>
+                    <button type="button" className="btn btn-xs btn-soft" onClick={() => stepFullView(-1)} aria-label="Previous file">
+                      <IconChevronLeft size={13} />
+                    </button>
+                    <span className="font-mono tabular" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      {fullIdx + 1}/{filtered.length}
+                    </span>
+                    <button type="button" className="btn btn-xs btn-soft" onClick={() => stepFullView(1)} aria-label="Next file">
+                      <IconChevronRight size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {fullView.text !== undefined && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-soft"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(fullView.text ?? '').then(() => setCopied(true));
+                    }}
+                  >
+                    <IconCopy size={12} /> {copied ? 'Copied' : 'Copy'}
+                  </button>
+                )}
+
+                <button type="button" className="btn btn-xs btn-primary" onClick={() => onDownloadFile(fullView.file)}>
                   <IconDownload size={12} /> Download
                 </button>
-                <button type="button" onClick={closePreview} aria-label="Close preview">
+                <button
+                  type="button"
+                  onClick={() => setFullView(null)}
+                  aria-label="Close expanded view"
+                  style={{ padding: 6 }}
+                >
                   <IconX size={18} />
                 </button>
               </div>
             </div>
 
-            {preview.text !== undefined ? (
-              <pre
-                className="font-mono"
-                style={{
-                  whiteSpace: 'pre-wrap',
-                  fontSize: 12.5,
-                  lineHeight: 1.6,
-                  padding: 16,
-                  background: 'var(--paper-tint)',
-                  border: '1px solid var(--rule-soft)',
-                  maxHeight: '62vh',
-                  overflowY: 'auto',
-                }}
-              >
-                {preview.text}
-              </pre>
-            ) : preview.url && preview.file.mimeType.startsWith('image/') ? (
-              <img
-                src={preview.url}
-                alt={preview.file.name}
-                style={{ maxWidth: '100%', maxHeight: '64vh', border: '1px solid var(--rule-soft)' }}
-              />
-            ) : preview.url && preview.file.mimeType === 'application/pdf' ? (
-              <iframe
-                src={preview.url}
-                title={preview.file.name}
-                style={{ width: '100%', height: '65vh', border: '1px solid var(--rule-soft)' }}
-              />
-            ) : (
-              <div style={{ padding: 24, border: '1px solid var(--rule-soft)', color: 'var(--ink-muted)', fontSize: 14 }}>
-                Inline preview isn’t available for this file type. Click <strong>Download</strong> to open it.
-              </div>
-            )}
+            {/* Body */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '22px clamp(16px, 4vw, 44px)', background: 'var(--paper)' }}>
+              {fullView.file.note && (
+                <div
+                  style={{
+                    borderLeft: '3px solid var(--accent)',
+                    background: 'var(--paper-tint)',
+                    padding: '10px 14px',
+                    borderRadius: '0 var(--radius) var(--radius) 0',
+                    marginBottom: 18,
+                    fontSize: 13.5,
+                    color: 'var(--ink-muted)',
+                  }}
+                >
+                  {fullView.file.note}
+                </div>
+              )}
+
+              {fullView.text !== undefined ? (
+                <pre
+                  className="font-mono"
+                  style={{
+                    whiteSpace: 'pre-wrap',
+                    fontSize: 13.5,
+                    lineHeight: 1.72,
+                    maxWidth: '82ch',
+                    margin: '0 auto',
+                  }}
+                >
+                  {fullView.text}
+                </pre>
+              ) : fullView.url && fullView.file.mimeType.startsWith('image/') ? (
+                <div style={{ textAlign: 'center' }}>
+                  <img
+                    src={fullView.url}
+                    alt={fullView.file.name}
+                    style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: 'var(--radius)', border: '1px solid var(--rule-soft)' }}
+                  />
+                </div>
+              ) : fullView.url && fullView.file.mimeType === 'application/pdf' ? (
+                <iframe
+                  src={fullView.url}
+                  title={fullView.file.name}
+                  style={{ width: '100%', height: '100%', minHeight: 520, border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)' }}
+                />
+              ) : (
+                <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+                  Inline preview isn’t available for this file format. Click <strong>Download</strong> to open it.
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

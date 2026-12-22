@@ -20,7 +20,7 @@ import {
   todayKey,
 } from '../lib/date';
 import { eventsOnDate, findOpenGaps, totalOpenMinutes } from '../agents/calendarAgent';
-import { IconArrowRight, IconCheck, IconDownload, IconPlus } from './Icons';
+import { IconArrowRight, IconCheck, IconCheckAnimated, IconDownload, IconPlus } from './Icons';
 
 interface DeskViewProps {
   studentName: string;
@@ -32,6 +32,7 @@ interface DeskViewProps {
   notes: NoteItem[];
   files: ClassFile[];
   prefs: SchedulePreferences;
+  completingIds: Set<string>;
   onNavigate: (view: ViewId) => void;
   onOpenEmail: (emailId: string) => void;
   onArchiveEmail: (emailId: string) => void;
@@ -42,6 +43,7 @@ interface DeskViewProps {
   onOpenNote: (noteId: string) => void;
   onDownloadFile: (file: ClassFile) => void;
   onOpenAgent: (agent: AgentId, prompt?: string) => void;
+  onOpenPlanDay: (dateKey?: string) => void;
 }
 
 export const DeskView: React.FC<DeskViewProps> = ({
@@ -52,6 +54,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
   notes,
   files,
   prefs,
+  completingIds,
   onNavigate,
   onOpenEmail,
   onArchiveEmail,
@@ -62,6 +65,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
   onOpenNote,
   onDownloadFile,
   onOpenAgent,
+  onOpenPlanDay,
 }) => {
   const [quickTask, setQuickTask] = useState('');
   const today = todayKey();
@@ -128,7 +132,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
   };
 
   return (
-    <div className="page-pad">
+    <div className="page-pad view-enter">
       {/* Masthead */}
       <header className="desk-masthead">
         <div>
@@ -146,7 +150,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => onOpenAgent('calendar', 'Plan my homework today and protect 90 minutes free tonight')}
+              onClick={() => onOpenPlanDay(today)}
             >
               Plan my day
             </button>
@@ -155,7 +159,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
               New event
             </button>
             <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenAgent('inbox')}>
-              Check inbox
+              Ask Postmaster
             </button>
           </div>
         </div>
@@ -287,16 +291,27 @@ export const DeskView: React.FC<DeskViewProps> = ({
                   const course = courseById(task.courseId);
                   const days = task.dueDate ? diffDays(today, task.dueDate) : null;
                   const urgent = days !== null && days <= 0;
+                  const isCompleting = completingIds.has(task.id);
                   return (
-                    <div key={task.id} className="ledger-row" style={{ alignItems: 'center' }}>
+                    <div
+                      key={task.id}
+                      className={`ledger-row ${isCompleting ? 'task-completing' : ''}`}
+                      style={{ alignItems: 'center' }}
+                    >
                       <button
                         type="button"
-                        className="check-box"
+                        className={`check-box ${isCompleting ? 'checked' : ''}`}
                         onClick={() => onToggleTask(task.id)}
                         aria-label={`Mark "${task.title}" complete`}
-                      />
+                      >
+                        {isCompleting && <IconCheckAnimated size={12} />}
+                      </button>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 14.5, fontWeight: 500, lineHeight: 1.35 }}>{task.title}</div>
+                        <div style={{ fontSize: 14.5, fontWeight: 500, lineHeight: 1.35 }}>
+                          <span className={`task-title-wrap ${isCompleting ? 'done' : ''}`}>
+                            {task.title}
+                          </span>
+                        </div>
                         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 4 }}>
                           {course && <span className="tag">{course.code}</span>}
                           <span

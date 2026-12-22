@@ -521,6 +521,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       studentName: 'Alex',
       termLabel: 'Fall Term',
       sprintLabel: 'Final Two Weeks',
+      theme: 'light',
     },
     agentMessages: [
       {
@@ -528,21 +529,21 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
         agent: 'inbox',
         role: 'agent',
         timestamp: hoursAgo(1),
-        text: `Morning sweep complete. ${replyCount} emails need your reply today: Dr. Patel (lab partner), Elena Torres (registration hold), and Marcus Reyes (robotics slides). Ask me to summarize a course or draft a reply.`,
+        text: `Postmaster morning sweep complete. ${replyCount} emails need your reply today: Dr. Patel (lab partner), Elena Torres (registration hold), and Marcus Reyes (robotics slides). Ask me to summarize a course or draft a reply.`,
       },
       {
         id: uid('msg'),
         agent: 'calendar',
         role: 'agent',
         timestamp: hoursAgo(1),
-        text: `Ready to schedule classes, clubs, homework, and protected free time. Try: "Add debate club Wednesdays 5:30 to 7:00 PM at Halloran 202" or "Plan my homework today and keep 2 hours free tonight."`,
+        text: `Timekeeper is ready to place classes, clubs, meals, homework, and quiet free time. Try: "Add debate club Wednesdays 5:30 to 7:00 PM at Halloran 202" or click Plan my day to set lunch and dinner times first.`,
       },
       {
         id: uid('msg'),
         agent: 'course',
         role: 'agent',
         timestamp: hoursAgo(1),
-        text: `Paste any syllabus snippet, homework list, or messy lecture notes and I'll break them into dated tasks with time estimates.`,
+        text: `Archivist turns pasted syllabi, homework lists, or rough lecture notes into dated assignments with time estimates.`,
       },
     ],
     dismissedAlerts: [],

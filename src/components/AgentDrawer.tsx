@@ -18,12 +18,13 @@ interface AgentDrawerProps {
     tasks: Array<{ title: string; courseId?: string; dueDate: string | null; estMinutes: number; priority: TaskPriority }>
   ) => void;
   onOpenEmail: (emailId: string) => void;
+  onOpenPlanDay: () => void;
 }
 
 const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string[] }> = {
   inbox: {
-    label: 'Inbox Clerk',
-    desc: 'Summarizes threads, flags replies, drafts answers.',
+    label: 'Postmaster',
+    desc: 'Reads your mail, flags letters needing a reply, drafts responses.',
     prompts: [
       'What emails need a reply?',
       'Summarize my inbox',
@@ -32,16 +33,15 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
     ],
   },
   calendar: {
-    label: 'Time Architect',
-    desc: 'Schedules clubs & events, protects free time, fits homework.',
+    label: 'Timekeeper',
+    desc: 'Schedules clubs & events, protects meals and quiet free time.',
     prompts: [
-      'Plan my homework today and protect 2 hours free tonight',
       'Add debate club Wed 5:30 to 7:00 PM at Halloran 202',
       'Where am I free tomorrow?',
     ],
   },
   course: {
-    label: 'Course Clerk',
+    label: 'Archivist',
     desc: 'Turns raw syllabus notes or homework lists into dated tasks.',
     prompts: [
       'Read ch 14 for HIST by tomorrow 45m\nSubmit lab sheet Friday 30m !high',
@@ -62,6 +62,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
   onApplyBlocks,
   onAddSuggestedTasks,
   onOpenEmail,
+  onOpenPlanDay,
 }) => {
   const [input, setInput] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
@@ -217,8 +218,20 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
         </div>
 
         {/* Starter chips + input */}
-        <div style={{ borderTop: '1px solid var(--rule)', padding: '12px 16px calc(16px + env(safe-area-inset-bottom))', background: 'var(--paper)' }}>
+        <div style={{ borderTop: '1px solid var(--rule-soft)', padding: '12px 16px calc(16px + env(safe-area-inset-bottom))', background: 'var(--paper)' }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+            {activeAgent === 'calendar' && (
+              <button
+                type="button"
+                className="btn btn-xs btn-accent"
+                onClick={() => {
+                  onClose();
+                  onOpenPlanDay();
+                }}
+              >
+                Plan day with meals
+              </button>
+            )}
             {meta.prompts.map((p) => (
               <button
                 key={p}

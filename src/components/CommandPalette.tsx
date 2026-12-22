@@ -24,6 +24,9 @@ interface CommandPaletteProps {
   onDownloadFile: (f: ClassFile) => void;
   onQuickAddTask: (text: string) => void;
   onRunAgent: (agent: AgentId, prompt: string) => void;
+  onOpenPlanDay: () => void;
+  onToggleTheme: () => void;
+  resolvedTheme: 'light' | 'dark';
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
@@ -40,6 +43,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onDownloadFile,
   onQuickAddTask,
   onRunAgent,
+  onOpenPlanDay,
+  onToggleTheme,
+  resolvedTheme,
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -63,7 +69,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: 'qa_task',
           group: 'Capture',
           title: `Add task: "${query.trim()}"`,
-          sub: 'Course Clerk parses due date, duration, and course',
+          sub: 'Archivist parses due date, duration, and course',
           run: () => {
             onQuickAddTask(query.trim());
             onClose();
@@ -72,7 +78,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         {
           id: 'qa_cal',
           group: 'Capture',
-          title: `Ask Time Architect: "${query.trim()}"`,
+          title: `Ask Timekeeper: "${query.trim()}"`,
           sub: 'Schedule an event, club, or find open time',
           run: () => {
             onRunAgent('calendar', query.trim());
@@ -82,7 +88,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         {
           id: 'qa_inbox',
           group: 'Capture',
-          title: `Ask Inbox Clerk: "${query.trim()}"`,
+          title: `Ask Postmaster: "${query.trim()}"`,
           sub: 'Search emails or draft a reply',
           run: () => {
             onRunAgent('inbox', query.trim());
@@ -94,10 +100,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         { id: 'go_desk', group: 'Jump', title: 'Desk (Today)', sub: 'Overview', run: () => { onNavigate('desk'); onClose(); } },
         { id: 'go_cal', group: 'Jump', title: 'Calendar', sub: 'Day, week & time blocking', run: () => { onNavigate('calendar'); onClose(); } },
         { id: 'go_inbox', group: 'Jump', title: 'Inbox', sub: 'Split triage & replies', run: () => { onNavigate('inbox'); onClose(); } },
-        { id: 'go_tasks', group: 'Jump', title: 'Tasks', sub: 'List & board', run: () => { onNavigate('tasks'); onClose(); } },
+        { id: 'go_tasks', group: 'Jump', title: 'Tasks', sub: 'List & Kanban board', run: () => { onNavigate('tasks'); onClose(); } },
         { id: 'go_notes', group: 'Jump', title: 'Notes', sub: 'Course notebook', run: () => { onNavigate('notes'); onClose(); } },
-        { id: 'go_files', group: 'Jump', title: 'Class Downloads', sub: 'Offline files', run: () => { onNavigate('files'); onClose(); } },
-        { id: 'act_plan', group: 'Assistants', title: 'Plan my day & protect free time', sub: 'Time Architect', run: () => { onRunAgent('calendar', 'Plan my homework today and protect 90 minutes free tonight'); onClose(); } },
+        { id: 'go_files', group: 'Jump', title: 'Class Downloads', sub: 'Expandable offline files', run: () => { onNavigate('files'); onClose(); } },
+        { id: 'act_plan', group: 'Timekeeper', title: 'Plan my day (lunch, dinner & study)', sub: 'Choose meal windows first', run: () => { onOpenPlanDay(); onClose(); } },
+        { id: 'act_theme', group: 'Display', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`, sub: 'Toggle appearance', run: () => { onToggleTheme(); onClose(); } },
       ];
 
   const searchHits: Item[] = q
