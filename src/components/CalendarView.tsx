@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import {
   CalendarEvent,
   Course,
-  ProposedBlock,
   SchedulePreferences,
   TaskItem,
 } from '../types';
@@ -36,8 +35,7 @@ interface CalendarViewProps {
   onDropTask: (taskId: string, date: string, startMin: number) => void;
   onImportIcs: (text: string) => void;
   onRunCalendarAgent: (prompt: string) => void;
-  onQuickPlanDay: (dateKey: string) => ProposedBlock[];
-  onApplyProposed: (blocks: ProposedBlock[]) => void;
+  onOpenPlanDay: (dateKey: string) => void;
 }
 
 const START_HOUR = 7;
@@ -99,15 +97,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onDropTask,
   onImportIcs,
   onRunCalendarAgent,
-  onQuickPlanDay,
-  onApplyProposed,
+  onOpenPlanDay,
 }) => {
   const [mode, setMode] = useState<CalMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
   );
   const [anchorDate, setAnchorDate] = useState(todayKey());
   const [agentPrompt, setAgentPrompt] = useState('');
-  const [previewBlocks, setPreviewBlocks] = useState<ProposedBlock[]>([]);
   const [dragEventId, setDragEventId] = useState<string | null>(null);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -171,8 +167,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   };
 
   const handlePreviewAutoPlan = () => {
-    const proposed = onQuickPlanDay(anchorDate);
-    setPreviewBlocks(proposed);
+    onOpenPlanDay(anchorDate);
   };
 
   const openGaps = findOpenGaps(events, anchorDate, prefs, {
@@ -183,7 +178,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const agendaDates = Array.from({ length: 7 }, (_, i) => addDays(anchorDate, i));
 
   return (
-    <div>
+    <div className="view-enter">
       {/* Top Toolbar */}
       <div
         style={{
@@ -273,7 +268,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </div>
 
-      {/* Inline Time Architect Command Strip */}
+      {/* Inline Timekeeper Command Strip */}
       <div
         style={{
           padding: '0 clamp(16px, 3vw, 36px) 16px',
@@ -288,7 +283,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="text"
             className="field-input"
             style={{ padding: '7px 11px', fontSize: 13 }}
-            placeholder='Ask Time Architect — e.g. "Add debate Tue & Thu 5-6:30pm" or "Keep 2h free tonight"'
+            placeholder='Ask Timekeeper — e.g. "Add debate Tue & Thu 5-6:30pm" or "Keep 2h free tonight"'
             value={agentPrompt}
             onChange={(e) => setAgentPrompt(e.target.value)}
           />
@@ -297,7 +292,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </button>
         </form>
         <button type="button" className="btn btn-sm btn-accent" onClick={handlePreviewAutoPlan}>
-          Auto-plan {anchorDate === today ? 'today' : weekdayShort(dayOfWeekFromKey(anchorDate))}
+          Plan {anchorDate === today ? 'today' : weekdayShort(dayOfWeekFromKey(anchorDate))}
         </button>
       </div>
 
@@ -338,59 +333,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       </div>
 
       {/* Preview Auto-Plan Banner */}
-      {previewBlocks.length > 0 && (
-        <div
-          style={{
-            margin: '0 clamp(16px, 3vw, 36px) 14px',
-            border: '1px solid var(--rule)',
-            background: 'var(--accent-wash)',
-            padding: '12px 16px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
-            <span className="font-mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
-              Draft plan for {formatDateShort(anchorDate)} — {previewBlocks.length} suggested blocks
-            </span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-xs btn-primary"
-                onClick={() => {
-                  onApplyProposed(previewBlocks);
-                  setPreviewBlocks([]);
-                }}
-              >
-                Apply to calendar
-              </button>
-              <button type="button" className="btn btn-xs btn-soft" onClick={() => setPreviewBlocks([])}>
-                Dismiss
-              </button>
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {previewBlocks.map((b) => (
-              <div
-                key={b.id}
-                style={{
-                  border: '1px solid var(--ink)',
-                  background: 'var(--paper)',
-                  padding: '5px 9px',
-                  fontSize: 12,
-                }}
-              >
-                <span className="font-mono" style={{ fontSize: 10.5, color: b.category === 'free' ? 'var(--ink-muted)' : 'var(--accent-ink)' }}>
-                  {formatMinShort(b.startMin)}–{formatMinShort(b.endMin)}
-                </span>{' '}
-                <strong>{b.title}</strong>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       <div className="cal-shell">
         {/* Calendar Grid or Agenda */}
-        <div style={{ minWidth: 0, overflowX: 'auto' }}>
+        <div key={`${mode}_${anchorDate}`} className="pane-enter" style={{ minWidth: 0, overflowX: 'auto' }}>
           {mode === 'agenda' ? (
             <div style={{ padding: '18px clamp(16px, 3vw, 32px) 48px' }}>
               {agendaDates.map((dk) => {
@@ -569,46 +515,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           title={`Add block at ${formatMin(h * 60)}`}
                         />
                       ))}
-
-                      {/* Preview blocks */}
-                      {previewBlocks
-                        .filter((b) => b.date === dk)
-                        .map((b) => {
-                          const top = Math.max(0, ((b.startMin - START_HOUR * 60) / 60) * HOUR_H);
-                          const height = Math.max(24, ((b.endMin - b.startMin) / 60) * HOUR_H - 2);
-                          const tight = height < 42;
-                          return (
-                            <div
-                              key={b.id}
-                              style={{
-                                position: 'absolute',
-                                top,
-                                left: 3,
-                                right: 3,
-                                height,
-                                border: '1px dashed var(--accent)',
-                                background: 'var(--accent-wash)',
-                                padding: tight ? '2px 5px' : '4px 6px',
-                                fontSize: tight ? 10.5 : 11,
-                                lineHeight: 1.2,
-                                overflow: 'hidden',
-                                display: 'flex',
-                                flexDirection: tight ? 'row' : 'column',
-                                alignItems: tight ? 'center' : 'flex-start',
-                                gap: tight ? 5 : 1,
-                                zIndex: 4,
-                                pointerEvents: 'none',
-                              }}
-                            >
-                              <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--accent-ink)', flexShrink: 0 }}>
-                                {tight ? formatMinShort(b.startMin) : `DRAFT · ${formatMinShort(b.startMin)}`}
-                              </div>
-                              <div style={{ fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', minWidth: 0 }}>
-                                {b.title}
-                              </div>
-                            </div>
-                          );
-                        })}
 
                       {/* Scheduled Events */}
                       {layoutOverlappingEvents(dayEvs).map(({ event: ev, col, totalCols }) => {

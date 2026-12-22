@@ -141,7 +141,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const courseLabel = (id?: string) => courses.find((c) => c.id === id)?.code;
 
   return (
-    <div>
+    <div className="view-enter">
       {/* Header */}
       <div
         style={{
@@ -156,7 +156,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
         <div>
           <h1 className="display-md">Inbox</h1>
           <div className="eyebrow" style={{ marginTop: 4 }}>
-            Split triage · Auto-summarized by Inbox Clerk
+            Split triage · Auto-summarized by Postmaster
           </div>
         </div>
 
@@ -165,7 +165,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
             Run triage scan
           </button>
           <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenInboxAgent()}>
-            Ask Inbox Clerk
+            Ask Postmaster
           </button>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => setImportOpen(true)}>
             <IconPlus size={13} />
@@ -275,7 +275,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           </div>
         </div>
 
-        {/* Reader + Inbox Clerk Brief */}
+        {/* Reader + Postmaster Brief */}
         <div className="inbox-reader">
           {!selected ? (
             <div style={{ paddingTop: 48, color: 'var(--ink-muted)' }}>
@@ -283,11 +283,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 Select a message to read.
               </div>
               <p style={{ fontSize: 14, maxWidth: '44ch' }}>
-                Inbox Clerk summarizes each thread, flags anything expecting an answer, and pulls out dates or tasks before you open it.
+                Postmaster summarizes each thread, flags anything expecting an answer, and pulls out dates or tasks before you open it.
               </p>
             </div>
           ) : (
-            <div>
+            <div key={selected.id} className="pane-enter">
               <button
                 type="button"
                 className="btn btn-ghost btn-xs show-mobile"
@@ -329,7 +329,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 </div>
               </div>
 
-              {/* Inbox Clerk Summary Box */}
+              {/* Postmaster Summary Box */}
               <div
                 style={{
                   border: '1px solid var(--rule)',
@@ -340,7 +340,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
                   <span className="eyebrow" style={{ color: 'var(--ink)' }}>
-                    Inbox Clerk · Summary
+                    Postmaster · Summary
                   </span>
                   <span className="font-mono" style={{ fontSize: 11, color: selected.needsReply ? 'var(--accent-ink)' : 'var(--ink-muted)' }}>
                     {selected.reason}
@@ -555,7 +555,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 <textarea
                   className="field-textarea"
                   rows={6}
-                  placeholder="Paste the email text here. Inbox Clerk summarizes it, detects reply urgency, and checks for dates or meeting times."
+                  placeholder="Paste the email text here. Postmaster summarizes it, detects reply urgency, and checks for dates or meeting times."
                   value={impBody}
                   onChange={(e) => setImpBody(e.target.value)}
                   required

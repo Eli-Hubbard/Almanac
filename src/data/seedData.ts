@@ -359,24 +359,35 @@ export function buildSeedState(): AlmanacState {
 
 Connects the circulation around a closed boundary curve **C** to the flux of the curl across the surface **S**:
 
-\`\`\`
-∮_C F · dr = ∬_S (∇ × F) · dS
-\`\`\`
+$$
+\\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_S (\\nabla \\times \\mathbf{F}) \\cdot d\\mathbf{S}
+$$
 
 ## Orientation Rule
 
-- Thumb points along the chosen unit normal **n**.
-- Fingers curl in the positive direction along **C**.
+- Thumb points along the chosen unit normal $\\mathbf{n}$.
+- Fingers curl in the positive direction along $C$.
 - If the curve runs clockwise when viewed from above, negate the normal.
 
 > Always check whether the problem asks for *upward* or *outward* orientation before integrating.
+
+## Quick Theorem Reference
+
+| Theorem | Relation | Dimension |
+| --- | --- | --- |
+| Fundamental (Line) | $\\int_C \\nabla f \\cdot d\\mathbf{r} = f(B) - f(A)$ | 1D in 2D/3D |
+| Green's | $\\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_D \\left(\\frac{\\partial Q}{\\partial x} - \\frac{\\partial P}{\\partial y}\\right) dA$ | 2D |
+| Stokes' | $\\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_S (\\nabla \\times \\mathbf{F}) \\cdot d\\mathbf{S}$ | 2D surface in 3D |
+| Divergence | $\\iint_{\\partial E} \\mathbf{F} \\cdot d\\mathbf{S} = \\iiint_E (\\nabla \\cdot \\mathbf{F})\\,dV$ | 3D volume |
+
+---
 
 ## Common Traps
 
 - [ ] Practice converting paraboloid boundary into polar coordinates
 - [ ] Review Problem Set 8 #7 before Friday's quiz
-- Don't forget the Jacobian factor \`r\` when switching \`dA = r dr dθ\`.
-- If **F** is conservative (\`curl F = 0\`), the closed integral is automatically \`0\`.
+- Don't forget the Jacobian factor $r$ when switching $dA = r\\,dr\\,d\\theta$.
+- If $\\mathbf{F}$ is conservative ($\\nabla \\times \\mathbf{F} = \\mathbf{0}$), the closed integral is automatically $0$.
 `,
     },
     {
@@ -521,6 +532,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       studentName: 'Alex',
       termLabel: 'Fall Term',
       sprintLabel: 'Final Two Weeks',
+      theme: 'light',
     },
     agentMessages: [
       {
@@ -528,21 +540,21 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
         agent: 'inbox',
         role: 'agent',
         timestamp: hoursAgo(1),
-        text: `Morning sweep complete. ${replyCount} emails need your reply today: Dr. Patel (lab partner), Elena Torres (registration hold), and Marcus Reyes (robotics slides). Ask me to summarize a course or draft a reply.`,
+        text: `Postmaster morning sweep complete. ${replyCount} emails need your reply today: Dr. Patel (lab partner), Elena Torres (registration hold), and Marcus Reyes (robotics slides). Ask me to summarize a course or draft a reply.`,
       },
       {
         id: uid('msg'),
         agent: 'calendar',
         role: 'agent',
         timestamp: hoursAgo(1),
-        text: `Ready to schedule classes, clubs, homework, and protected free time. Try: "Add debate club Wednesdays 5:30 to 7:00 PM at Halloran 202" or "Plan my homework today and keep 2 hours free tonight."`,
+        text: `Timekeeper is ready to place classes, clubs, meals, homework, and quiet free time. Try: "Add debate club Wednesdays 5:30 to 7:00 PM at Halloran 202" or click Plan my day to set lunch and dinner times first.`,
       },
       {
         id: uid('msg'),
         agent: 'course',
         role: 'agent',
         timestamp: hoursAgo(1),
-        text: `Paste any syllabus snippet, homework list, or messy lecture notes and I'll break them into dated tasks with time estimates.`,
+        text: `Archivist turns pasted syllabi, homework lists, or rough lecture notes into dated assignments with time estimates.`,
       },
     ],
     dismissedAlerts: [],

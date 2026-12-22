@@ -288,15 +288,73 @@ export function planStudyAndFreeTime(
   events: CalendarEvent[],
   targetDate: string,
   prefs: SchedulePreferences,
-  options?: { reserveFreeMin?: number; maxStudyBlocks?: number; preferCourseId?: string }
+  options?: {
+    reserveFreeMin?: number;
+    maxStudyBlocks?: number;
+    preferCourseId?: string;
+    lunchWindow?: { startMin: number; endMin: number } | null;
+    dinnerWindow?: { startMin: number; endMin: number } | null;
+    includeMealBlocks?: boolean;
+  }
 ): ProposedBlock[] {
   const proposals: ProposedBlock[] = [];
+  const effectivePrefs: SchedulePreferences = {
+    ...prefs,
+    lunchStartMin: options?.lunchWindow ? options.lunchWindow.startMin : options?.lunchWindow === null ? 0 : prefs.lunchStartMin,
+    lunchEndMin: options?.lunchWindow ? options.lunchWindow.endMin : options?.lunchWindow === null ? 0 : prefs.lunchEndMin,
+    dinnerStartMin: options?.dinnerWindow ? options.dinnerWindow.startMin : options?.dinnerWindow === null ? 0 : prefs.dinnerStartMin,
+    dinnerEndMin: options?.dinnerWindow ? options.dinnerWindow.endMin : options?.dinnerWindow === null ? 0 : prefs.dinnerEndMin,
+  };
   const tempEvents: CalendarEvent[] = [...events];
-  const freeTarget = options?.reserveFreeMin ?? prefs.dailyFreeTargetMin;
+  const freeTarget = options?.reserveFreeMin ?? effectivePrefs.dailyFreeTargetMin;
   const maxBlocks = options?.maxStudyBlocks ?? 4;
 
+  // Optionally place explicit visible lunch/dinner markers when the user chose meal times
+  if (options?.includeMealBlocks) {
+    if (options.lunchWindow && options.lunchWindow.endMin > options.lunchWindow.startMin) {
+      const lunchBlock: ProposedBlock = {
+        id: uid('prop'),
+        title: 'Lunch',
+        date: targetDate,
+        startMin: options.lunchWindow.startMin,
+        endMin: options.lunchWindow.endMin,
+        category: 'free',
+        reason: 'Reserved meal break.',
+      };
+      proposals.push(lunchBlock);
+      tempEvents.push({
+        id: lunchBlock.id,
+        title: lunchBlock.title,
+        date: targetDate,
+        startMin: lunchBlock.startMin,
+        endMin: lunchBlock.endMin,
+        category: 'free',
+      });
+    }
+    if (options.dinnerWindow && options.dinnerWindow.endMin > options.dinnerWindow.startMin) {
+      const dinnerBlock: ProposedBlock = {
+        id: uid('prop'),
+        title: 'Dinner',
+        date: targetDate,
+        startMin: options.dinnerWindow.startMin,
+        endMin: options.dinnerWindow.endMin,
+        category: 'free',
+        reason: 'Reserved meal break.',
+      };
+      proposals.push(dinnerBlock);
+      tempEvents.push({
+        id: dinnerBlock.id,
+        title: dinnerBlock.title,
+        date: targetDate,
+        startMin: dinnerBlock.startMin,
+        endMin: dinnerBlock.endMin,
+        category: 'free',
+      });
+    }
+  }
+
   // Candidate open gaps
-  const gaps = findOpenGaps(tempEvents, targetDate, prefs, {
+  const gaps = findOpenGaps(tempEvents, targetDate, effectivePrefs, {
     respectCurrentTime: targetDate === todayKey(),
     minGapMin: 30,
   });
@@ -355,11 +413,11 @@ export function planStudyAndFreeTime(
   let placed = 0;
   for (const { task } of candidates) {
     if (placed >= maxBlocks) break;
-    const openGaps = findOpenGaps(tempEvents, targetDate, prefs, {
+    const openGaps = findOpenGaps(tempEvents, targetDate, effectivePrefs, {
       respectCurrentTime: targetDate === todayKey(),
       minGapMin: 30,
     });
-    const wanted = Math.min(prefs.maxBlockMin, Math.max(30, task.estMinutes));
+    const wanted = Math.min(effectivePrefs.maxBlockMin, Math.max(30, task.estMinutes));
     const slot = openGaps.find((g) => g.durationMin >= wanted) || openGaps.find((g) => g.durationMin >= 30);
     if (!slot) break;
 
@@ -493,11 +551,13 @@ export function answerCalendarQuery(
       };
     }
 
+    const lunchLbl = `${formatMin(state.schedulePrefs.lunchStartMin)}–${formatMin(state.schedulePrefs.lunchEndMin)}`;
+    const dinnerLbl = `${formatMin(state.schedulePrefs.dinnerStartMin)}–${formatMin(state.schedulePrefs.dinnerEndMin)}`;
     const summaryLines = proposals.map(
       (p) => `• ${formatMin(p.startMin)}–${formatMin(p.endMin)} — ${p.title}${p.category === 'free' ? ' [PROTECTED]' : ''}\n  ${p.reason}`
     );
     return {
-      text: `Draft plan for ${formatDateShort(targetDate)} (respects ${state.schedulePrefs.bufferMin}m buffers and meals):\n\n${summaryLines.join('\n')}`,
+      text: `Before locking this in, when would you like lunch and dinner on ${formatDateShort(targetDate)}? (Using saved defaults: lunch ${lunchLbl}, dinner ${dinnerLbl}.)\n\nDraft plan:\n\n${summaryLines.join('\n')}`,
       proposedBlocks: proposals,
     };
   }

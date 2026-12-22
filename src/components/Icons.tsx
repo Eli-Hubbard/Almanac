@@ -161,3 +161,57 @@ export const IconPrint = ({ size = 14, className }: IconProps) => (
     <rect x="7" y="13" width="10" height="7" />
   </svg>
 );
+
+export const IconSun = ({ size = 15, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  </svg>
+);
+
+export const IconMoon = ({ size = 15, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M20 14.5A8.5 8.5 0 019.5 4 7 7 0 1020 14.5z" />
+  </svg>
+);
+
+export const IconExpand = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+  </svg>
+);
+
+export const IconChevronDown = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+);
+
+export const IconChevronUp = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M6 15l6-6 6 6" />
+  </svg>
+);
+
+export const IconCopy = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="9" y="9" width="11" height="11" />
+    <path d="M5 15H4V4h11v1" />
+  </svg>
+);
+
+export const IconCheckAnimated = ({ size = 12 }: { size?: number }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.6}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className="check-svg"
+  >
+    <path d="M4.5 12.5l5 5 10-10" />
+  </svg>
+);

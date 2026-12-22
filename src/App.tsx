@@ -34,7 +34,6 @@ import {
 import {
   answerCalendarQuery,
   planSingleTask,
-  planStudyAndFreeTime,
   totalOpenMinutes,
 } from './agents/calendarAgent';
 import {
@@ -53,13 +52,22 @@ import { FilesView } from './components/FilesView';
 import { AgentDrawer } from './components/AgentDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { EventModal } from './components/EventModal';
+import { PlanDayModal } from './components/PlanDayModal';
 import { SettingsModal } from './components/SettingsModal';
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AlmanacState>(() => {
     const saved = loadState();
     if (!saved) return buildSeedState();
-    return { ...saved, emails: analyzeInbox(saved.emails, saved.courses) };
+    const seedNotes = buildSeedState().notes;
+    const upgradedNotes = saved.notes.map((n) => {
+      if (n.id === 'n_1' && n.content.includes('∮_C F · dr')) {
+        const fresh = seedNotes.find((sn) => sn.id === 'n_1');
+        return fresh ? { ...n, content: fresh.content } : n;
+      }
+      return n;
+    });
+    return { ...saved, notes: upgradedNotes, emails: analyzeInbox(saved.emails, saved.courses) };
   });
   const [view, setView] = useState<ViewId>('desk');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
@@ -69,8 +77,38 @@ export const App: React.FC = () => {
   const [agentBusy, setAgentBusy] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [planDayDate, setPlanDayDate] = useState<string | null>(null);
+  const [completingIds, setCompletingIds] = useState<Set<string>>(() => new Set());
   const [eventModal, setEventModal] = useState<Partial<CalendarEvent> | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+
+  // Resolve and apply light / dark theme
+  const themePref = state.agentSettings.theme ?? 'light';
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return;
+    const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', listener);
+    return () => mq.removeEventListener('change', listener);
+  }, []);
+
+  const resolvedTheme: 'light' | 'dark' =
+    themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', resolvedTheme === 'dark' ? '#131210' : '#F9F8F6');
+  }, [resolvedTheme]);
+
+  const handleToggleTheme = () => {
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+    setState((s) => ({ ...s, agentSettings: { ...s.agentSettings, theme: next } }));
+  };
 
   // Persist every state change
   useEffect(() => {
@@ -105,6 +143,7 @@ export const App: React.FC = () => {
   const today = todayKey();
   const replyEmails = state.emails.filter((e) => !e.done && e.needsReply);
   const openTasksCount = state.tasks.filter((t) => t.status !== 'done').length;
+  const doneTasksCount = state.tasks.filter((t) => t.status === 'done').length;
   const todayEventsCount = state.events.filter((e) => e.date === today).length;
   const openFreeMin = totalOpenMinutes(state.events, today, state.schedulePrefs, true);
 
@@ -230,12 +269,34 @@ export const App: React.FC = () => {
   };
 
   const handleToggleTask = (taskId: string) => {
-    setState((s) => ({
-      ...s,
-      tasks: s.tasks.map((t) =>
-        t.id === taskId ? { ...t, status: t.status === 'done' ? 'todo' : 'done' } : t
-      ),
-    }));
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    if (task.status === 'done') {
+      setState((s) => ({
+        ...s,
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'todo' } : t)),
+      }));
+      return;
+    }
+    if (completingIds.has(taskId)) return;
+    setCompletingIds((prev) => new Set(prev).add(taskId));
+    setTimeout(() => {
+      setState((s) => ({
+        ...s,
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'done' } : t)),
+      }));
+      setCompletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
+      showToast(`Completed "${task.title}".`, () =>
+        setState((s) => ({
+          ...s,
+          tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)),
+        }))
+      );
+    }, 640);
   };
 
   const handleScheduleTask = (task: TaskItem) => {
@@ -438,7 +499,7 @@ export const App: React.FC = () => {
         const live = await optionalGeminiText(
           apiKey,
           state.agentSettings.aiModel,
-          'You are Inbox Clerk, a direct, concise student email assistant. No fluff, no buzzwords.',
+          'You are Postmaster, a direct, concise student email assistant. No fluff, no buzzwords.',
           `Active inbox:\n${context}\n\nStudent request: ${userText}`
         );
         if (live) text = live;
@@ -462,7 +523,7 @@ export const App: React.FC = () => {
         const live = await optionalGeminiText(
           apiKey,
           state.agentSettings.aiModel,
-          'You are Time Architect, a calm school scheduling assistant. Be concise and concrete.',
+          'You are Timekeeper, a calm school scheduling assistant. Be concise and concrete.',
           `Today (${today}) events:\n${agenda}\nOpen minutes: ${openFreeMin}\n\nRequest: ${userText}`
         );
         if (live) text = live;
@@ -525,15 +586,21 @@ export const App: React.FC = () => {
       termLabel={state.agentSettings.termLabel}
       replyNeededCount={replyEmails.length}
       openTasksCount={openTasksCount}
+      doneTasksCount={doneTasksCount}
+      totalTasksCount={state.tasks.length}
       todayEventsCount={todayEventsCount}
       filesCount={state.files.length}
       notesCount={state.notes.length}
       openFreeLabel={formatDuration(openFreeMin)}
+      events={state.events}
+      theme={themePref}
+      resolvedTheme={resolvedTheme}
+      onToggleTheme={handleToggleTheme}
       onOpenAgent={(agent) => openAgentWithPrompt(agent)}
       onOpenPalette={() => setPaletteOpen(true)}
       onOpenSettings={() => setSettingsOpen(true)}
     >
-      {/* Inbox Clerk Alert Banner */}
+      {/* Postmaster Alert Banner */}
       {showAlertStrip && (
         <div className="alert-strip no-print">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -578,6 +645,7 @@ export const App: React.FC = () => {
           notes={state.notes}
           files={state.files}
           prefs={state.schedulePrefs}
+          completingIds={completingIds}
           onNavigate={setView}
           onOpenEmail={(id) => {
             setSelectedEmailId(id);
@@ -594,6 +662,7 @@ export const App: React.FC = () => {
           }}
           onDownloadFile={handleDownloadFile}
           onOpenAgent={openAgentWithPrompt}
+          onOpenPlanDay={(dk) => setPlanDayDate(dk ?? today)}
         />
       )}
 
@@ -609,13 +678,7 @@ export const App: React.FC = () => {
           onDropTask={handleDropTask}
           onImportIcs={handleImportIcs}
           onRunCalendarAgent={(prompt) => openAgentWithPrompt('calendar', prompt)}
-          onQuickPlanDay={(dk) =>
-            planStudyAndFreeTime(state.tasks, state.events, dk, state.schedulePrefs, {
-              reserveFreeMin: state.schedulePrefs.dailyFreeTargetMin,
-              maxStudyBlocks: 4,
-            })
-          }
-          onApplyProposed={(blocks) => handleApplyProposedBlocks(blocks)}
+          onOpenPlanDay={(dk) => setPlanDayDate(dk)}
         />
       )}
 
@@ -642,6 +705,7 @@ export const App: React.FC = () => {
           sprintLabel={state.agentSettings.sprintLabel}
           courses={state.courses}
           tasks={state.tasks}
+          completingIds={completingIds}
           onQuickAdd={handleQuickAddTask}
           onBulkAdd={(items) => {
             setState((s) => ({ ...s, tasks: [...items, ...s.tasks] }));
@@ -709,6 +773,7 @@ export const App: React.FC = () => {
           setSelectedEmailId(id);
           setView('inbox');
         }}
+        onOpenPlanDay={() => setPlanDayDate(today)}
       />
 
       <CommandPalette
@@ -731,6 +796,23 @@ export const App: React.FC = () => {
         onDownloadFile={handleDownloadFile}
         onQuickAddTask={(text) => handleQuickAddTask(text)}
         onRunAgent={openAgentWithPrompt}
+        onOpenPlanDay={() => setPlanDayDate(today)}
+        onToggleTheme={handleToggleTheme}
+        resolvedTheme={resolvedTheme}
+      />
+
+      <PlanDayModal
+        key={planDayDate ?? 'plan-closed'}
+        open={planDayDate !== null}
+        initialDate={planDayDate ?? today}
+        prefs={state.schedulePrefs}
+        events={state.events}
+        tasks={state.tasks}
+        onClose={() => setPlanDayDate(null)}
+        onSaveMealPrefs={(partial) =>
+          setState((s) => ({ ...s, schedulePrefs: { ...s.schedulePrefs, ...partial } }))
+        }
+        onApplyPlan={(blocks) => handleApplyProposedBlocks(blocks)}
       />
 
       <EventModal

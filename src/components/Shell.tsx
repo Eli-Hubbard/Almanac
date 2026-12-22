@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { AgentId, ViewId } from '../types';
+import { AgentId, CalendarEvent, ThemeMode, ViewId } from '../types';
+import { formatMin, getWeekKeys, nowMinutes, parseDateKey, todayKey, weekdayShort } from '../lib/date';
 import {
   IconBell,
   IconCalendar,
   IconDesk,
   IconFile,
   IconMail,
+  IconMoon,
   IconMore,
   IconNote,
   IconSearch,
   IconSliders,
+  IconSun,
   IconTasks,
   IconX,
 } from './Icons';
@@ -20,10 +23,16 @@ interface ShellProps {
   termLabel: string;
   replyNeededCount: number;
   openTasksCount: number;
+  doneTasksCount: number;
+  totalTasksCount: number;
   todayEventsCount: number;
   filesCount: number;
   notesCount: number;
   openFreeLabel: string;
+  events: CalendarEvent[];
+  theme: ThemeMode;
+  resolvedTheme: 'light' | 'dark';
+  onToggleTheme: () => void;
   onOpenAgent: (agent: AgentId) => void;
   onOpenPalette: () => void;
   onOpenSettings: () => void;
@@ -45,16 +54,31 @@ export const Shell: React.FC<ShellProps> = ({
   termLabel,
   replyNeededCount,
   openTasksCount,
+  doneTasksCount,
+  totalTasksCount,
   todayEventsCount,
   filesCount,
   notesCount,
   openFreeLabel,
+  events,
+  resolvedTheme,
+  onToggleTheme,
   onOpenAgent,
   onOpenPalette,
   onOpenSettings,
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+
+  const today = todayKey();
+  const nowMin = nowMinutes();
+  const weekKeys = getWeekKeys(today);
+
+  const nextEvent = events
+    .filter((e) => e.date === today && e.endMin > nowMin && e.category !== 'free')
+    .sort((a, b) => a.startMin - b.startMin)[0];
+
+  const progressPct = totalTasksCount > 0 ? Math.round((doneTasksCount / totalTasksCount) * 100) : 0;
 
   const countFor = (id: ViewId): { value: string | number; urgent?: boolean } => {
     if (id === 'inbox' && replyNeededCount > 0) return { value: replyNeededCount, urgent: true };
@@ -112,34 +136,122 @@ export const Shell: React.FC<ShellProps> = ({
             })}
           </nav>
 
-          <div className="rail-agents">
+          {/* Assistants */}
+          <div className="rail-section">
             <div className="eyebrow" style={{ marginBottom: 4 }}>
               Assistants
             </div>
 
             <button type="button" className="rail-agent-btn" onClick={() => onOpenAgent('inbox')}>
               <span className="rail-agent-btn-top">
-                <span>Inbox Clerk</span>
+                <span>Postmaster</span>
                 {replyNeededCount > 0 && <span className="dot-accent" aria-label="Needs reply" />}
               </span>
               <span className="rail-agent-sub">
-                {replyNeededCount > 0 ? `${replyNeededCount} need reply` : 'All caught up'}
+                {replyNeededCount > 0 ? `Mail · ${replyNeededCount} need reply` : 'Mail · All caught up'}
               </span>
             </button>
 
             <button type="button" className="rail-agent-btn" onClick={() => onOpenAgent('calendar')}>
               <span className="rail-agent-btn-top">
-                <span>Time Architect</span>
+                <span>Timekeeper</span>
               </span>
-              <span className="rail-agent-sub">{openFreeLabel} open today</span>
+              <span className="rail-agent-sub">Schedule · {openFreeLabel} open</span>
             </button>
 
             <button type="button" className="rail-agent-btn" onClick={() => onOpenAgent('course')}>
               <span className="rail-agent-btn-top">
-                <span>Course Clerk</span>
+                <span>Archivist</span>
               </span>
-              <span className="rail-agent-sub">Syllabus → tasks</span>
+              <span className="rail-agent-sub">Syllabi → dated tasks</span>
             </button>
+          </div>
+
+          {/* Up Next + Mini Week Strip */}
+          <div className="rail-section">
+            <div className="eyebrow">Up Next</div>
+            {nextEvent ? (
+              <button
+                type="button"
+                onClick={() => onChangeView('calendar')}
+                style={{
+                  marginTop: 7,
+                  width: '100%',
+                  padding: '8px 10px',
+                  border: '1px solid var(--rule-soft)',
+                  borderLeft: '3px solid var(--accent)',
+                  borderRadius: 'var(--radius)',
+                  background: 'var(--paper)',
+                }}
+              >
+                <div className="font-mono tabular" style={{ fontSize: 10, color: 'var(--accent-ink)' }}>
+                  {nextEvent.startMin <= nowMin ? 'HAPPENING NOW' : formatMin(nextEvent.startMin)}
+                </div>
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {nextEvent.title}
+                </div>
+                {nextEvent.location && (
+                  <div className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)', marginTop: 1 }}>
+                    {nextEvent.location}
+                  </div>
+                )}
+              </button>
+            ) : (
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>
+                Evening is clear.
+              </div>
+            )}
+
+            <div className="rail-week-grid">
+              {weekKeys.map((dk) => {
+                const d = parseDateKey(dk);
+                const isToday = dk === today;
+                const hasExam = events.some((e) => e.date === dk && e.category === 'exam');
+                const hasAny = events.some((e) => e.date === dk);
+                return (
+                  <button
+                    key={dk}
+                    type="button"
+                    className={`rail-week-day ${isToday ? 'today' : ''}`}
+                    onClick={() => onChangeView('calendar')}
+                    title={dk}
+                  >
+                    <span style={{ fontSize: 8.5, opacity: 0.72 }}>{weekdayShort(d.getDay()).slice(0, 1)}</span>
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>{d.getDate()}</span>
+                    <span
+                      style={{
+                        width: 4,
+                        height: 4,
+                        borderRadius: '999px',
+                        background: hasExam ? 'var(--accent)' : hasAny ? 'currentColor' : 'transparent',
+                        opacity: hasExam ? 1 : 0.45,
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Term Pulse */}
+          <div className="rail-section" style={{ borderBottom: 'none' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span className="eyebrow">Progress</span>
+              <span className="font-mono tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                {doneTasksCount}/{totalTasksCount}
+              </span>
+            </div>
+            <div style={{ height: 4, background: 'var(--paper-deep)', borderRadius: 999, overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${progressPct}%`,
+                  height: '100%',
+                  background: 'var(--accent)',
+                  borderRadius: 999,
+                  transition: 'width 420ms var(--ease-out)',
+                }}
+              />
+            </div>
           </div>
         </div>
 
@@ -159,15 +271,27 @@ export const Shell: React.FC<ShellProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            style={{ width: '100%', justifyContent: 'flex-start', paddingLeft: 4 }}
-            onClick={onOpenSettings}
-          >
-            <IconSliders size={13} />
-            Courses & settings
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ flex: 1, justifyContent: 'flex-start', paddingLeft: 6 }}
+              onClick={onOpenSettings}
+            >
+              <IconSliders size={13} />
+              Settings
+            </button>
+            <button
+              type="button"
+              className="btn btn-soft btn-sm"
+              onClick={onToggleTheme}
+              title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              style={{ padding: '0 9px' }}
+            >
+              {resolvedTheme === 'dark' ? <IconSun size={14} /> : <IconMoon size={14} />}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -176,7 +300,7 @@ export const Shell: React.FC<ShellProps> = ({
         <button
           type="button"
           onClick={() => onChangeView('desk')}
-          style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}
+          style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6 }}
         >
           <span className="font-display" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.025em' }}>
             {view === 'desk' ? 'Almanac' : titleFor(view)}
@@ -184,13 +308,22 @@ export const Shell: React.FC<ShellProps> = ({
           {view === 'desk' && <span className="rail-brand-mark" style={{ width: 6, height: 6 }} />}
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onToggleTheme}
+            aria-label="Toggle theme"
+            style={{ minWidth: 36, justifyContent: 'center' }}
+          >
+            {resolvedTheme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+          </button>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={onOpenPalette}
             aria-label="Quick search and capture"
-            style={{ minWidth: 38, justifyContent: 'center' }}
+            style={{ minWidth: 36, justifyContent: 'center' }}
           >
             <IconSearch size={17} />
           </button>
@@ -199,7 +332,7 @@ export const Shell: React.FC<ShellProps> = ({
             className="btn btn-ghost btn-sm"
             onClick={() => onOpenAgent(view === 'calendar' ? 'calendar' : 'inbox')}
             aria-label="Open assistants"
-            style={{ minWidth: 38, justifyContent: 'center', position: 'relative' }}
+            style={{ minWidth: 36, justifyContent: 'center', position: 'relative' }}
           >
             <IconBell size={17} />
             {replyNeededCount > 0 && (
@@ -287,7 +420,7 @@ export const Shell: React.FC<ShellProps> = ({
           style={{ zIndex: 55 }}
         >
           <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <span className="font-display" style={{ fontSize: 22 }}>
                 More
               </span>
@@ -339,7 +472,7 @@ export const Shell: React.FC<ShellProps> = ({
                 }}
               >
                 <IconMail size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Inbox Clerk Agent</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Postmaster</span>
                 <span className="font-mono" style={{ fontSize: 11, color: 'var(--accent-ink)' }}>
                   {replyNeededCount > 0 ? `${replyNeededCount} reply` : 'Clear'}
                 </span>
@@ -355,7 +488,7 @@ export const Shell: React.FC<ShellProps> = ({
                 }}
               >
                 <IconCalendar size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Time Architect Agent</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Timekeeper</span>
                 <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                   {openFreeLabel} open
                 </span>
@@ -371,9 +504,9 @@ export const Shell: React.FC<ShellProps> = ({
                 }}
               >
                 <IconTasks size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Course Clerk Agent</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Archivist</span>
                 <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  Extract
+                  Syllabi
                 </span>
               </button>
 
@@ -387,7 +520,7 @@ export const Shell: React.FC<ShellProps> = ({
                 }}
               >
                 <IconSliders size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Courses & Settings</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Settings & Theme</span>
               </button>
             </div>
           </div>

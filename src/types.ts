@@ -51,7 +51,7 @@ export interface EmailMessage {
   done?: boolean;
   replied?: boolean;
   sentReplies?: Array<{ body: string; sentAt: string }>;
-  // Computed by Inbox Clerk agent
+  // Computed by Postmaster agent
   bucket?: EmailBucket;
   needsReply?: boolean;
   urgencyScore?: number; // 0..100
@@ -133,6 +133,8 @@ export interface SchedulePreferences {
   dinnerEndMin: number; // 1140 (7:00 PM)
 }
 
+export type ThemeMode = 'light' | 'dark' | 'system';
+
 export interface AgentSettings {
   notificationsEnabled: boolean;
   aiApiKey: string; // Optional Gemini API key stored only in localStorage
@@ -140,6 +142,7 @@ export interface AgentSettings {
   studentName: string;
   termLabel: string;
   sprintLabel: string;
+  theme?: ThemeMode;
 }
 
 export interface ProposedBlock {
