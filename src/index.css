@@ -656,13 +656,13 @@ select:focus-visible {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
-  animation: checkPop 520ms var(--ease-spring) both;
+  animation: checkPop 340ms var(--ease-spring) both;
 }
 
 .check-svg path {
   stroke-dasharray: 26;
   stroke-dashoffset: 0;
-  animation: checkDraw 480ms var(--ease-lux) both;
+  animation: checkDraw 300ms var(--ease-lux) both;
 }
 
 /* Strikethrough wipe on task completion */
@@ -673,7 +673,7 @@ select:focus-visible {
   background-position: 0% 54%;
   background-repeat: no-repeat;
   background-size: 0% 1.2px;
-  transition: background-size 620ms var(--ease-lux), color 540ms var(--ease-silk);
+  transition: background-size 420ms var(--ease-lux), color 360ms var(--ease-silk);
 }
 
 .task-title-wrap.done {
@@ -682,7 +682,7 @@ select:focus-visible {
 }
 
 .task-completing {
-  animation: taskPulse 1200ms var(--ease-lux) both;
+  animation: taskPulse 900ms var(--ease-lux) both;
   border-radius: var(--radius);
 }
 
@@ -1557,6 +1557,51 @@ select:focus-visible {
 
 .notes-snippet-item:hover {
   background: var(--paper-tint);
+}
+
+.greek-popover {
+  width: 316px;
+}
+
+.greek-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 2px;
+}
+
+.greek-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 7px 4px;
+  border-radius: 7px;
+  transition: background-color 240ms var(--ease-lux), transform 200ms var(--ease-lux);
+}
+
+.greek-cell:hover {
+  background: var(--paper-tint);
+  transform: translateY(-1px);
+}
+
+.greek-cell:active {
+  transform: scale(0.95);
+}
+
+.greek-sym {
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.greek-name {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-faint);
+  line-height: 1.1;
 }
 
 /* Choice chips — soft pills */

@@ -31,6 +31,58 @@ const LATEX_SNIPPETS: Array<{ label: string; preview: string; insert: string }> 
   { label: 'Aligned Equations', preview: 'align', insert: '\\begin{aligned}\nf(x) &= x^2 + 2x + 1 \\\\\n     &= (x + 1)^2\n\\end{aligned}' },
 ];
 
+const GREEK_LOWER: Array<{ sym: string; tex: string; label: string }> = [
+  { sym: 'α', tex: '\\alpha', label: 'alpha' },
+  { sym: 'β', tex: '\\beta', label: 'beta' },
+  { sym: 'γ', tex: '\\gamma', label: 'gamma' },
+  { sym: 'δ', tex: '\\delta', label: 'delta' },
+  { sym: 'ε', tex: '\\varepsilon', label: 'eps' },
+  { sym: 'ζ', tex: '\\zeta', label: 'zeta' },
+  { sym: 'η', tex: '\\eta', label: 'eta' },
+  { sym: 'θ', tex: '\\theta', label: 'theta' },
+  { sym: 'κ', tex: '\\kappa', label: 'kappa' },
+  { sym: 'λ', tex: '\\lambda', label: 'lambda' },
+  { sym: 'μ', tex: '\\mu', label: 'mu' },
+  { sym: 'ν', tex: '\\nu', label: 'nu' },
+  { sym: 'ξ', tex: '\\xi', label: 'xi' },
+  { sym: 'π', tex: '\\pi', label: 'pi' },
+  { sym: 'ρ', tex: '\\rho', label: 'rho' },
+  { sym: 'σ', tex: '\\sigma', label: 'sigma' },
+  { sym: 'τ', tex: '\\tau', label: 'tau' },
+  { sym: 'φ', tex: '\\phi', label: 'phi' },
+  { sym: 'χ', tex: '\\chi', label: 'chi' },
+  { sym: 'ψ', tex: '\\psi', label: 'psi' },
+  { sym: 'ω', tex: '\\omega', label: 'omega' },
+];
+
+const GREEK_UPPER: Array<{ sym: string; tex: string; label: string }> = [
+  { sym: 'Γ', tex: '\\Gamma', label: 'Gamma' },
+  { sym: 'Δ', tex: '\\Delta', label: 'Delta' },
+  { sym: 'Θ', tex: '\\Theta', label: 'Theta' },
+  { sym: 'Λ', tex: '\\Lambda', label: 'Lambda' },
+  { sym: 'Ξ', tex: '\\Xi', label: 'Xi' },
+  { sym: 'Π', tex: '\\Pi', label: 'Pi' },
+  { sym: 'Σ', tex: '\\Sigma', label: 'Sigma' },
+  { sym: 'Φ', tex: '\\Phi', label: 'Phi' },
+  { sym: 'Ψ', tex: '\\Psi', label: 'Psi' },
+  { sym: 'Ω', tex: '\\Omega', label: 'Omega' },
+  { sym: '∂', tex: '\\partial', label: 'partial' },
+  { sym: '∇', tex: '\\nabla', label: 'nabla' },
+];
+
+function isCursorInsideMath(content: string, pos: number): boolean {
+  const before = content.slice(0, pos);
+  const blockCount = (before.match(/\$\$/g) ?? []).length;
+  if (blockCount % 2 === 1) return true;
+  // Strip $$ pairs before counting single $
+  const stripped = before.replace(/\$\$/g, '');
+  let inlineCount = 0;
+  for (let i = 0; i < stripped.length; i++) {
+    if (stripped[i] === '$' && stripped[i - 1] !== '\\') inlineCount++;
+  }
+  return inlineCount % 2 === 1;
+}
+
 export const NotesView: React.FC<NotesViewProps> = ({
   courses,
   notes,
@@ -45,21 +97,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [mode, setMode] = useState<NoteMode>('read');
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [mathMenuOpen, setMathMenuOpen] = useState(false);
+  const [greekMenuOpen, setGreekMenuOpen] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!formatMenuOpen && !mathMenuOpen) return;
+    if (!formatMenuOpen && !mathMenuOpen && !greekMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
         setFormatMenuOpen(false);
         setMathMenuOpen(false);
+        setGreekMenuOpen(false);
       }
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setFormatMenuOpen(false);
         setMathMenuOpen(false);
+        setGreekMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -68,7 +123,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onEsc);
     };
-  }, [formatMenuOpen, mathMenuOpen]);
+  }, [formatMenuOpen, mathMenuOpen, greekMenuOpen]);
 
   const filtered = [...notes]
     .filter((n) => courseFilter === 'all' || n.courseId === courseFilter)
@@ -145,6 +200,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     insertAtCursor('$$\n', '\n$$', tex);
     setMathMenuOpen(false);
+  };
+
+  const insertGreek = (tex: string) => {
+    if (!selected) return;
+    const el = editorRef.current;
+    const pos = el?.selectionStart ?? selected.content.length;
+    const insideMath = isCursorInsideMath(selected.content, pos);
+    const payload = insideMath ? `${tex} ` : `$${tex}$`;
+    insertAtCursor(payload, '', '');
+    setGreekMenuOpen(false);
   };
 
   // Editor keyboard shortcuts + smart list continuation
@@ -489,6 +554,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       aria-expanded={formatMenuOpen}
                       onClick={() => {
                         setMathMenuOpen(false);
+                        setGreekMenuOpen(false);
                         setFormatMenuOpen((v) => !v);
                       }}
                     >
@@ -567,6 +633,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       aria-expanded={mathMenuOpen}
                       onClick={() => {
                         setFormatMenuOpen(false);
+                        setGreekMenuOpen(false);
                         setMathMenuOpen((v) => !v);
                       }}
                     >
@@ -588,6 +655,55 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </span>
                           </button>
                         ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="notes-toolbar-menu">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-soft"
+                      aria-expanded={greekMenuOpen}
+                      onClick={() => {
+                        setFormatMenuOpen(false);
+                        setMathMenuOpen(false);
+                        setGreekMenuOpen((v) => !v);
+                      }}
+                    >
+                      Ω Greek <IconChevronDown size={12} />
+                    </button>
+                    {greekMenuOpen && (
+                      <div className="notes-snippet-popover greek-popover">
+                        <div className="notes-menu-section">Lowercase</div>
+                        <div className="greek-grid">
+                          {GREEK_LOWER.map((g) => (
+                            <button
+                              key={g.tex}
+                              type="button"
+                              className="greek-cell"
+                              onClick={() => insertGreek(g.tex)}
+                              title={`Insert ${g.tex}`}
+                            >
+                              <span className="greek-sym">{g.sym}</span>
+                              <span className="greek-name">{g.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="notes-menu-section">Uppercase &amp; operators</div>
+                        <div className="greek-grid">
+                          {GREEK_UPPER.map((g) => (
+                            <button
+                              key={g.tex}
+                              type="button"
+                              className="greek-cell"
+                              onClick={() => insertGreek(g.tex)}
+                              title={`Insert ${g.tex}`}
+                            >
+                              <span className="greek-sym">{g.sym}</span>
+                              <span className="greek-name">{g.label}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
