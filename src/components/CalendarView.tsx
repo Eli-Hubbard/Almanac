@@ -336,7 +336,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       <div className="cal-shell">
         {/* Calendar Grid or Agenda */}
-        <div style={{ minWidth: 0, overflowX: 'auto' }}>
+        <div key={`${mode}_${anchorDate}`} className="pane-enter" style={{ minWidth: 0, overflowX: 'auto' }}>
           {mode === 'agenda' ? (
             <div style={{ padding: '18px clamp(16px, 3vw, 32px) 48px' }}>
               {agendaDates.map((dk) => {

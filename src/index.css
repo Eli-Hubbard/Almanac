@@ -33,7 +33,9 @@
   --bottombar-h: 62px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-velvet: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-silk: cubic-bezier(0.25, 0.8, 0.25, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 :root[data-theme='dark'] {
@@ -83,7 +85,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   overflow-x: hidden;
-  transition: background-color 220ms var(--ease), color 220ms var(--ease);
+  transition: background-color 360ms var(--ease-silk), color 360ms var(--ease-silk);
 }
 
 ::selection {
@@ -127,15 +129,26 @@ a {
   text-decoration-thickness: 1px;
 }
 
-/* Keyframes */
+/* Keyframes — luxurious, poised, unhurried editorial motion */
 @keyframes viewEnter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes tabUnderlineIn {
+  from {
+    transform: scaleX(0.35);
+    opacity: 0;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
   }
 }
 
@@ -150,8 +163,8 @@ a {
 
 @keyframes modalIn {
   from {
-    opacity: 0.72;
-    transform: translateY(10px) scale(0.985);
+    opacity: 0.68;
+    transform: translateY(16px) scale(0.978);
   }
   to {
     opacity: 1;
@@ -161,8 +174,8 @@ a {
 
 @keyframes drawerIn {
   from {
-    opacity: 0.4;
-    transform: translateX(36px);
+    opacity: 0.45;
+    transform: translateX(46px);
   }
   to {
     opacity: 1;
@@ -172,8 +185,8 @@ a {
 
 @keyframes sheetUp {
   from {
-    opacity: 0;
-    transform: translateY(32px);
+    opacity: 0.5;
+    transform: translateY(42px);
   }
   to {
     opacity: 1;
@@ -184,7 +197,7 @@ a {
 @keyframes toastIn {
   from {
     opacity: 0;
-    transform: translate(-50%, 14px) scale(0.97);
+    transform: translate(-50%, 18px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -196,7 +209,7 @@ a {
   0% {
     transform: scale(0.84);
   }
-  55% {
+  52% {
     transform: scale(1.16);
   }
   100% {
@@ -225,7 +238,7 @@ a {
 @keyframes softSlideIn {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(7px);
   }
   to {
     opacity: 1;
@@ -234,11 +247,15 @@ a {
 }
 
 .view-enter {
-  animation: viewEnter 260ms var(--ease-out) both;
+  animation: viewEnter 440ms var(--ease-velvet) both;
+}
+
+.pane-enter {
+  animation: softSlideIn 340ms var(--ease-velvet) both;
 }
 
 .item-enter {
-  animation: softSlideIn 220ms var(--ease-out) both;
+  animation: softSlideIn 340ms var(--ease-velvet) both;
 }
 
 /* Smooth CSS grid accordion */
@@ -246,7 +263,7 @@ a {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: grid-template-rows 260ms var(--ease-out), opacity 220ms var(--ease);
+  transition: grid-template-rows 420ms var(--ease-velvet), opacity 340ms var(--ease-silk);
 }
 
 .accordion.open {
@@ -361,7 +378,7 @@ select:focus-visible {
   font-weight: 500;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease), transform 110ms var(--ease);
+  transition: background-color 240ms var(--ease-silk), color 240ms var(--ease-silk), border-color 240ms var(--ease-silk), transform 180ms var(--ease-velvet);
 }
 
 .btn:hover:not(:disabled) {
@@ -370,7 +387,7 @@ select:focus-visible {
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.975);
+  transform: scale(0.972);
 }
 
 .btn:disabled {
@@ -456,7 +473,7 @@ select:focus-visible {
   background: var(--paper);
   color: var(--ink-muted);
   border-right: 1px solid var(--rule-soft);
-  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+  transition: background-color 260ms var(--ease-silk), color 260ms var(--ease-silk);
 }
 
 .seg-btn:last-child {
@@ -585,7 +602,7 @@ select:focus-visible {
   justify-content: center;
   flex-shrink: 0;
   color: var(--paper);
-  transition: background-color 180ms var(--ease), border-color 180ms var(--ease), transform 140ms var(--ease-spring);
+  transition: background-color 260ms var(--ease-silk), border-color 260ms var(--ease-silk), transform 220ms var(--ease-spring);
 }
 
 .check-box:hover {
@@ -601,13 +618,13 @@ select:focus-visible {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
-  animation: checkPop 290ms var(--ease-spring) both;
+  animation: checkPop 420ms var(--ease-spring) both;
 }
 
 .check-svg path {
   stroke-dasharray: 26;
   stroke-dashoffset: 0;
-  animation: checkDraw 260ms var(--ease-out) both;
+  animation: checkDraw 400ms var(--ease-velvet) both;
 }
 
 /* Strikethrough wipe on task completion */
@@ -618,7 +635,7 @@ select:focus-visible {
   background-position: 0% 54%;
   background-repeat: no-repeat;
   background-size: 0% 1.25px;
-  transition: background-size 300ms var(--ease-out), color 260ms var(--ease);
+  transition: background-size 480ms var(--ease-velvet), color 420ms var(--ease-silk);
 }
 
 .task-title-wrap.done {
@@ -627,7 +644,7 @@ select:focus-visible {
 }
 
 .task-completing {
-  animation: taskPulse 620ms var(--ease-out) both;
+  animation: taskPulse 900ms var(--ease-velvet) both;
   border-radius: var(--radius);
 }
 
@@ -777,7 +794,7 @@ select:focus-visible {
   border-radius: var(--radius);
   font-size: 13.5px;
   color: var(--ink-muted);
-  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+  transition: background-color 230ms var(--ease-silk), color 230ms var(--ease-silk), box-shadow 260ms var(--ease-velvet);
 }
 
 .rail-link:hover {
@@ -828,7 +845,7 @@ select:focus-visible {
   border: 1px solid var(--rule-soft);
   border-radius: var(--radius);
   background: var(--paper);
-  transition: border-color 150ms var(--ease), background-color 150ms var(--ease), transform 120ms var(--ease);
+  transition: border-color 240ms var(--ease-silk), background-color 240ms var(--ease-silk), transform 260ms var(--ease-velvet);
 }
 
 .rail-agent-btn:hover {
@@ -1126,7 +1143,7 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  animation: fadeIn 180ms var(--ease) both;
+  animation: fadeIn 280ms var(--ease-silk) both;
 }
 
 .backdrop-right {
@@ -1144,7 +1161,7 @@ select:focus-visible {
   border: 1px solid var(--rule);
   border-radius: var(--radius-lg);
   padding: 26px 28px;
-  animation: modalIn 230ms var(--ease-out) both;
+  animation: modalIn 380ms var(--ease-velvet) both;
 }
 
 .modal-expanded {
@@ -1165,7 +1182,7 @@ select:focus-visible {
   border-left: 1px solid var(--rule);
   display: flex;
   flex-direction: column;
-  animation: drawerIn 250ms var(--ease-out) both;
+  animation: drawerIn 420ms var(--ease-velvet) both;
 }
 
 /* Toast bar */
@@ -1186,7 +1203,7 @@ select:focus-visible {
   font-family: var(--font-mono);
   font-size: 12px;
   max-width: calc(100vw - 32px);
-  animation: toastIn 240ms var(--ease-out) both;
+  animation: toastIn 400ms var(--ease-velvet) both;
 }
 
 /* Tabs */
@@ -1200,6 +1217,7 @@ select:focus-visible {
 }
 
 .tab-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1208,11 +1226,23 @@ select:focus-visible {
   font-size: 11.5px;
   letter-spacing: 0.02em;
   color: var(--ink-muted);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 150ms var(--ease), background-color 150ms var(--ease), border-color 180ms var(--ease);
+  transition: color 250ms var(--ease-silk), background-color 250ms var(--ease-silk);
+}
+
+.tab-btn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: center;
+  opacity: 0;
+  transition: transform 320ms var(--ease-velvet), opacity 240ms var(--ease-silk);
 }
 
 .tab-btn:hover {
@@ -1223,7 +1253,12 @@ select:focus-visible {
 .tab-btn.active {
   color: var(--ink);
   font-weight: 600;
-  border-bottom-color: var(--accent);
+}
+
+.tab-btn.active::after {
+  transform: scaleX(1);
+  opacity: 1;
+  animation: tabUnderlineIn 340ms var(--ease-velvet) both;
 }
 
 /* 3-Column Kanban Board */
@@ -1302,12 +1337,150 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   color: var(--ink-faint);
-  transition: transform 220ms var(--ease-out), color 150ms var(--ease);
+  transition: transform 360ms var(--ease-velvet), color 240ms var(--ease-silk);
 }
 
 .file-item.expanded .file-chevron {
   transform: rotate(180deg);
   color: var(--accent-ink);
+}
+
+/* Notes Markdown, Tables, LaTeX & Split View */
+.math-block {
+  position: relative;
+  margin: 1.1em 0;
+  padding: 16px 20px;
+  background: var(--paper-tint);
+  border: 1px solid var(--rule-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  transition: border-color 240ms var(--ease-silk), background-color 240ms var(--ease-silk);
+}
+
+.math-block:hover {
+  border-color: var(--rule);
+}
+
+.math-block-inner {
+  text-align: center;
+  min-width: min-content;
+}
+
+.math-block .katex-display {
+  margin: 0.1em 0;
+}
+
+.math-inline .katex {
+  font-size: 1.03em;
+}
+
+.katex {
+  color: var(--ink);
+}
+
+.math-copy-btn {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  padding: 2px 7px;
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  border: 1px solid var(--rule-soft);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink-muted);
+  opacity: 0;
+  transition: opacity 240ms var(--ease-silk), color 200ms var(--ease-silk), border-color 200ms var(--ease-silk);
+}
+
+.math-block:hover .math-copy-btn,
+.math-copy-btn:focus-visible {
+  opacity: 1;
+}
+
+.math-copy-btn:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+.note-table-wrap {
+  overflow-x: auto;
+  margin: 1.1em 0;
+}
+
+.note-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.note-table th {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1.5px solid var(--rule);
+  color: var(--ink);
+  background: var(--paper-tint);
+}
+
+.note-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rule-soft);
+  vertical-align: top;
+}
+
+.note-hr {
+  border: none;
+  border-top: 1px solid var(--rule-soft);
+  margin: 1.5em 0;
+}
+
+.notes-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.notes-toolbar-menu {
+  position: relative;
+}
+
+.notes-snippet-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: 280px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: softSlideIn 260ms var(--ease-velvet) both;
+}
+
+.notes-snippet-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  transition: background-color 180ms var(--ease-silk);
+}
+
+.notes-snippet-item:hover {
+  background: var(--paper-tint);
 }
 
 /* Choice chip (Plan My Day meals, theme picker) */
@@ -1322,12 +1495,16 @@ select:focus-visible {
   font-size: 11.5px;
   background: var(--paper);
   color: var(--ink-muted);
-  transition: background-color 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease), transform 110ms var(--ease);
+  transition: background-color 230ms var(--ease-silk), color 230ms var(--ease-silk), border-color 230ms var(--ease-silk), transform 180ms var(--ease-velvet);
 }
 
 .chip-btn:hover {
   border-color: var(--rule);
   color: var(--ink);
+}
+
+.chip-btn:active {
+  transform: scale(0.965);
 }
 
 .chip-btn.active {
@@ -1353,6 +1530,9 @@ select:focus-visible {
 
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
+  .notes-split-grid {
+    grid-template-columns: 1fr;
+  }
   .cal-shell {
     grid-template-columns: 1fr;
   }
@@ -1546,7 +1726,7 @@ select:focus-visible {
     border-bottom: none;
     border-radius: 10px 10px 0 0;
     padding: 20px 16px calc(24px + env(safe-area-inset-bottom));
-    animation: sheetUp 250ms var(--ease-out) both;
+    animation: sheetUp 400ms var(--ease-velvet) both;
   }
 
   .modal-expanded {

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Course, NoteItem } from '../types';
 import { extractTasksFromNote, summarizeNote } from '../agents/courseAgent';
 import { formatTimestamp, uid } from '../lib/date';
 import { triggerTextDownload } from '../lib/ics';
+import { MarkdownNote } from './MarkdownNote';
 import { IconArrowLeft, IconDownload, IconPlus, IconPrint, IconTrash } from './Icons';
 
 interface NotesViewProps {
@@ -15,96 +16,20 @@ interface NotesViewProps {
   onExtractTasks: (items: ReturnType<typeof extractTasksFromNote>) => void;
 }
 
-function renderMarkdown(
-  content: string,
-  onToggleCheckbox: (lineIndex: number) => void
-): React.ReactNode {
-  const lines = content.split('\n');
-  const nodes: React.ReactNode[] = [];
-  let inCode = false;
-  let codeBuf: string[] = [];
+type NoteMode = 'read' | 'split' | 'edit';
 
-  const renderInline = (text: string): React.ReactNode => {
-    const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
-    return parts.map((p, i) => {
-      if (p.startsWith('**') && p.endsWith('**')) return <strong key={i}>{p.slice(2, -2)}</strong>;
-      if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{p.slice(1, -1)}</code>;
-      if (p.startsWith('*') && p.endsWith('*')) return <em key={i}>{p.slice(1, -1)}</em>;
-      return <React.Fragment key={i}>{p}</React.Fragment>;
-    });
-  };
-
-  lines.forEach((line, idx) => {
-    if (line.trim().startsWith('```')) {
-      if (!inCode) {
-        inCode = true;
-        codeBuf = [];
-      } else {
-        inCode = false;
-        nodes.push(<pre key={`code_${idx}`}>{codeBuf.join('\n')}</pre>);
-      }
-      return;
-    }
-    if (inCode) {
-      codeBuf.push(line);
-      return;
-    }
-
-    if (/^###\s+/.test(line)) {
-      nodes.push(<h3 key={idx}>{line.replace(/^###\s+/, '')}</h3>);
-    } else if (/^##\s+/.test(line)) {
-      nodes.push(<h2 key={idx}>{line.replace(/^##\s+/, '')}</h2>);
-    } else if (/^#\s+/.test(line)) {
-      nodes.push(<h1 key={idx}>{line.replace(/^#\s+/, '')}</h1>);
-    } else if (/^>\s+/.test(line)) {
-      nodes.push(<blockquote key={idx}>{renderInline(line.replace(/^>\s+/, ''))}</blockquote>);
-    } else if (/^[-*]\s+\[([ xX])\]\s+/.test(line)) {
-      const checked = /^[-*]\s+\[[xX]\]/.test(line);
-      const label = line.replace(/^[-*]\s+\[[ xX]\]\s+/, '');
-      nodes.push(
-        <div
-          key={idx}
-          style={{ display: 'flex', alignItems: 'center', gap: 9, margin: '6px 0' }}
-        >
-          <button
-            type="button"
-            className={`check-box ${checked ? 'checked' : ''}`}
-            style={{ width: 15, height: 15, fontSize: 10 }}
-            onClick={() => onToggleCheckbox(idx)}
-          >
-            {checked ? '✓' : ''}
-          </button>
-          <span style={{ textDecoration: checked ? 'line-through' : 'none', color: checked ? 'var(--ink-faint)' : 'var(--ink)' }}>
-            {renderInline(label)}
-          </span>
-        </div>
-      );
-    } else if (/^[-*]\s+/.test(line)) {
-      nodes.push(
-        <div key={idx} style={{ display: 'flex', gap: 8, margin: '4px 0', paddingLeft: 4 }}>
-          <span style={{ color: 'var(--accent)' }}>—</span>
-          <span>{renderInline(line.replace(/^[-*]\s+/, ''))}</span>
-        </div>
-      );
-    } else if (/^\d+\.\s+/.test(line)) {
-      const m = line.match(/^(\d+\.)\s+(.*)$/);
-      nodes.push(
-        <div key={idx} style={{ display: 'flex', gap: 8, margin: '4px 0', paddingLeft: 4 }}>
-          <span className="font-mono" style={{ fontSize: 12, color: 'var(--ink-muted)', paddingTop: 2 }}>
-            {m?.[1]}
-          </span>
-          <span>{renderInline(m?.[2] ?? line)}</span>
-        </div>
-      );
-    } else if (line.trim() === '') {
-      nodes.push(<div key={idx} style={{ height: 8 }} />);
-    } else {
-      nodes.push(<p key={idx}>{renderInline(line)}</p>);
-    }
-  });
-
-  return nodes;
-}
+const LATEX_SNIPPETS: Array<{ label: string; preview: string; insert: string }> = [
+  { label: 'Fraction', preview: 'a/b', insert: '\\frac{a}{b}' },
+  { label: 'Definite Integral', preview: '∫ₐᵇ', insert: '\\int_{a}^{b} f(x)\\,dx' },
+  { label: 'Surface / Double Integral', preview: '∬_S', insert: '\\iint_{S} (\\nabla \\times \\mathbf{F}) \\cdot d\\mathbf{S}' },
+  { label: 'Closed Line Integral', preview: '∮_C', insert: '\\oint_{C} \\mathbf{F} \\cdot d\\mathbf{r}' },
+  { label: 'Summation', preview: '∑', insert: '\\sum_{i=1}^{n} a_i' },
+  { label: 'Limit', preview: 'lim', insert: '\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1' },
+  { label: 'Partial Derivative', preview: '∂f/∂x', insert: '\\frac{\\partial f}{\\partial x}' },
+  { label: 'Matrix (2×2)', preview: '[a b]', insert: '\\begin{bmatrix}\na & b \\\\\nc & d\n\\end{bmatrix}' },
+  { label: 'Square Root', preview: '√x', insert: '\\sqrt{x^2 + y^2}' },
+  { label: 'Aligned Equations', preview: 'align', insert: '\\begin{aligned}\nf(x) &= x^2 + 2x + 1 \\\\\n     &= (x + 1)^2\n\\end{aligned}' },
+];
 
 export const NotesView: React.FC<NotesViewProps> = ({
   courses,
@@ -117,7 +42,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
-  const [mode, setMode] = useState<'edit' | 'read'>('read');
+  const [mode, setMode] = useState<NoteMode>('read');
+  const [mathMenuOpen, setMathMenuOpen] = useState(false);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   const filtered = [...notes]
     .filter((n) => courseFilter === 'all' || n.courseId === courseFilter)
@@ -132,13 +59,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
       id: uid('note'),
       title: 'Untitled note',
       courseId: courseFilter === 'all' ? courses[0]?.id : courseFilter,
-      content: '## Main Points\n\n- \n\n## Follow-ups\n\n- [ ] ',
+      content: '## Main Points\n\n- \n\n## Equations\n\n$$\nf(x) = \n$$\n\n## Follow-ups\n\n- [ ] ',
       tags: [],
       updatedAt: new Date().toISOString(),
     };
     onSaveNote(newNote);
     onSelectNote(newNote.id);
-    setMode('edit');
+    setMode(typeof window !== 'undefined' && window.innerWidth >= 1120 ? 'split' : 'edit');
   };
 
   const toggleLineCheckbox = (lineIdx: number) => {
@@ -154,14 +81,115 @@ export const NotesView: React.FC<NotesViewProps> = ({
     onSaveNote({ ...selected, content: lines.join('\n'), updatedAt: new Date().toISOString() });
   };
 
-  const insertSnippet = (snippet: string) => {
+  const updateContent = (next: string) => {
     if (!selected) return;
-    onSaveNote({
-      ...selected,
-      content: `${selected.content}${selected.content.endsWith('\n') ? '' : '\n'}${snippet}`,
-      updatedAt: new Date().toISOString(),
+    onSaveNote({ ...selected, content: next, updatedAt: new Date().toISOString() });
+  };
+
+  // Insert or wrap text right at cursor position
+  const insertAtCursor = (before: string, after = '', placeholder = '') => {
+    if (!selected) return;
+    const el = editorRef.current;
+    if (!el) {
+      updateContent(`${selected.content}${selected.content.endsWith('\n') ? '' : '\n'}${before}${placeholder}${after}`);
+      if (mode === 'read') setMode('edit');
+      return;
+    }
+    const start = el.selectionStart ?? selected.content.length;
+    const end = el.selectionEnd ?? selected.content.length;
+    const selectedText = selected.content.slice(start, end);
+    const body = selectedText || placeholder;
+    const next = selected.content.slice(0, start) + before + body + after + selected.content.slice(end);
+    updateContent(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const cursorStart = start + before.length;
+      const cursorEnd = cursorStart + body.length;
+      el.setSelectionRange(cursorStart, cursorEnd);
     });
-    setMode('edit');
+  };
+
+  const insertLatexBlock = (tex: string) => {
+    if (!selected) return;
+    const el = editorRef.current;
+    const snippet = `\n$$\n${tex}\n$$\n`;
+    if (!el) {
+      updateContent(`${selected.content}${snippet}`);
+      setMode(window.innerWidth >= 1120 ? 'split' : 'edit');
+      setMathMenuOpen(false);
+      return;
+    }
+    insertAtCursor('$$\n', '\n$$', tex);
+    setMathMenuOpen(false);
+  };
+
+  // Editor keyboard shortcuts + smart list continuation
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!selected) return;
+    const mod = e.metaKey || e.ctrlKey;
+
+    if (mod && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      insertAtCursor('**', '**', 'bold text');
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      insertAtCursor('*', '*', 'italic text');
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      insertAtCursor('$', '$', 'x');
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'e') {
+      e.preventDefault();
+      setMode((m) => (m === 'read' ? 'edit' : 'read'));
+      return;
+    }
+
+    // Smart Markdown list continuation on Enter
+    if (e.key === 'Enter' && !e.shiftKey && !mod) {
+      const el = e.currentTarget;
+      const pos = el.selectionStart;
+      const lineStart = selected.content.lastIndexOf('\n', pos - 1) + 1;
+      const line = selected.content.slice(lineStart, pos);
+
+      const checkMatch = line.match(/^(\s*[-*]\s+\[[ xX]\]\s+)(.*)$/);
+      const bulletMatch = line.match(/^(\s*[-*]\s+)(.*)$/);
+      const numMatch = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
+
+      if (checkMatch) {
+        e.preventDefault();
+        if (!checkMatch[2].trim()) {
+          const next = selected.content.slice(0, lineStart) + selected.content.slice(pos);
+          updateContent(next);
+          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
+        } else {
+          insertAtCursor('\n- [ ] ', '', '');
+        }
+      } else if (bulletMatch) {
+        e.preventDefault();
+        if (!bulletMatch[2].trim()) {
+          const next = selected.content.slice(0, lineStart) + selected.content.slice(pos);
+          updateContent(next);
+          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
+        } else {
+          insertAtCursor(`\n${bulletMatch[1]}`, '', '');
+        }
+      } else if (numMatch) {
+        e.preventDefault();
+        if (!numMatch[3].trim()) {
+          const next = selected.content.slice(0, lineStart) + selected.content.slice(pos);
+          updateContent(next);
+          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
+        } else {
+          const nextNum = parseInt(numMatch[2], 10) + 1;
+          insertAtCursor(`\n${numMatch[1]}${nextNum}. `, '', '');
+        }
+      }
+    }
   };
 
   const handleSummarize = () => {
@@ -169,6 +197,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const summary = summarizeNote(selected);
     onSaveNote({ ...selected, summary, updatedAt: new Date().toISOString() });
   };
+
+  const showEditor = mode === 'edit' || mode === 'split';
+  const showPreview = mode === 'read' || mode === 'split';
 
   return (
     <div className="view-enter">
@@ -186,7 +217,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         <div>
           <h1 className="display-md">Notes</h1>
           <div className="eyebrow" style={{ marginTop: 4 }}>
-            Course notebook · Markdown & checklists
+            Native Markdown · KaTeX LaTeX · Tables & checklists
           </div>
         </div>
         <button type="button" className="btn btn-sm btn-primary" onClick={createNote}>
@@ -254,12 +285,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
               <div className="font-display" style={{ fontSize: 24, color: 'var(--ink)', marginBottom: 6 }}>
                 Open a note or start a blank page.
               </div>
-              <p style={{ fontSize: 14, maxWidth: '42ch' }}>
-                Write lecture outlines, pin exam cheat sheets, and let Archivist pull checklist items directly into your task list.
+              <p style={{ fontSize: 14, maxWidth: '46ch' }}>
+                Write native Markdown with live LaTeX math (<code>$...$</code> and <code>$$...$$</code>), tables, and checklists—and let Archivist pull action items straight into your tasks.
               </p>
             </div>
           ) : (
-            <div style={{ maxWidth: 740 }}>
+            <div key={selected.id} className="pane-enter" style={{ maxWidth: mode === 'split' ? 1160 : 760 }}>
               <button
                 type="button"
                 className="btn btn-ghost btn-xs show-mobile no-print"
@@ -280,33 +311,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   gap: 8,
                   paddingBottom: 12,
                   borderBottom: '1px solid var(--rule)',
-                  marginBottom: 20,
+                  marginBottom: 18,
                 }}
               >
-                <div style={{ display: 'inline-flex', border: '1px solid var(--rule)' }}>
+                <div className="seg-group">
                   <button
                     type="button"
+                    className={`seg-btn ${mode === 'read' ? 'active' : ''}`}
                     onClick={() => setMode('read')}
-                    style={{
-                      padding: '5px 11px',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 11,
-                      background: mode === 'read' ? 'var(--ink)' : 'var(--paper)',
-                      color: mode === 'read' ? 'var(--paper)' : 'var(--ink)',
-                    }}
                   >
                     Read
                   </button>
                   <button
                     type="button"
+                    className={`seg-btn hide-mobile ${mode === 'split' ? 'active' : ''}`}
+                    onClick={() => setMode('split')}
+                  >
+                    Split
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${mode === 'edit' ? 'active' : ''}`}
                     onClick={() => setMode('edit')}
-                    style={{
-                      padding: '5px 11px',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 11,
-                      background: mode === 'edit' ? 'var(--ink)' : 'var(--paper)',
-                      color: mode === 'edit' ? 'var(--paper)' : 'var(--ink)',
-                    }}
                   >
                     Edit
                   </button>
@@ -380,6 +406,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 >
                   {selected.pinned ? 'Pinned' : 'Pin note'}
                 </button>
+                {showEditor && (
+                  <span className="font-mono hide-mobile" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>
+                    ⌘B bold · ⌘I italic · ⌘M inline math · ⌘E read/edit
+                  </span>
+                )}
               </div>
 
               {/* Title */}
@@ -397,16 +428,115 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   padding: 0,
                   marginBottom: 16,
                   outline: 'none',
-                  fontSize: 'clamp(1.7rem, 3vw, 2.5rem)',
+                  fontSize: 'clamp(1.7rem, 3vw, 2.45rem)',
                 }}
               />
 
+              {/* Native Markdown & LaTeX Formatting Bar */}
+              {showEditor && (
+                <div
+                  className="no-print"
+                  style={{
+                    display: 'flex',
+                    gap: 5,
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    padding: '8px 0 12px',
+                    marginBottom: 14,
+                    borderBottom: '1px solid var(--rule-soft)',
+                  }}
+                >
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('## ', '', 'Section')}>
+                    H2
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('**', '**', 'bold')}>
+                    <strong>B</strong>
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('*', '*', 'italic')}>
+                    <em>I</em>
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('- [ ] ', '', 'Task item')}>
+                    Check
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('- ', '', 'Point')}>
+                    List
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('> ', '', 'Key quote')}>
+                    Quote
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-soft"
+                    onClick={() =>
+                      insertAtCursor('\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n', '', '')
+                    }
+                  >
+                    Table
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('`', '`', 'code')}>
+                    Code
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => insertAtCursor('\n---\n', '', '')}>
+                    Rule
+                  </button>
+
+                  <span style={{ width: 1, height: 18, background: 'var(--rule-soft)', margin: '0 4px' }} />
+
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    style={{ borderColor: 'var(--accent)', color: 'var(--accent-ink)' }}
+                    onClick={() => insertAtCursor('$', '$', 'x^2 + y^2')}
+                    title="Inline LaTeX (Cmd+M)"
+                  >
+                    $ Math
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    style={{ borderColor: 'var(--accent)', color: 'var(--accent-ink)' }}
+                    onClick={() => insertAtCursor('$$\n', '\n$$', '\\int_{a}^{b} f(x)\\,dx')}
+                    title="Block LaTeX Equation"
+                  >
+                    $$ Block
+                  </button>
+
+                  <div className="notes-toolbar-menu">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-soft"
+                      onClick={() => setMathMenuOpen((v) => !v)}
+                    >
+                      Σ Templates
+                    </button>
+                    {mathMenuOpen && (
+                      <div className="notes-snippet-popover">
+                        {LATEX_SNIPPETS.map((s) => (
+                          <button
+                            key={s.label}
+                            type="button"
+                            className="notes-snippet-item"
+                            onClick={() => insertLatexBlock(s.insert)}
+                          >
+                            <span>{s.label}</span>
+                            <span className="font-mono" style={{ fontSize: 11, color: 'var(--accent-ink)' }}>
+                              {s.preview}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Summary strip */}
-              {selected.summary && selected.summary.length > 0 && (
+              {selected.summary && selected.summary.length > 0 && showPreview && mode === 'read' && (
                 <div
                   style={{
                     borderLeft: '3px solid var(--accent)',
                     background: 'var(--paper-tint)',
+                    borderRadius: '0 var(--radius) var(--radius) 0',
                     padding: '12px 16px',
                     marginBottom: 22,
                     fontSize: 13.5,
@@ -425,45 +555,38 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </div>
               )}
 
-              {mode === 'edit' ? (
-                <div>
-                  <div className="no-print" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                    <button type="button" className="btn btn-xs btn-soft" onClick={() => insertSnippet('## Heading\n')}>
-                      H2
-                    </button>
-                    <button type="button" className="btn btn-xs btn-soft" onClick={() => insertSnippet('- [ ] ')}>
-                      Checklist
-                    </button>
-                    <button type="button" className="btn btn-xs btn-soft" onClick={() => insertSnippet('- ')}>
-                      Bullet
-                    </button>
-                    <button type="button" className="btn btn-xs btn-soft" onClick={() => insertSnippet('> Key takeaway\n')}>
-                      Quote
-                    </button>
-                    <button type="button" className="btn btn-xs btn-soft" onClick={() => insertSnippet('```\nformula\n```\n')}>
-                      Code
-                    </button>
-                  </div>
+              {/* Editor / Split / Reader Panes */}
+              <div key={mode} className={`pane-enter ${mode === 'split' ? 'notes-split-grid' : ''}`}>
+                {showEditor && (
                   <textarea
+                    ref={editorRef}
                     className="field-textarea font-mono"
                     style={{
-                      minHeight: 420,
+                      minHeight: 460,
                       fontSize: 13.5,
-                      lineHeight: 1.65,
-                      background: 'var(--paper)',
+                      lineHeight: 1.68,
+                      background: 'var(--paper-elevated)',
                       borderColor: 'var(--rule-soft)',
                     }}
+                    placeholder="Write Markdown, tables, checklists, or LaTeX ($inline$ and $$block$$)..."
                     value={selected.content}
-                    onChange={(e) =>
-                      onSaveNote({ ...selected, content: e.target.value, updatedAt: new Date().toISOString() })
-                    }
+                    onChange={(e) => updateContent(e.target.value)}
+                    onKeyDown={handleEditorKeyDown}
                   />
-                </div>
-              ) : (
-                <div className="prose-note" style={{ fontSize: 15.5 }}>
-                  {renderMarkdown(selected.content, toggleLineCheckbox)}
-                </div>
-              )}
+                )}
+
+                {showPreview && (
+                  <div
+                    style={{
+                      fontSize: 15.5,
+                      padding: mode === 'split' ? '4px 0 24px 6px' : 0,
+                      minWidth: 0,
+                    }}
+                  >
+                    <MarkdownNote content={selected.content} onToggleCheckbox={toggleLineCheckbox} />
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </section>

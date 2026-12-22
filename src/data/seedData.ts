@@ -359,24 +359,35 @@ export function buildSeedState(): AlmanacState {
 
 Connects the circulation around a closed boundary curve **C** to the flux of the curl across the surface **S**:
 
-\`\`\`
-∮_C F · dr = ∬_S (∇ × F) · dS
-\`\`\`
+$$
+\\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_S (\\nabla \\times \\mathbf{F}) \\cdot d\\mathbf{S}
+$$
 
 ## Orientation Rule
 
-- Thumb points along the chosen unit normal **n**.
-- Fingers curl in the positive direction along **C**.
+- Thumb points along the chosen unit normal $\\mathbf{n}$.
+- Fingers curl in the positive direction along $C$.
 - If the curve runs clockwise when viewed from above, negate the normal.
 
 > Always check whether the problem asks for *upward* or *outward* orientation before integrating.
+
+## Quick Theorem Reference
+
+| Theorem | Relation | Dimension |
+| --- | --- | --- |
+| Fundamental (Line) | $\\int_C \\nabla f \\cdot d\\mathbf{r} = f(B) - f(A)$ | 1D in 2D/3D |
+| Green's | $\\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_D \\left(\\frac{\\partial Q}{\\partial x} - \\frac{\\partial P}{\\partial y}\\right) dA$ | 2D |
+| Stokes' | $\\oint_C \\mathbf{F} \\cdot d\\mathbf{r} = \\iint_S (\\nabla \\times \\mathbf{F}) \\cdot d\\mathbf{S}$ | 2D surface in 3D |
+| Divergence | $\\iint_{\\partial E} \\mathbf{F} \\cdot d\\mathbf{S} = \\iiint_E (\\nabla \\cdot \\mathbf{F})\\,dV$ | 3D volume |
+
+---
 
 ## Common Traps
 
 - [ ] Practice converting paraboloid boundary into polar coordinates
 - [ ] Review Problem Set 8 #7 before Friday's quiz
-- Don't forget the Jacobian factor \`r\` when switching \`dA = r dr dθ\`.
-- If **F** is conservative (\`curl F = 0\`), the closed integral is automatically \`0\`.
+- Don't forget the Jacobian factor $r$ when switching $dA = r\\,dr\\,d\\theta$.
+- If $\\mathbf{F}$ is conservative ($\\nabla \\times \\mathbf{F} = \\mathbf{0}$), the closed integral is automatically $0$.
 `,
     },
     {

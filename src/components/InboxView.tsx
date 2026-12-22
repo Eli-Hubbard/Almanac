@@ -287,7 +287,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               </p>
             </div>
           ) : (
-            <div>
+            <div key={selected.id} className="pane-enter">
               <button
                 type="button"
                 className="btn btn-ghost btn-xs show-mobile"

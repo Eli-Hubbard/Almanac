@@ -59,7 +59,15 @@ export const App: React.FC = () => {
   const [state, setState] = useState<AlmanacState>(() => {
     const saved = loadState();
     if (!saved) return buildSeedState();
-    return { ...saved, emails: analyzeInbox(saved.emails, saved.courses) };
+    const seedNotes = buildSeedState().notes;
+    const upgradedNotes = saved.notes.map((n) => {
+      if (n.id === 'n_1' && n.content.includes('∮_C F · dr')) {
+        const fresh = seedNotes.find((sn) => sn.id === 'n_1');
+        return fresh ? { ...n, content: fresh.content } : n;
+      }
+      return n;
+    });
+    return { ...saved, notes: upgradedNotes, emails: analyzeInbox(saved.emails, saved.courses) };
   });
   const [view, setView] = useState<ViewId>('desk');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
@@ -288,7 +296,7 @@ export const App: React.FC = () => {
           tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)),
         }))
       );
-    }, 390);
+    }, 640);
   };
 
   const handleScheduleTask = (task: TaskItem) => {
