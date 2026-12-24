@@ -31,8 +31,24 @@ export interface CalendarEvent {
   courseId?: string;
   location?: string;
   notes?: string;
-  source?: 'manual' | 'agent' | 'ics' | 'recurring';
+  source?: 'manual' | 'agent' | 'ics' | 'feed' | 'recurring';
   recurringDays?: number[]; // optional weekly pattern 0-6
+  feedId?: string;
+  sourceUid?: string;
+}
+
+export type CalendarFeedKind = 'canvas' | 'google' | 'apple' | 'outlook' | 'other';
+
+export interface CalendarFeed {
+  id: string;
+  label: string;
+  url: string;
+  kind: CalendarFeedKind;
+  enabled: boolean;
+  importAssignmentsAsTasks: boolean;
+  lastSyncedAt?: string;
+  lastEventCount?: number;
+  lastError?: string | null;
 }
 
 export type EmailBucket = 'reply' | 'classes' | 'campus' | 'fyi' | 'done';
@@ -90,6 +106,7 @@ export interface TaskItem {
   notes?: string;
   subtasks: Subtask[];
   sourceEmailId?: string;
+  sourceFeedUid?: string;
   scheduledEventId?: string;
   createdAt: string;
 }
@@ -183,6 +200,7 @@ export interface AlmanacState {
   version: number;
   courses: Course[];
   events: CalendarEvent[];
+  calendarFeeds?: CalendarFeed[];
   emails: EmailMessage[];
   tasks: TaskItem[];
   notes: NoteItem[];

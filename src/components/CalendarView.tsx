@@ -36,6 +36,10 @@ interface CalendarViewProps {
   onImportIcs: (text: string) => void;
   onRunCalendarAgent: (prompt: string) => void;
   onOpenPlanDay: (dateKey: string) => void;
+  onOpenCalendarSettings: () => void;
+  feedCount: number;
+  isSyncingFeeds: boolean;
+  onSyncAllFeeds: () => void;
 }
 
 const START_HOUR = 7;
@@ -98,6 +102,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onImportIcs,
   onRunCalendarAgent,
   onOpenPlanDay,
+  onOpenCalendarSettings,
+  feedCount,
+  isSyncingFeeds,
+  onSyncAllFeeds,
 }) => {
   const [mode, setMode] = useState<CalMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
@@ -249,6 +257,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <IconDownload size={13} />
             <span>Export .ics</span>
           </button>
+
+          {feedCount > 0 ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              disabled={isSyncingFeeds}
+              onClick={onSyncAllFeeds}
+              title="Refresh connected Canvas, Google, or Apple feeds"
+            >
+              {isSyncingFeeds ? 'Syncing…' : `Sync (${feedCount})`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              onClick={onOpenCalendarSettings}
+              title="Link Canvas, Google, or Apple calendar URL"
+            >
+              Link feed
+            </button>
+          )}
 
           <button
             type="button"

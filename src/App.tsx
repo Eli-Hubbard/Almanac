@@ -4,6 +4,7 @@ import {
   AgentMessage,
   AlmanacState,
   CalendarEvent,
+  CalendarFeed,
   ClassFile,
   EmailMessage,
   FileKind,
@@ -23,7 +24,7 @@ import {
   saveState,
 } from './lib/storage';
 import { formatDuration, formatMin, todayKey, uid } from './lib/date';
-import { importEventsFromIcs, triggerBlobDownload, triggerTextDownload } from './lib/ics';
+import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
 import {
   analyzeEmail,
@@ -77,6 +78,8 @@ export const App: React.FC = () => {
   const [agentBusy, setAgentBusy] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars'>('appearance');
+  const [syncingFeedIds, setSyncingFeedIds] = useState<Set<string>>(() => new Set());
   const [planDayDate, setPlanDayDate] = useState<string | null>(null);
   const [completingIds, setCompletingIds] = useState<Set<string>>(() => new Set());
   const [eventModal, setEventModal] = useState<Partial<CalendarEvent> | null>(null);
@@ -413,6 +416,117 @@ export const App: React.FC = () => {
     showToast(`Imported ${imported.length} events from .ics.`);
   };
 
+  // --- Live Calendar Feed Sync (Canvas / Google / Apple / Outlook) ---
+  const syncFeed = useCallback(
+    async (feed: CalendarFeed, silent = false) => {
+      setSyncingFeedIds((prev) => new Set(prev).add(feed.id));
+      try {
+        const text = await fetchIcsFeedText(feed.url);
+        const { events: parsedEvents, canvasTasks } = parseIcsFeed(text, {
+          feed,
+          courses: state.courses,
+        });
+        setState((s) => {
+          const otherEvents = s.events.filter((ev) => ev.feedId !== feed.id);
+          const existingTaskUids = new Set(
+            s.tasks.map((t) => t.sourceFeedUid).filter(Boolean)
+          );
+          const freshTasks = canvasTasks.filter(
+            (t) => t.sourceFeedUid && !existingTaskUids.has(t.sourceFeedUid)
+          );
+          return {
+            ...s,
+            events: [...otherEvents, ...parsedEvents],
+            tasks: freshTasks.length > 0 ? [...freshTasks, ...s.tasks] : s.tasks,
+            calendarFeeds: (s.calendarFeeds ?? []).map((f) =>
+              f.id === feed.id
+                ? {
+                    ...f,
+                    lastSyncedAt: new Date().toISOString(),
+                    lastEventCount: parsedEvents.length,
+                    lastError: null,
+                  }
+                : f
+            ),
+          };
+        });
+        if (!silent) {
+          showToast(`Synced ${feed.label} (${parsedEvents.length} events).`);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Feed sync failed.';
+        setState((s) => ({
+          ...s,
+          calendarFeeds: (s.calendarFeeds ?? []).map((f) =>
+            f.id === feed.id ? { ...f, lastError: message } : f
+          ),
+        }));
+        if (!silent) showToast(message);
+      } finally {
+        setSyncingFeedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(feed.id);
+          return next;
+        });
+      }
+    },
+    [state.courses, showToast]
+  );
+
+  const handleAddFeed = async (draft: Omit<CalendarFeed, 'id'>) => {
+    const newFeed: CalendarFeed = { ...draft, id: uid('feed') };
+    setState((s) => ({
+      ...s,
+      calendarFeeds: [...(s.calendarFeeds ?? []), newFeed],
+    }));
+    await syncFeed(newFeed, false);
+  };
+
+  const handleSyncFeedById = async (feedId: string) => {
+    const feed = (state.calendarFeeds ?? []).find((f) => f.id === feedId);
+    if (feed) await syncFeed(feed, false);
+  };
+
+  const handleSyncAllFeeds = async () => {
+    const enabled = (state.calendarFeeds ?? []).filter((f) => f.enabled);
+    if (enabled.length === 0) return;
+    await Promise.all(enabled.map((f) => syncFeed(f, false)));
+  };
+
+  const handleToggleFeed = (feedId: string) => {
+    setState((s) => ({
+      ...s,
+      calendarFeeds: (s.calendarFeeds ?? []).map((f) =>
+        f.id === feedId ? { ...f, enabled: !f.enabled } : f
+      ),
+    }));
+  };
+
+  const handleDeleteFeed = (feedId: string) => {
+    setState((s) => ({
+      ...s,
+      calendarFeeds: (s.calendarFeeds ?? []).filter((f) => f.id !== feedId),
+      events: s.events.filter((ev) => ev.feedId !== feedId),
+    }));
+    showToast('Removed calendar feed and its synced events.');
+  };
+
+  // Auto-sync enabled feeds on launch if stale (> 15 min)
+  useEffect(() => {
+    const stale = (state.calendarFeeds ?? []).filter((f) => {
+      if (!f.enabled) return false;
+      if (!f.lastSyncedAt) return true;
+      return Date.now() - new Date(f.lastSyncedAt).getTime() > 15 * 60 * 1000;
+    });
+    if (stale.length > 0) {
+      stale.forEach((f) => {
+        void syncFeed(f, true);
+      });
+    }
+    // Run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // --- Notes & Files Handlers ---
   const handleSaveNote = (note: NoteItem) => {
     setState((s) => {
@@ -598,7 +712,10 @@ export const App: React.FC = () => {
       onToggleTheme={handleToggleTheme}
       onOpenAgent={(agent) => openAgentWithPrompt(agent)}
       onOpenPalette={() => setPaletteOpen(true)}
-      onOpenSettings={() => setSettingsOpen(true)}
+      onOpenSettings={() => {
+        setSettingsInitialTab('appearance');
+        setSettingsOpen(true);
+      }}
     >
       {/* Postmaster Alert Banner */}
       {showAlertStrip && (
@@ -679,6 +796,13 @@ export const App: React.FC = () => {
           onImportIcs={handleImportIcs}
           onRunCalendarAgent={(prompt) => openAgentWithPrompt('calendar', prompt)}
           onOpenPlanDay={(dk) => setPlanDayDate(dk)}
+          onOpenCalendarSettings={() => {
+            setSettingsInitialTab('calendars');
+            setSettingsOpen(true);
+          }}
+          feedCount={(state.calendarFeeds ?? []).filter((f) => f.enabled).length}
+          isSyncingFeeds={syncingFeedIds.size > 0}
+          onSyncAllFeeds={() => void handleSyncAllFeeds()}
         />
       )}
 
@@ -816,7 +940,7 @@ export const App: React.FC = () => {
       />
 
       <EventModal
-        key={eventModal ? `${eventModal.id ?? 'new'}_${eventModal.date}_${eventModal.startMin}` : 'closed'}
+        key={eventModal ? `${eventModal.id ?? 'new'}_${eventModal.date}_${eventModal.startMin}` : 'event-closed'}
         initial={eventModal}
         courses={state.courses}
         events={state.events}
@@ -829,12 +953,20 @@ export const App: React.FC = () => {
       />
 
       <SettingsModal
+        key={settingsOpen ? `settings-${settingsInitialTab}` : 'settings-closed'}
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         state={state}
         onClose={() => setSettingsOpen(false)}
         onUpdatePrefs={(schedulePrefs) => setState((s) => ({ ...s, schedulePrefs }))}
         onUpdateAgentSettings={(agentSettings) => setState((s) => ({ ...s, agentSettings }))}
         onSaveCourses={(courses) => setState((s) => ({ ...s, courses }))}
+        onAddFeed={handleAddFeed}
+        onSyncFeed={handleSyncFeedById}
+        onSyncAllFeeds={handleSyncAllFeeds}
+        onToggleFeed={handleToggleFeed}
+        onDeleteFeed={handleDeleteFeed}
+        syncingFeedIds={syncingFeedIds}
         onImportBackup={(next) => {
           setState(next);
           showToast('Backup restored.');
