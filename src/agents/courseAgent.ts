@@ -1,6 +1,8 @@
 import { Course, NoteItem, TaskItem, TaskPriority } from '../types';
 import { extractDateFromText } from './inboxAgent';
 import { todayKey, uid } from '../lib/date';
+import { escapeRegExp, stripLatexForPreview } from '../lib/utils';
+import { extractFrontmatter } from '../lib/vaultTree';
 
 export function parseNaturalTask(
   input: string,
@@ -33,7 +35,7 @@ export function parseNaturalTask(
     text = text.replace(durMatch[0], '').trim();
   }
 
-  // Course detection ("!bio" or course code or dept word)
+  // Course detection ("#bio" or course code or dept word) — only strip #token if it matched a course
   let matchedCourse: Course | undefined;
   const bangCourse = text.match(/#([a-z0-9]+)/i);
   if (bangCourse) {
@@ -41,13 +43,15 @@ export function parseNaturalTask(
     matchedCourse = courses.find(
       (c) => c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
     );
-    text = text.replace(bangCourse[0], '').trim();
+    if (matchedCourse) {
+      text = text.replace(bangCourse[0], '').trim();
+    }
   }
   if (!matchedCourse) {
     matchedCourse = courses.find((c) => {
       const code = c.code.toLowerCase();
       const dept = code.split(' ')[0];
-      return text.toLowerCase().includes(code) || new RegExp(`\\b${dept}\\b`, 'i').test(text);
+      return text.toLowerCase().includes(code) || (dept.length >= 2 && new RegExp(`(^|[^a-z0-9])${escapeRegExp(dept)}([^a-z0-9]|$)`, 'i').test(text));
     });
   }
 
@@ -82,7 +86,9 @@ export function extractTasksFromText(
 }> {
   const lines = rawText
     .split(/\r?\n/)
-    .map((l) => l.replace(/^[-•*\d.)[\]]+\s*/, '').replace(/^TODO:?\s*/i, '').trim())
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^[-*]\s*\[[xX]\]\s*/.test(l) && !/^#+\s+/.test(l))
+    .map((l) => l.replace(/^[-•*]\s*\[\s\]\s*/, '').replace(/^[-•*\d.)]+\s*/, '').replace(/^TODO:?\s*/i, '').trim())
     .filter((l) => l.length >= 6);
 
   return lines.map((line) => {
@@ -98,11 +104,13 @@ export function extractTasksFromNote(
   note: NoteItem,
   courses: Course[]
 ): Array<Omit<TaskItem, 'id' | 'createdAt'>> {
-  const lines = note.content.split(/\r?\n/);
+  const body = extractFrontmatter(note.content).body.replace(/```[\s\S]*?```/g, '');
+  const lines = body.split(/\r?\n/);
   const hits: string[] = [];
 
   for (const line of lines) {
     const t = line.trim();
+    if (/^[-*]\s*\[[xX]\]\s+/.test(t)) continue;
     if (/^[-*]\s*\[\s\]\s+/.test(t)) {
       hits.push(t.replace(/^[-*]\s*\[\s\]\s+/, ''));
     } else if (/^(todo|action|task):/i.test(t)) {
@@ -128,19 +136,22 @@ export function extractTasksFromNote(
 }
 
 export function summarizeNote(note: NoteItem): string[] {
-  const lines = note.content
+  const body = extractFrontmatter(note.content).body.replace(/```[\s\S]*?```/g, '');
+  const lines = body
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('```'));
+    .filter((l) => l && !l.startsWith('$$') && !l.startsWith('\\[') && !l.startsWith('\\]'));
 
-  const headings = lines.filter((l) => /^#{1,3}\s+/.test(l)).map((l) => l.replace(/^#+\s+/, ''));
+  const headings = lines
+    .filter((l) => /^#{1,3}\s+/.test(l))
+    .map((l) => stripLatexForPreview(l.replace(/^#+\s+/, '')));
   const bullets = lines
     .filter((l) => /^[-*]\s+/.test(l) && !/^[-*]\s*\[x\]/i.test(l))
-    .map((l) => l.replace(/^[-*]\s*(\[\s\]\s*)?/, '').replace(/\*\*/g, ''));
+    .map((l) => stripLatexForPreview(l.replace(/^[-*]\s*(\[\s\]\s*)?/, '').replace(/\*\*/g, '')));
 
   const keySentences = lines
     .filter((l) => !/^#|^[-*]/.test(l) && l.length > 24)
-    .map((l) => l.replace(/\*\*/g, ''));
+    .map((l) => stripLatexForPreview(l.replace(/\*\*/g, '')));
 
   const picks: string[] = [];
   if (headings.length > 0) {
@@ -148,7 +159,9 @@ export function summarizeNote(note: NoteItem): string[] {
   }
   for (const item of [...bullets.filter((b) => /exam|due|key|theorem|rule|formula|remember|cause|result/i.test(b)), ...keySentences, ...bullets]) {
     if (picks.length >= 3) break;
-    const clipped = item.length > 110 ? item.slice(0, 107).trimEnd() + '…' : item;
+    const clean = item.trim();
+    if (!clean) continue;
+    const clipped = clean.length > 110 ? clean.slice(0, 107).trimEnd() + '…' : clean;
     if (!picks.includes(clipped)) picks.push(clipped);
   }
 

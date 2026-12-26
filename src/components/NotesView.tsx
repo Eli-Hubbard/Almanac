@@ -1,24 +1,27 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Course, LocalVaultInfo, NoteItem } from '../types';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ClassFile, Course, FileKind, LocalVaultInfo, NoteItem } from '../types';
 import { extractTasksFromNote, summarizeNote } from '../agents/courseAgent';
 import { formatTimestamp, uid } from '../lib/date';
 import { triggerTextDownload } from '../lib/ics';
+import { stripLatexForPreview } from '../lib/utils';
 import {
   expandAncestorFolders,
+  extractFrontmatter,
+  extractInlineTags,
   isKanbanNote,
   normalizeFolderPath,
   resolveWikilink,
+  stripMdExt,
 } from '../lib/vaultTree';
+import { FilesView } from './FilesView';
 import { FolderTree } from './FolderTree';
 import { KanbanBoard } from './KanbanBoard';
 import { MarkdownNote } from './MarkdownNote';
 import {
   IconArrowLeft,
   IconBoard,
-  IconBook,
   IconChevronDown,
   IconDownload,
-  IconEdit,
   IconExpand,
   IconFolder,
   IconMinimize,
@@ -31,11 +34,14 @@ import {
 interface NotesViewProps {
   courses: Course[];
   notes: NoteItem[];
+  files: ClassFile[];
   vaultFolders: string[];
   vaultInfo: LocalVaultInfo;
   vaultBusy: boolean;
   selectedNoteId: string | null;
   focusMode: boolean;
+  vaultTab: 'notes' | 'attachments';
+  onChangeVaultTab: (tab: 'notes' | 'attachments') => void;
   preferredMode?: 'board' | 'read' | 'split' | 'edit' | null;
   onClearPreferredMode?: () => void;
   onToggleFocusMode: () => void;
@@ -43,9 +49,16 @@ interface NotesViewProps {
   onSaveNote: (note: NoteItem) => void;
   onMoveNote: (noteId: string, targetFolder: string) => void;
   onDeleteNote: (id: string) => void;
+  onUploadFile: (file: File, courseId?: string, kind?: FileKind, folderPath?: string) => Promise<void>;
+  onUploadFiles: (files: FileList, targetFolder: string) => void;
+  onReadFileBlob: (file: ClassFile) => Promise<Blob | null>;
+  onEditFileInNotes: (file: ClassFile) => void;
+  onMoveFile: (fileId: string, targetFolder: string) => void;
+  onDownloadFile: (file: ClassFile) => void;
+  onTogglePinFile: (id: string) => void;
+  onDeleteFile: (id: string) => void;
   onCreateFolder: (fullPath: string) => void;
   onDeleteFolder: (fullPath: string) => void;
-  onUploadFiles: (files: FileList, targetFolder: string) => void;
   onConnectVault: () => void;
   onReconnectVault: () => void;
   onSyncVault: () => void;
@@ -127,11 +140,14 @@ function isCursorInsideMath(content: string, pos: number): boolean {
 export const NotesView: React.FC<NotesViewProps> = ({
   courses,
   notes,
+  files,
   vaultFolders,
   vaultInfo,
   vaultBusy,
   selectedNoteId,
   focusMode,
+  vaultTab,
+  onChangeVaultTab,
   preferredMode,
   onClearPreferredMode,
   onToggleFocusMode,
@@ -139,9 +155,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onSaveNote,
   onMoveNote,
   onDeleteNote,
+  onUploadFile,
+  onUploadFiles,
+  onReadFileBlob,
+  onEditFileInNotes,
+  onMoveFile,
+  onDownloadFile,
+  onTogglePinFile,
+  onDeleteFile,
   onCreateFolder,
   onDeleteFolder,
-  onUploadFiles,
   onConnectVault,
   onReconnectVault,
   onSyncVault,
@@ -160,11 +183,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [mathMenuOpen, setMathMenuOpen] = useState(false);
   const [greekMenuOpen, setGreekMenuOpen] = useState(false);
+  const [wikiSuggest, setWikiSuggest] = useState<{ start: number; query: string; activeIdx: number } | null>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
 
   const selected = notes.find((n) => n.id === selectedNoteId) ?? null;
   const selectedIsKanban = selected ? isKanbanNote(selected.content) : false;
+
+  // Auto-exit focus mode if the active note is removed (prevents trapping touch users)
+  useEffect(() => {
+    if (focusMode && !selected) {
+      onToggleFocusMode();
+    }
+  }, [focusMode, selected, onToggleFocusMode]);
+
+  // Reliable title textarea autosizing via useLayoutEffect (fixes clipped "Sheet")
+  useLayoutEffect(() => {
+    const el = titleRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 4}px`;
+  }, [selected?.id, selected?.title, focusMode, mode]);
 
   // Apply explicit navigation mode (e.g. clicking "Edit in Notes" from Files or Library)
   useEffect(() => {
@@ -182,19 +222,22 @@ export const NotesView: React.FC<NotesViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id, preferredMode]);
 
-  // Keyboard shortcuts: Cmd+Shift+F for full-screen focus mode, Esc to exit focus mode
+  // Keyboard shortcuts: Cmd+Shift+F focus mode, Cmd+E toggle Read/Edit globally inside Vault, Esc exit focus mode
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         onToggleFocusMode();
-      } else if (e.key === 'Escape' && focusMode && !formatMenuOpen && !mathMenuOpen && !greekMenuOpen) {
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'e' && selected && vaultTab === 'notes') {
+        e.preventDefault();
+        setMode((m) => (m === 'read' ? 'edit' : 'read'));
+      } else if (e.key === 'Escape' && focusMode && !formatMenuOpen && !mathMenuOpen && !greekMenuOpen && !wikiSuggest) {
         onToggleFocusMode();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [focusMode, onToggleFocusMode, formatMenuOpen, mathMenuOpen, greekMenuOpen]);
+  }, [focusMode, selected, vaultTab, onToggleFocusMode, formatMenuOpen, mathMenuOpen, greekMenuOpen, wikiSuggest]);
 
   useEffect(() => {
     if (!formatMenuOpen && !mathMenuOpen && !greekMenuOpen) return;
@@ -267,6 +310,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   };
 
   const handleOpenWikilink = (target: string) => {
+    const cleanTarget = stripMdExt(target.split('/').pop() || target);
     const match = resolveWikilink(target, notes);
     if (match) {
       onSelectNote(match.id);
@@ -275,10 +319,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const baseFolder = selected?.folderPath ?? (selectedFolder && selectedFolder.length > 0 ? selectedFolder : '');
     const created: NoteItem = {
       id: uid('note'),
-      title: target.split('/').pop() || target,
+      title: cleanTarget,
       courseId: selected?.courseId,
       folderPath: baseFolder,
-      content: `# ${target.split('/').pop() || target}\n\nLinked from [[${selected?.title ?? 'Notes'}]].\n`,
+      content: `# ${cleanTarget}\n\nLinked from [[${selected?.title ?? 'Vault'}]].\n`,
       tags: [],
       updatedAt: new Date().toISOString(),
     };
@@ -286,6 +330,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
     onSelectNote(created.id);
     setMode('edit');
     onShowToast(`Created linked note "${created.title}".`);
+  };
+
+  const handleOpenAttachment = (filename: string) => {
+    const clean = filename.trim().toLowerCase();
+    const hit = files.find((f) => f.name.toLowerCase() === clean || f.name.toLowerCase().endsWith(`/${clean}`));
+    if (hit) {
+      onDownloadFile(hit);
+      onShowToast(`Opened attachment "${hit.name}".`);
+    } else {
+      onChangeVaultTab('attachments');
+      onShowToast(`Looked for "${filename}" in Attachments.`);
+    }
   };
 
   const toggleLineCheckbox = (lineIdx: number) => {
@@ -298,12 +354,54 @@ export const NotesView: React.FC<NotesViewProps> = ({
     } else if (/\[\s\]/.test(line)) {
       lines[lineIdx] = line.replace(/\[\s\]/, '[x]');
     }
-    onSaveNote({ ...selected, content: lines.join('\n'), updatedAt: new Date().toISOString() });
+    const next = lines.join('\n');
+    onSaveNote({ ...selected, content: next, updatedAt: new Date().toISOString() });
   };
 
   const updateContent = (next: string) => {
     if (!selected) return;
-    onSaveNote({ ...selected, content: next, updatedAt: new Date().toISOString() });
+    const fm = extractFrontmatter(next);
+    const derivedTags = Array.from(new Set([...fm.tags, ...extractInlineTags(next)]));
+    onSaveNote({ ...selected, content: next, tags: derivedTags, updatedAt: new Date().toISOString() });
+  };
+
+  const detectWikiAutocomplete = (val: string, cursor: number) => {
+    const before = val.slice(0, cursor);
+    const openIdx = before.lastIndexOf('[[');
+    if (openIdx === -1) {
+      setWikiSuggest(null);
+      return;
+    }
+    const slice = before.slice(openIdx + 2);
+    if (slice.includes(']]') || slice.includes('\n')) {
+      setWikiSuggest(null);
+      return;
+    }
+    setWikiSuggest({ start: openIdx, query: slice, activeIdx: 0 });
+  };
+
+  const wikiCandidates = useMemo(() => {
+    if (!wikiSuggest) return [];
+    const q = wikiSuggest.query.trim().toLowerCase();
+    return notes
+      .filter((n) => n.id !== selected?.id)
+      .filter((n) => !q || `${n.title} ${n.folderPath ?? ''}`.toLowerCase().includes(q))
+      .slice(0, 7);
+  }, [wikiSuggest, notes, selected?.id]);
+
+  const acceptWikiCandidate = (note: NoteItem) => {
+    if (!selected || !wikiSuggest || !editorRef.current) return;
+    const el = editorRef.current;
+    const cursor = el.selectionStart ?? selected.content.length;
+    const insert = `[[${note.title}]]`;
+    const next = selected.content.slice(0, wikiSuggest.start) + insert + selected.content.slice(cursor);
+    updateContent(next);
+    const newPos = wikiSuggest.start + insert.length;
+    setWikiSuggest(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(newPos, newPos);
+    });
   };
 
   const insertAtCursor = (before: string, after = '', placeholder = '') => {
@@ -352,6 +450,30 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!selected) return;
+
+    if (wikiSuggest && wikiCandidates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setWikiSuggest((prev) => prev ? { ...prev, activeIdx: Math.min(wikiCandidates.length - 1, prev.activeIdx + 1) } : null);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setWikiSuggest((prev) => prev ? { ...prev, activeIdx: Math.max(0, prev.activeIdx - 1) } : null);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        acceptWikiCandidate(wikiCandidates[Math.min(wikiSuggest.activeIdx, wikiCandidates.length - 1)]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setWikiSuggest(null);
+        return;
+      }
+    }
+
     const mod = e.metaKey || e.ctrlKey;
 
     if (mod && e.key.toLowerCase() === 'b') {
@@ -364,14 +486,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
       insertAtCursor('*', '*', 'italic text');
       return;
     }
-    if (mod && e.key.toLowerCase() === 'm') {
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
       e.preventDefault();
       insertAtCursor('$', '$', 'x');
-      return;
-    }
-    if (mod && e.key.toLowerCase() === 'e') {
-      e.preventDefault();
-      setMode((m) => (m === 'read' ? 'edit' : 'read'));
       return;
     }
 
@@ -421,16 +538,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const showEditor = mode === 'edit' || mode === 'split';
   const showPreview = mode === 'read' || mode === 'split';
   const effectiveFolders = !focusMode && showFolders;
-  const effectiveList = !focusMode && showList;
-
-  const gridCols =
-    effectiveFolders && effectiveList
-      ? '214px 242px minmax(0, 1fr)'
-      : effectiveFolders
-        ? '214px minmax(0, 1fr)'
-        : effectiveList
-          ? '242px minmax(0, 1fr)'
-          : 'minmax(0, 1fr)';
+  const effectiveList = !focusMode && showList && vaultTab === 'notes';
+  const layoutCls = `notes-vault-layout ${selected && vaultTab === 'notes' ? 'has-selected' : ''} ${focusMode ? 'is-focus' : ''} ${vaultTab === 'attachments' ? 'is-attachments' : ''} ${!effectiveFolders ? 'no-folders' : ''} ${!effectiveList ? 'no-list' : ''}`;
 
   return (
     <div className={`view-enter ${focusMode ? 'notes-focus-active' : ''}`}>
@@ -447,12 +556,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
           className="no-print"
         >
           <div>
-            <h1 className="display-md">Notes</h1>
+            <h1 className="display-md">Vault</h1>
             <div className="eyebrow" style={{ marginTop: 4 }}>
-              Your vault · Folders · Markdown · Kanban · [[Wikilinks]]
+              Local-first Markdown, boards &amp; attachments
             </div>
           </div>
           <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="seg-group">
+              <button
+                type="button"
+                className={`seg-btn ${vaultTab === 'notes' ? 'active' : ''}`}
+                onClick={() => onChangeVaultTab('notes')}
+              >
+                Notes ({notes.length})
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${vaultTab === 'attachments' ? 'active' : ''}`}
+                onClick={() => onChangeVaultTab('attachments')}
+              >
+                Attachments ({files.length})
+              </button>
+            </div>
             <button
               type="button"
               className={`btn btn-xs hide-mobile ${showFolders ? 'btn-soft' : 'btn-ghost'}`}
@@ -461,35 +586,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
             >
               <IconSidebar size={13} /> Folders
             </button>
-            <button
-              type="button"
-              className={`btn btn-xs hide-mobile ${showList ? 'btn-soft' : 'btn-ghost'}`}
-              onClick={() => setShowList((v) => !v)}
-              title="Toggle notes list"
-            >
-              List
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-soft"
-              onClick={() => onOpenMindMap(selectedFolder ?? '')}
-            >
-              <IconBook size={14} /> 3D Library
-            </button>
-            <button type="button" className="btn btn-sm btn-soft" onClick={() => createNote(true)}>
-              <IconBoard size={13} /> New board
-            </button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => createNote(false)}>
-              <IconPlus size={13} /> New note
-            </button>
+            {vaultTab === 'notes' && (
+              <>
+                <button
+                  type="button"
+                  className={`btn btn-xs hide-mobile ${showList ? 'btn-soft' : 'btn-ghost'}`}
+                  onClick={() => setShowList((v) => !v)}
+                  title="Toggle notes list"
+                >
+                  List
+                </button>
+                <button type="button" className="btn btn-sm btn-soft" onClick={() => createNote(true)}>
+                  <IconBoard size={13} /> New board
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => createNote(false)}>
+                  <IconPlus size={13} /> New note
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
 
-      <div
-        className={`notes-vault-layout ${selected ? 'has-selected' : ''} ${focusMode ? 'is-focus' : ''}`}
-        style={typeof window !== 'undefined' && window.innerWidth > 980 ? { gridTemplateColumns: gridCols } : undefined}
-      >
+      <div className={layoutCls}>
         {/* Nested Folder Tree (unified Vault Hub!) */}
         {effectiveFolders && (
           <aside className="vault-sidebar no-print">
@@ -590,7 +709,42 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </aside>
         )}
 
+        {/* Unified Attachments Index (replaces standalone Files tab) */}
+        {vaultTab === 'attachments' && (
+          <div style={{ minWidth: 0 }}>
+            <FilesView
+              embedded
+              externalSelectedFolder={selectedFolder}
+              courses={courses}
+              files={files}
+              vaultFolders={vaultFolders}
+              vaultInfo={vaultInfo}
+              vaultBusy={vaultBusy}
+              onUploadFile={onUploadFile}
+              onUploadFiles={onUploadFiles}
+              onReadFileBlob={onReadFileBlob}
+              onEditFileInNotes={(f) => {
+                onChangeVaultTab('notes');
+                onEditFileInNotes(f);
+              }}
+              onMoveFile={onMoveFile}
+              onDownloadFile={onDownloadFile}
+              onTogglePin={onTogglePinFile}
+              onDeleteFile={onDeleteFile}
+              onCreateFolder={onCreateFolder}
+              onDeleteFolder={onDeleteFolder}
+              onConnectVault={onConnectVault}
+              onReconnectVault={onReconnectVault}
+              onSyncVault={onSyncVault}
+              onImportFolder={onImportFolder}
+              onDisconnectVault={onDisconnectVault}
+              onOpenMindMap={onOpenMindMap}
+            />
+          </div>
+        )}
+
         {/* Note Editor / Reader / Board */}
+        {vaultTab === 'notes' && (
         <section className={`notes-editor-wrap ${focusMode ? 'is-focus' : ''}`}>
           {!selected ? (
             <div style={{ paddingTop: 44, color: 'var(--ink-muted)' }}>
@@ -672,18 +826,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       Edit
                     </button>
                   </div>
-
-                  {/* Unmistakable quick Edit / Done toggle */}
-                  {mode !== 'edit' && mode !== 'split' && (
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary"
-                      onClick={() => setMode('edit')}
-                      title="Edit this note (⌘E)"
-                    >
-                      <IconEdit size={12} /> Edit note
-                    </button>
-                  )}
                 </div>
 
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -784,24 +926,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </button>
                 {selectedIsKanban && <span className="tag tag-accent">Obsidian Kanban</span>}
                 <span className="font-mono hide-mobile" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginLeft: 'auto' }}>
-                  {mode === 'read' ? 'Double-click text to edit · ⌘⇧F full screen' : '⌘B · ⌘I · ⌘M · ⌘E preview · ⌘⇧F full screen'}
+                  {mode === 'read' ? 'Double-click text to edit · ⌘E edit · ⌘⇧F full screen' : '⌘B · ⌘I · ⌘⇧M math · ⌘E preview · type [[ to link'}
                 </span>
               </div>
 
               {/* Title */}
               <textarea
+                ref={titleRef}
                 rows={1}
                 value={selected.title}
                 onChange={(e) => {
                   onSaveNote({ ...selected, title: e.target.value, updatedAt: new Date().toISOString() });
-                  e.target.style.height = 'auto';
-                  e.target.style.height = `${e.target.scrollHeight}px`;
-                }}
-                ref={(el) => {
-                  if (el) {
-                    el.style.height = 'auto';
-                    el.style.height = `${el.scrollHeight}px`;
-                  }
                 }}
                 className="display-lg"
                 style={{
@@ -906,7 +1041,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         <div className="notes-menu-section">Math (LaTeX)</div>
                         <button type="button" className="notes-snippet-item" onClick={() => { insertAtCursor('$', '$', 'x^2 + y^2'); setFormatMenuOpen(false); }}>
                           <span style={{ color: 'var(--accent-ink)' }}>Inline math</span>
-                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}>⌘M</span>
+                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--accent-ink)' }}>⌘⇧M</span>
                         </button>
                         <button type="button" className="notes-snippet-item" onClick={() => { insertAtCursor('$$\n', '\n$$', '\\int_{a}^{b} f(x)\\,dx'); setFormatMenuOpen(false); }}>
                           <span style={{ color: 'var(--accent-ink)' }}>Equation block</span>
@@ -1001,7 +1136,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <ul style={{ margin: '0 0 0 16px', padding: 0 }}>
                     {selected.summary.map((s, i) => (
                       <li key={i} style={{ marginBottom: 3 }}>
-                        {s}
+                        {stripLatexForPreview(s)}
                       </li>
                     ))}
                   </ul>
@@ -1018,21 +1153,52 @@ export const NotesView: React.FC<NotesViewProps> = ({
               ) : (
                 <div key={mode} className={`pane-enter ${mode === 'split' ? 'notes-split-grid' : ''}`}>
                   {showEditor && (
-                    <textarea
-                      ref={editorRef}
-                      className="field-textarea font-mono"
-                      style={{
-                        minHeight: focusMode ? 'calc(100vh - 280px)' : 480,
-                        fontSize: focusMode ? 14.5 : 13.5,
-                        lineHeight: 1.7,
-                        background: 'var(--paper-elevated)',
-                        borderColor: 'var(--rule-soft)',
-                      }}
-                      placeholder="Write Markdown, [[wikilinks]], tables, checklists, or LaTeX ($inline$ and $$block$$)..."
-                      value={selected.content}
-                      onChange={(e) => updateContent(e.target.value)}
-                      onKeyDown={handleEditorKeyDown}
-                    />
+                    <div style={{ position: 'relative', minWidth: 0 }}>
+                      <textarea
+                        ref={editorRef}
+                        className="field-textarea font-mono"
+                        style={{
+                          minHeight: focusMode ? 'calc(100vh - 280px)' : 480,
+                          fontSize: focusMode ? 14.5 : 13.5,
+                          lineHeight: 1.7,
+                          background: 'var(--paper-elevated)',
+                          borderColor: 'var(--rule-soft)',
+                        }}
+                        placeholder="Write Markdown, [[wikilinks]], tables, checklists, or LaTeX ($inline$ and $$block$$)..."
+                        value={selected.content}
+                        onChange={(e) => {
+                          updateContent(e.target.value);
+                          detectWikiAutocomplete(e.target.value, e.target.selectionStart ?? e.target.value.length);
+                        }}
+                        onClick={(e) => detectWikiAutocomplete(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
+                        onKeyDown={handleEditorKeyDown}
+                      />
+                      {wikiSuggest && wikiCandidates.length > 0 && (
+                        <div className="wiki-autocomplete" role="listbox" aria-label="Link to note">
+                          <div className="notes-menu-section">Link a note</div>
+                          {wikiCandidates.map((cand, idx) => (
+                            <button
+                              key={cand.id}
+                              type="button"
+                              role="option"
+                              aria-selected={idx === Math.min(wikiSuggest.activeIdx, wikiCandidates.length - 1)}
+                              className={`wiki-ac-item ${idx === Math.min(wikiSuggest.activeIdx, wikiCandidates.length - 1) ? 'active' : ''}`}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                acceptWikiCandidate(cand);
+                              }}
+                            >
+                              <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {cand.title}
+                              </span>
+                              <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)', flexShrink: 0 }}>
+                                {cand.folderPath ? `/${cand.folderPath}` : '/'}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {showPreview && (
@@ -1042,7 +1208,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       }}
                       style={{
                         fontSize: focusMode ? 16.5 : 15.5,
-                        padding: mode === 'split' ? '4px 0 24px 6px' : 0,
+                        padding: mode === 'split' ? '4px 0 24px 6px' : '0 0 64px 0',
+                        minHeight: mode === 'read' ? 240 : undefined,
                         minWidth: 0,
                         cursor: mode === 'read' ? 'text' : undefined,
                       }}
@@ -1052,6 +1219,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         content={selected.content}
                         onToggleCheckbox={toggleLineCheckbox}
                         onOpenWikilink={handleOpenWikilink}
+                        onOpenAttachment={handleOpenAttachment}
                       />
                     </div>
                   )}
@@ -1060,6 +1228,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
           )}
         </section>
+        )}
       </div>
     </div>
   );

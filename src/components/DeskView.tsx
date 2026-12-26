@@ -20,6 +20,7 @@ import {
   todayKey,
 } from '../lib/date';
 import { eventsOnDate, findOpenGaps, totalOpenMinutes } from '../agents/calendarAgent';
+import { plural } from '../lib/utils';
 import { IconArrowRight, IconCheck, IconCheckAnimated, IconDownload, IconPlus } from './Icons';
 
 interface DeskViewProps {
@@ -33,12 +34,15 @@ interface DeskViewProps {
   files: ClassFile[];
   prefs: SchedulePreferences;
   completingIds: Set<string>;
-  onNavigate: (view: ViewId) => void;
-  onOpenEmail: (emailId: string) => void;
+  showAssistants: boolean;
+  onNavigate: (view: ViewId, openAttachments?: boolean) => void;
+  onOpenEmail: (emailId: string, openComposer?: boolean) => void;
   onArchiveEmail: (emailId: string) => void;
   onToggleTask: (taskId: string) => void;
   onQuickAddTask: (text: string) => void;
   onScheduleTask: (task: TaskItem) => void;
+  onPeekTask: (taskId: string) => void;
+  onPeekEvent: (eventId: string) => void;
   onOpenEventModal: (preset?: Partial<CalendarEvent>) => void;
   onOpenNote: (noteId: string) => void;
   onDownloadFile: (file: ClassFile) => void;
@@ -55,12 +59,15 @@ export const DeskView: React.FC<DeskViewProps> = ({
   files,
   prefs,
   completingIds,
+  showAssistants,
   onNavigate,
   onOpenEmail,
   onArchiveEmail,
   onToggleTask,
   onQuickAddTask,
   onScheduleTask,
+  onPeekTask,
+  onPeekEvent,
   onOpenEventModal,
   onOpenNote,
   onDownloadFile,
@@ -113,14 +120,22 @@ export const DeskView: React.FC<DeskViewProps> = ({
       })),
   ].sort((a, b) => a.sortMin - b.sortMin);
 
-  const pinnedFiles = files.filter((f) => f.pinned).slice(0, 3);
   const recentNotes = [...notes].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 2);
+  const recentNoteTitles = new Set(recentNotes.map((n) => n.title.toLowerCase().replace(/\.(md|markdown|txt)$/i, '')));
+  const pinnedFiles = files
+    .filter((f) => f.pinned && !recentNoteTitles.has(f.name.toLowerCase().replace(/\.(md|markdown|txt)$/i, '')))
+    .slice(0, 3);
+  const dueTodayMin = openTasks
+    .filter((t) => t.dueDate && diffDays(today, t.dueDate) <= 0)
+    .reduce((sum, t) => sum + t.estMinutes, 0);
+  const capacityRatio = openMinToday > 0 ? Math.min(100, Math.round((dueTodayMin / openMinToday) * 100)) : dueTodayMin > 0 ? 100 : 0;
+  const isTight = dueTodayMin > openMinToday && dueTodayMin > 0;
 
   const headlineSummary = [
     replyEmails.length === 0
       ? 'No emails waiting on you.'
-      : `${replyEmails.length} email${replyEmails.length === 1 ? '' : 's'} want a reply.`,
-    dueTodayCount > 0 ? `${dueTodayCount} task${dueTodayCount === 1 ? '' : 's'} due today.` : `${openTasks.length} tasks on your list.`,
+      : `${plural(replyEmails.length, 'email')} waiting for a reply.`,
+    dueTodayCount > 0 ? `${plural(dueTodayCount, 'task')} due today.` : `${plural(openTasks.length, 'task')} on your list.`,
     openMinToday > 0 ? `${formatDuration(openMinToday)} open today.` : 'Calendar is packed.',
   ].join(' ');
 
@@ -158,10 +173,34 @@ export const DeskView: React.FC<DeskViewProps> = ({
               <IconPlus size={13} />
               New event
             </button>
-            <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenAgent('inbox')}>
-              Ask Postmaster
-            </button>
+            {showAssistants && (
+              <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenAgent('inbox')}>
+                Ask Postmaster
+              </button>
+            )}
           </div>
+          {dueTodayMin > 0 && (
+            <div style={{ width: '100%', maxWidth: 320, marginTop: 2 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, marginBottom: 4 }} className="font-mono">
+                <span style={{ color: isTight ? 'var(--accent-ink)' : 'var(--ink-muted)' }}>
+                  {formatDuration(dueTodayMin)} due today
+                </span>
+                <span style={{ color: 'var(--ink-faint)' }}>
+                  {formatDuration(openMinToday)} open
+                </span>
+              </div>
+              <div style={{ height: 4, borderRadius: 999, background: 'var(--paper-deep)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${capacityRatio}%`,
+                    height: '100%',
+                    borderRadius: 999,
+                    background: isTight ? 'var(--accent)' : 'var(--ink)',
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -224,7 +263,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                       </p>
 
                       <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                        <button type="button" className="btn btn-xs btn-primary" onClick={() => onOpenEmail(em.id)}>
+                        <button type="button" className="btn btn-xs btn-primary" onClick={() => onOpenEmail(em.id, true)}>
                           Reply
                         </button>
                         <button type="button" className="btn btn-xs btn-soft" onClick={() => onArchiveEmail(em.id)}>
@@ -306,7 +345,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                       >
                         {isCompleting && <IconCheckAnimated size={12} />}
                       </button>
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                      <button type="button" style={{ flex: 1, minWidth: 0 }} onClick={() => onPeekTask(task.id)}>
                         <div style={{ fontSize: 14.5, fontWeight: 500, lineHeight: 1.35 }}>
                           <span className={`task-title-wrap ${isCompleting ? 'done' : ''}`}>
                             {task.title}
@@ -328,7 +367,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                             {task.estMinutes}m
                           </span>
                         </div>
-                      </div>
+                      </button>
 
                       <button
                         type="button"
@@ -396,7 +435,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                         }}
                       >
                         <span className="font-mono tabular" style={{ fontSize: 11 }}>
-                          {formatMin(item.startMin, true)}
+                          {formatMin(item.startMin, false)}
                         </span>
                         <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13 }}>
                           <span style={{ fontFamily: 'var(--font-display)', fontStyle: 'italic' }}>
@@ -430,7 +469,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                     <button
                       key={ev.id}
                       type="button"
-                      onClick={() => onOpenEventModal(ev)}
+                      onClick={() => onPeekEvent(ev.id)}
                       className={cls}
                       style={{
                         display: 'grid',
@@ -443,7 +482,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                       }}
                     >
                       <span className="font-mono tabular" style={{ fontSize: 11.5, paddingTop: 2 }}>
-                        {formatMin(ev.startMin, true)}
+                        {formatMin(ev.startMin, false)}
                       </span>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -500,9 +539,9 @@ export const DeskView: React.FC<DeskViewProps> = ({
                 type="button"
                 className="font-mono"
                 style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                onClick={() => onNavigate('files')}
+                onClick={() => onNavigate('notes', true)}
               >
-                All files <IconArrowRight size={12} />
+                Attachments <IconArrowRight size={12} />
               </button>
             </div>
             <div>

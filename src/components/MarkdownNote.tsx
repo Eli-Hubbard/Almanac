@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import katex from 'katex';
 import { extractFrontmatter } from '../lib/vaultTree';
+import { escapeHtml } from '../lib/utils';
 
 interface MarkdownNoteProps {
   content: string;
   onToggleCheckbox: (lineIndex: number) => void;
   onOpenWikilink?: (target: string) => void;
+  onOpenAttachment?: (filename: string) => void;
 }
 
 function renderLatex(tex: string, displayMode: boolean): string {
@@ -17,7 +19,7 @@ function renderLatex(tex: string, displayMode: boolean): string {
       trust: false,
     });
   } catch {
-    return tex;
+    return escapeHtml(tex);
   }
 }
 
@@ -52,7 +54,8 @@ const MathBlock: React.FC<{ tex: string }> = ({ tex }) => {
 function renderInline(
   text: string,
   keyPrefix = 'il',
-  onOpenWikilink?: (target: string) => void
+  onOpenWikilink?: (target: string) => void,
+  onOpenAttachment?: (filename: string) => void
 ): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   let i = 0;
@@ -67,6 +70,29 @@ function renderInline(
   };
 
   while (i < text.length) {
+    // Obsidian embed ![[file.png]] — treat as attachment chip, NOT a broken note wikilink
+    if (text.startsWith('![[', i)) {
+      const end = text.indexOf(']]', i + 3);
+      if (end !== -1 && !text.slice(i + 3, end).includes('\n')) {
+        const name = text.slice(i + 3, end).split('|')[0].trim();
+        flush();
+        out.push(
+          <button
+            key={`${keyPrefix}_emb${k++}`}
+            type="button"
+            className="tag font-mono"
+            style={{ fontSize: 11, verticalAlign: 'baseline', cursor: onOpenAttachment ? 'pointer' : 'default' }}
+            onClick={() => onOpenAttachment?.(name)}
+            title={onOpenAttachment ? `Preview ${name}` : name}
+          >
+            📎 {name}
+          </button>
+        );
+        i = end + 2;
+        continue;
+      }
+    }
+
     // Obsidian wikilink [[Target]] or [[Target|Alias]]
     if (text.startsWith('[[', i)) {
       const end = text.indexOf(']]', i + 2);
@@ -183,7 +209,7 @@ function renderInline(
         flush();
         out.push(
           <strong key={`${keyPrefix}_b${k++}`}>
-            {renderInline(text.slice(i + 2, end), `${keyPrefix}_bi${k}`, onOpenWikilink)}
+            {renderInline(text.slice(i + 2, end), `${keyPrefix}_bi${k}`, onOpenWikilink, onOpenAttachment)}
           </strong>
         );
         i = end + 2;
@@ -198,7 +224,7 @@ function renderInline(
         flush();
         out.push(
           <del key={`${keyPrefix}_s${k++}`} style={{ color: 'var(--ink-faint)' }}>
-            {renderInline(text.slice(i + 2, end), `${keyPrefix}_si${k}`, onOpenWikilink)}
+            {renderInline(text.slice(i + 2, end), `${keyPrefix}_si${k}`, onOpenWikilink, onOpenAttachment)}
           </del>
         );
         i = end + 2;
@@ -213,7 +239,7 @@ function renderInline(
         flush();
         out.push(
           <em key={`${keyPrefix}_e${k++}`}>
-            {renderInline(text.slice(i + 1, end), `${keyPrefix}_ei${k}`, onOpenWikilink)}
+            {renderInline(text.slice(i + 1, end), `${keyPrefix}_ei${k}`, onOpenWikilink, onOpenAttachment)}
           </em>
         );
         i = end + 1;
@@ -260,12 +286,43 @@ function renderInline(
 }
 
 function splitTableRow(row: string): string[] {
-  return row
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split('|')
-    .map((c) => c.trim());
+  const cleaned = row.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let buf = '';
+  let inMath = false;
+  let inWiki = false;
+  let inCode = false;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (ch === '\\' && i + 1 < cleaned.length) {
+      buf += ch + cleaned[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === '`') inCode = !inCode;
+    else if (!inCode && ch === '$') inMath = !inMath;
+    else if (!inCode && !inMath && cleaned.startsWith('[[', i)) {
+      inWiki = true;
+      buf += '[[';
+      i++;
+      continue;
+    } else if (inWiki && cleaned.startsWith(']]', i)) {
+      inWiki = false;
+      buf += ']]';
+      i++;
+      continue;
+    }
+
+    if (ch === '|' && !inMath && !inWiki && !inCode) {
+      cells.push(buf.trim());
+      buf = '';
+    } else {
+      buf += ch;
+    }
+  }
+  cells.push(buf.trim());
+  return cells;
 }
 
 function isTableSeparator(line: string): boolean {
@@ -277,6 +334,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
   content,
   onToggleCheckbox,
   onOpenWikilink,
+  onOpenAttachment,
 }) => {
   const fm = extractFrontmatter(content);
   const fmLineOffset = fm.raw ? fm.raw.split('\n').length - 1 : 0;
@@ -395,7 +453,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
             <thead>
               <tr>
                 {headers.map((h, hi) => (
-                  <th key={hi}>{renderInline(h, `th_${i}_${hi}`, onOpenWikilink)}</th>
+                  <th key={hi}>{renderInline(h, `th_${i}_${hi}`, onOpenWikilink, onOpenAttachment)}</th>
                 ))}
               </tr>
             </thead>
@@ -403,7 +461,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
               {rows.map((r, ri) => (
                 <tr key={ri}>
                   {headers.map((_, ci) => (
-                    <td key={ci}>{renderInline(r[ci] ?? '', `td_${i}_${ri}_${ci}`, onOpenWikilink)}</td>
+                    <td key={ci}>{renderInline(r[ci] ?? '', `td_${i}_${ri}_${ci}`, onOpenWikilink, onOpenAttachment)}</td>
                   ))}
                 </tr>
               ))}
@@ -423,21 +481,23 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
 
     // Headings
     if (/^###\s+/.test(line)) {
-      nodes.push(<h3 key={i}>{renderInline(line.replace(/^###\s+/, ''), `h3_${i}`, onOpenWikilink)}</h3>);
+      nodes.push(<h3 key={i}>{renderInline(line.replace(/^###\s+/, ''), `h3_${i}`, onOpenWikilink, onOpenAttachment)}</h3>);
     } else if (/^##\s+/.test(line)) {
-      nodes.push(<h2 key={i}>{renderInline(line.replace(/^##\s+/, ''), `h2_${i}`, onOpenWikilink)}</h2>);
+      nodes.push(<h2 key={i}>{renderInline(line.replace(/^##\s+/, ''), `h2_${i}`, onOpenWikilink, onOpenAttachment)}</h2>);
     } else if (/^#\s+/.test(line)) {
-      nodes.push(<h1 key={i}>{renderInline(line.replace(/^#\s+/, ''), `h1_${i}`, onOpenWikilink)}</h1>);
+      nodes.push(<h1 key={i}>{renderInline(line.replace(/^#\s+/, ''), `h1_${i}`, onOpenWikilink, onOpenAttachment)}</h1>);
     } else if (/^>\s?/.test(line)) {
-      nodes.push(<blockquote key={i}>{renderInline(line.replace(/^>\s?/, ''), `bq_${i}`, onOpenWikilink)}</blockquote>);
-    } else if (/^[-*]\s+\[([ xX])\]\s+/.test(line)) {
-      const checked = /^[-*]\s+\[[xX]\]/.test(line);
-      const label = line.replace(/^[-*]\s+\[[ xX]\]\s+/, '');
+      nodes.push(<blockquote key={i}>{renderInline(line.replace(/^>\s?/, ''), `bq_${i}`, onOpenWikilink, onOpenAttachment)}</blockquote>);
+    } else if (/^(\s*)[-*]\s+\[([ xX])\]\s+/.test(line)) {
+      const m = line.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$/)!;
+      const indent = Math.min(48, Math.floor((m[1]?.length ?? 0) / 2) * 18);
+      const checked = m[2].toLowerCase() === 'x';
+      const label = m[3];
       const lineIndex = i + fmLineOffset;
       nodes.push(
         <div
           key={i}
-          style={{ display: 'flex', alignItems: 'flex-start', gap: 10, margin: '7px 0' }}
+          style={{ display: 'flex', alignItems: 'flex-start', gap: 10, margin: '7px 0', paddingLeft: indent }}
         >
           <button
             type="button"
@@ -463,7 +523,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
             )}
           </button>
           <span className={`task-title-wrap ${checked ? 'done' : ''}`} style={{ lineHeight: 1.55 }}>
-            {renderInline(label, `chk_${i}`, onOpenWikilink)}
+            {renderInline(label, `chk_${i}`, onOpenWikilink, onOpenAttachment)}
           </span>
         </div>
       );
@@ -471,7 +531,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
       nodes.push(
         <div key={i} style={{ display: 'flex', gap: 9, margin: '5px 0', paddingLeft: 4 }}>
           <span style={{ color: 'var(--accent)', flexShrink: 0 }}>—</span>
-          <span>{renderInline(line.replace(/^[-*]\s+/, ''), `ul_${i}`, onOpenWikilink)}</span>
+          <span>{renderInline(line.replace(/^[-*]\s+/, ''), `ul_${i}`, onOpenWikilink, onOpenAttachment)}</span>
         </div>
       );
     } else if (/^\d+\.\s+/.test(line)) {
@@ -481,13 +541,13 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
           <span className="font-mono tabular" style={{ fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2, minWidth: 20 }}>
             {m?.[1]}
           </span>
-          <span>{renderInline(m?.[2] ?? line, `ol_${i}`, onOpenWikilink)}</span>
+          <span>{renderInline(m?.[2] ?? line, `ol_${i}`, onOpenWikilink, onOpenAttachment)}</span>
         </div>
       );
     } else if (trimmed === '') {
       nodes.push(<div key={i} style={{ height: 10 }} />);
     } else {
-      nodes.push(<p key={i}>{renderInline(line, `p_${i}`, onOpenWikilink)}</p>);
+      nodes.push(<p key={i}>{renderInline(line, `p_${i}`, onOpenWikilink, onOpenAttachment)}</p>);
     }
 
     i++;

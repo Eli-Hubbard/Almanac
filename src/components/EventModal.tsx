@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CalendarEvent, Course, EventCategory } from '../types';
 import { findConflicts } from '../agents/calendarAgent';
 import { addDays, dayOfWeekFromKey, formatMin, minToTimeInput, timeInputToMin, todayKey, uid } from '../lib/date';
@@ -43,11 +43,22 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [repeatDays, setRepeatDays] = useState<number[]>(initial?.recurringDays ?? []);
 
+  useEffect(() => {
+    if (!initial) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [initial, onClose]);
+
   if (!initial) return null;
 
   const startMin = timeInputToMin(startStr);
-  const endMin = Math.max(startMin + 15, timeInputToMin(endStr));
-  const conflicts = findConflicts(events, { date, startMin, endMin, excludeId: initial.id });
+  const rawEnd = timeInputToMin(endStr);
+  const endMin = rawEnd === 0 && startMin >= 720 ? 1440 : Math.min(1440, rawEnd);
+  const invalidTime = endMin <= startMin;
+  const conflicts = !invalidTime ? findConflicts(events, { date, startMin, endMin, excludeId: initial.id }) : [];
 
   const toggleRepeatDay = (d: number) => {
     setRepeatDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
@@ -55,7 +66,7 @@ export const EventModal: React.FC<EventModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || invalidTime) return;
 
     const base: CalendarEvent = {
       id: initial.id ?? uid('ev'),
@@ -93,7 +104,7 @@ export const EventModal: React.FC<EventModalProps> = ({
 
   return (
     <div className="backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel" role="dialog" aria-modal="true" aria-label={isEdit ? 'Edit block' : 'New calendar block'} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
           <h2 className="display-sm">{isEdit ? 'Edit block' : 'New calendar block'}</h2>
           <button type="button" onClick={onClose} aria-label="Close">
@@ -128,6 +139,21 @@ export const EventModal: React.FC<EventModalProps> = ({
               <input type="time" className="field-input" value={endStr} onChange={(e) => setEndStr(e.target.value)} />
             </div>
           </div>
+
+          {invalidTime && (
+            <div
+              style={{
+                border: '1px solid var(--accent)',
+                background: 'var(--accent-wash)',
+                padding: '8px 11px',
+                fontSize: 12,
+                color: 'var(--accent-ink)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              End time must be after start time.
+            </div>
+          )}
 
           {conflicts.length > 0 && (
             <div
@@ -244,7 +270,7 @@ export const EventModal: React.FC<EventModalProps> = ({
               <button type="button" className="btn btn-sm btn-soft" onClick={onClose}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-sm btn-primary">
+              <button type="submit" className="btn btn-sm btn-primary" disabled={invalidTime}>
                 {isEdit ? 'Save changes' : repeatDays.length > 0 ? 'Add recurring' : 'Add block'}
               </button>
             </div>

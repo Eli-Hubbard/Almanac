@@ -9,6 +9,10 @@ interface InboxViewProps {
   courses: Course[];
   emails: EmailMessage[];
   selectedEmailId: string | null;
+  autoOpenComposer?: boolean;
+  onClearAutoComposer?: () => void;
+  showAssistants: boolean;
+  modalsOpen?: boolean;
   onSelectEmail: (id: string | null) => void;
   onMarkDone: (id: string) => void;
   onSnooze: (id: string) => void;
@@ -33,6 +37,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
   courses,
   emails,
   selectedEmailId,
+  autoOpenComposer = false,
+  onClearAutoComposer,
+  showAssistants,
+  modalsOpen = false,
   onSelectEmail,
   onMarkDone,
   onSnooze,
@@ -71,20 +79,37 @@ export const InboxView: React.FC<InboxViewProps> = ({
     }
   }, [selected?.id]);
 
-  // Reset draft when switching emails
+  // Reset draft when switching emails (unless navigated directly via Reply button)
   useEffect(() => {
-    setComposerOpen(false);
     setCopied(false);
     if (selected) {
       setDraft(buildDraftReply(selected, tone, studentName));
+      if (autoOpenComposer) {
+        setComposerOpen(true);
+        onClearAutoComposer?.();
+      } else {
+        setComposerOpen(false);
+      }
     } else {
+      setComposerOpen(false);
       setDraft('');
     }
-  }, [selected?.id]);
+  }, [selected?.id, autoOpenComposer]);
 
-  // Keyboard triage shortcuts (Superhuman style)
+  // Close import modal on Escape
+  useEffect(() => {
+    if (!importOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setImportOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [importOpen]);
+
+  // Keyboard triage shortcuts (Superhuman style) — disabled while any modal/drawer is open
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (importOpen || modalsOpen) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey) return;
       if (list.length === 0) return;
@@ -114,7 +139,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [list, selected, onSelectEmail, onMarkDone, onCreateTaskFromEmail, onSnooze]);
+  }, [list, selected, importOpen, modalsOpen, onSelectEmail, onMarkDone, onCreateTaskFromEmail, onSnooze]);
 
   const applyTone = (nextTone: ReplyTone) => {
     setTone(nextTone);
@@ -135,7 +160,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
     setImpSubj('');
     setImpBody('');
     setImportOpen(false);
-    setBucket('reply');
   };
 
   const courseLabel = (id?: string) => courses.find((c) => c.id === id)?.code;
@@ -164,9 +188,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
           <button type="button" className="btn btn-sm btn-soft" onClick={onRescanInbox}>
             Run triage scan
           </button>
-          <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenInboxAgent()}>
-            Ask Postmaster
-          </button>
+          {showAssistants && (
+            <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenInboxAgent()}>
+              Ask Postmaster
+            </button>
+          )}
           <button type="button" className="btn btn-sm btn-primary" onClick={() => setImportOpen(true)}>
             <IconPlus size={13} />
             Paste email
@@ -185,7 +211,14 @@ export const InboxView: React.FC<InboxViewProps> = ({
               className={`tab-btn ${bucket === b.id ? 'active' : ''}`}
               onClick={() => {
                 setBucket(b.id);
-                onSelectEmail(null);
+                const nextList = emails
+                  .filter((e) => (b.id === 'done' ? e.done : !e.done && e.bucket === b.id))
+                  .sort((a, b2) => (b2.urgencyScore ?? 0) - (a.urgencyScore ?? 0));
+                if (typeof window !== 'undefined' && window.innerWidth > 860 && nextList[0]) {
+                  onSelectEmail(nextList[0].id);
+                } else {
+                  onSelectEmail(null);
+                }
               }}
             >
               {b.id === 'reply' && cnt > 0 && <span className="dot-accent" style={{ width: 6, height: 6 }} />}
@@ -484,7 +517,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         type="button"
                         className="btn btn-xs btn-soft"
                         onClick={() => {
-                          navigator.clipboard?.writeText(draft).then(() => setCopied(true));
+                          navigator.clipboard?.writeText(draft).then(() => setCopied(true)).catch(() => setCopied(false));
                         }}
                       >
                         {copied ? 'Copied' : 'Copy text'}
@@ -513,7 +546,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
       {/* Paste / Import Real Email Modal */}
       {importOpen && (
         <div className="backdrop" onClick={() => setImportOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-panel" role="dialog" aria-modal="true" aria-label="Paste an email for triage" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
               <h2 className="display-sm">Paste an email for triage</h2>
               <button type="button" onClick={() => setImportOpen(false)} aria-label="Close">

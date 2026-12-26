@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ClassFile, Course, NoteItem, ThemePackId } from '../types';
@@ -40,7 +40,7 @@ interface LibrarySceneProps {
   selectedId: string | null;
   searchTargetId: string | null;
   onSelectItem: (item: LibraryItemRef | null) => void;
-  onItemsBuilt: (items: LibraryItemRef[]) => void;
+  onItemsBuilt: (items: LibraryItemRef[], bayNames: string[]) => void;
   resetSignal: number;
 }
 
@@ -238,6 +238,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   resetSignal,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
+  const [webglFailed, setWebglFailed] = useState(false);
   const selectedIdRef = useRef<string | null>(selectedId);
   const hoveredIdRef = useRef<string | null>(null);
   const onSelectItemRef = useRef(onSelectItem);
@@ -255,14 +256,18 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   // Group notes + files into bays (top-level folder or course) and shelves (nested subfolders)
   const bayData = useMemo(() => {
     const filterNorm = normalizeFolderPath(folderFilter);
-    const inFilter = (fp?: string) => {
+    const inFilter = (fp: string | undefined, courseId?: string) => {
       if (!filterNorm) return true;
       const n = normalizeFolderPath(fp);
-      return n === filterNorm || n.startsWith(`${filterNorm}/`);
+      if (n === filterNorm || n.startsWith(`${filterNorm}/`)) return true;
+      const parts = n ? n.split('/') : [];
+      const course = courseId ? courses.find((c) => c.id === courseId) : undefined;
+      const bayName = parts[0] || course?.code || 'General';
+      return bayName.toLowerCase() === filterNorm.toLowerCase();
     };
 
-    const visNotes = notes.filter((n) => inFilter(n.folderPath));
-    const visFiles = includeFiles ? files.filter((f) => inFilter(f.folderPath)) : [];
+    const visNotes = notes.filter((n) => inFilter(n.folderPath, n.courseId));
+    const visFiles = includeFiles ? files.filter((f) => inFilter(f.folderPath, f.courseId)) : [];
 
     // Link adjacency
     const links: Array<{ source: string; target: string }> = [];
@@ -373,7 +378,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      setWebglFailed(false);
     } catch {
+      setWebglFailed(true);
       return;
     }
 
@@ -492,17 +499,36 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     bayData.bays.forEach(([bayName, shelvesMap], bayIdx) => {
       const shelves = Array.from(shelvesMap.entries());
-      // Paginate very long shelves into clean rows (max 9 items per shelf)
+      // Paginate shelves dynamically by cumulative book width so books NEVER overflow bay walls
+      const interiorWidth = bayWidth - 1.1;
       const visualShelves: Array<{ label: string; entries: BayShelfEntry[] }> = [];
       for (const [sLabel, entries] of shelves) {
         if (entries.length === 0) {
           visualShelves.push({ label: sLabel, entries: [] });
           continue;
         }
-        for (let i = 0; i < entries.length; i += 9) {
+        let chunk: BayShelfEntry[] = [];
+        let usedW = 0;
+        let part = 0;
+        for (const entry of entries) {
+          const isFile = entry.kind === 'file';
+          const estW = (isFile ? 0.96 : 0.78 + entry.lengthScore * 0.48) + (isFile ? 0.22 : 0.14);
+          if (chunk.length > 0 && usedW + estW > interiorWidth) {
+            visualShelves.push({
+              label: part === 0 ? sLabel : `${sLabel} (cont.)`,
+              entries: chunk,
+            });
+            chunk = [];
+            usedW = 0;
+            part++;
+          }
+          chunk.push(entry);
+          usedW += estW;
+        }
+        if (chunk.length > 0) {
           visualShelves.push({
-            label: i === 0 ? sLabel : `${sLabel} (cont.)`,
-            entries: entries.slice(i, i + 9),
+            label: part === 0 ? sLabel : `${sLabel} (cont.)`,
+            entries: chunk,
           });
         }
       }
@@ -674,9 +700,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     const m = new Map<string, LibraryItemRef>();
     builtItems.forEach((it) => m.set(it.id, it));
     itemMapRef.current = m;
-    onItemsBuiltRef.current(builtItems);
+    onItemsBuiltRef.current(builtItems, bayData.bays.map(([name]) => name));
 
-    // Graceful 3D silk-thread wikilink arcs in front of the bookcases
+    // Graceful 3D silk-thread wikilink arcs offset along averaged bay normal (prevents clipping outer curved bays)
     const linkLines: Array<{ source: string; target: string; line: THREE.Line; mat: THREE.LineBasicMaterial }> = [];
     for (const l of bayData.links) {
       const a = recordById.get(l.source);
@@ -684,9 +710,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (!a || !b) continue;
       const start = a.item.worldPos.clone().addScaledVector(a.item.pullDir, 1.45);
       const end = b.item.worldPos.clone().addScaledVector(b.item.pullDir, 1.45);
+      const avgDir = a.item.pullDir.clone().add(b.item.pullDir).normalize();
       const mid = start.clone().lerp(end, 0.5);
       const dist = start.distanceTo(end);
-      mid.z += Math.min(8, 2.2 + dist * 0.22);
+      mid.addScaledVector(avgDir, Math.min(8, 2.2 + dist * 0.22));
       mid.y += Math.min(4, 1.2 + dist * 0.08);
       const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
       const pts = curve.getPoints(28);
@@ -754,18 +781,21 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-    const onResize = () => {
+    const handleSize = () => {
       const w = container.clientWidth || 900;
       const h = container.clientHeight || 600;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
-    window.addEventListener('resize', onResize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleSize) : null;
+    ro?.observe(container);
+    window.addEventListener('resize', handleSize);
 
     let animId = 0;
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      if (document.hidden) return;
 
       if (cameraGoalRef.current) {
         camera.position.lerp(cameraGoalRef.current.pos, 0.08);
@@ -807,7 +837,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     return () => {
       cancelAnimationFrame(animId);
-      window.removeEventListener('resize', onResize);
+      ro?.disconnect();
+      window.removeEventListener('resize', handleSize);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -816,6 +847,19 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       renderer.dispose();
     };
   }, [bayData, resolvedTheme, themePack]);
+
+  if (webglFailed) {
+    return (
+      <div className="mindmap-canvas" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
+        <div>
+          <div className="font-display" style={{ fontSize: 22, color: 'var(--ink)', marginBottom: 6 }}>
+            3D Library unavailable on this device
+          </div>
+          <p style={{ fontSize: 13.5 }}>WebGL could not initialize. Open your Vault to browse and edit notes normally.</p>
+        </div>
+      </div>
+    );
+  }
 
   return <div ref={stageRef} className="mindmap-canvas" />;
 };

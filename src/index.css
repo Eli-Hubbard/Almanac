@@ -12,14 +12,14 @@
   --paper-card: #fcfbf8;
   --ink: #181614;
   --ink-muted: #5c564e;
-  --ink-faint: #8a8379;
+  --ink-faint: #6b645b;
   --rule: rgba(24, 22, 20, 0.14);
   --rule-soft: rgba(24, 22, 20, 0.075);
   --rule-strong: rgba(24, 22, 20, 0.24);
   --accent: #c94a22;
   --accent-ink: #b03d19;
   --accent-wash: #f7eae4;
-  --scrim: rgba(20, 18, 15, 0.28);
+  --scrim: rgba(20, 18, 15, 0.48);
   --hatch-ink: rgba(24, 22, 20, 0.04);
   --today-col: rgba(201, 74, 34, 0.045);
 
@@ -55,14 +55,14 @@
   --paper-card: #1a1815;
   --ink: #f0ede6;
   --ink-muted: #b0a99d;
-  --ink-faint: #7d766b;
+  --ink-faint: #989083;
   --rule: rgba(240, 237, 230, 0.13);
   --rule-soft: rgba(240, 237, 230, 0.07);
   --rule-strong: rgba(240, 237, 230, 0.22);
   --accent: #e06338;
   --accent-ink: #f08962;
   --accent-wash: #2a1c16;
-  --scrim: rgba(0, 0, 0, 0.58);
+  --scrim: rgba(0, 0, 0, 0.68);
   --hatch-ink: rgba(240, 237, 230, 0.05);
   --today-col: rgba(224, 99, 56, 0.055);
 
@@ -225,7 +225,7 @@ html {
 body {
   background: var(--paper);
   color: var(--ink);
-  overflow-x: hidden;
+  overflow-x: clip;
   transition: background-color 520ms var(--ease-lux), color 520ms var(--ease-lux);
 }
 
@@ -421,7 +421,7 @@ a:hover {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: grid-template-rows 560ms var(--ease-lux), opacity 480ms var(--ease-silk);
+  transition: grid-template-rows 240ms var(--ease-lux), opacity 200ms var(--ease-silk);
 }
 
 .accordion.open {
@@ -1319,12 +1319,14 @@ select:focus-visible {
   position: fixed;
   inset: 0;
   background: var(--scrim);
-  z-index: 60;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 120;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
-  animation: fadeIn 420ms var(--ease-lux) both;
+  animation: fadeIn 180ms var(--ease-lux) both;
 }
 
 .backdrop-right {
@@ -1334,6 +1336,8 @@ select:focus-visible {
 }
 
 .modal-panel {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 580px;
   max-height: 90vh;
@@ -1342,7 +1346,7 @@ select:focus-visible {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
   padding: 30px 32px;
-  animation: modalIn 520ms var(--ease-lux) both;
+  animation: modalIn 220ms var(--ease-lux) both;
 }
 
 .modal-expanded {
@@ -1374,7 +1378,7 @@ select:focus-visible {
   bottom: 26px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 80;
+  z-index: 140;
   background: var(--ink);
   color: var(--paper);
   border-radius: var(--radius-pill);
@@ -1445,11 +1449,11 @@ select:focus-visible {
   animation: tabUnderlineIn 460ms var(--ease-lux) both;
 }
 
-/* 3-Column Kanban Board — calm tonal lanes, zero heavy borders */
+/* 4-Column Kanban Board — calm tonal lanes, zero heavy borders */
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(260px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(4, minmax(230px, 1fr));
+  gap: 16px;
   padding-top: 8px;
   overflow-x: auto;
 }
@@ -1646,7 +1650,7 @@ select:focus-visible {
   left: 0;
   z-index: 40;
   width: 268px;
-  max-height: 480px;
+  max-height: min(360px, 52vh);
   overflow-y: auto;
   background: var(--paper-card);
   border-radius: var(--radius);
@@ -1655,7 +1659,7 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  animation: popoverIn 340ms var(--ease-lux) both;
+  animation: popoverIn 220ms var(--ease-lux) both;
 }
 
 .notes-menu-section {
@@ -1811,10 +1815,12 @@ select:focus-visible {
   }
 
   .mobile-header {
-    display: flex;
-    position: sticky;
+    display: flex !important;
+    position: fixed;
     top: 0;
-    z-index: 30;
+    left: 0;
+    right: 0;
+    z-index: 40;
     height: var(--topbar-h);
     padding: 0 18px;
     padding-top: env(safe-area-inset-top);
@@ -1827,13 +1833,13 @@ select:focus-visible {
   }
 
   .mobile-bottom {
-    display: grid;
+    display: grid !important;
     grid-template-columns: repeat(5, 1fr);
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 35;
+    z-index: 45;
     min-height: var(--bottombar-h);
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--paper-elevated);
@@ -1873,7 +1879,12 @@ select:focus-visible {
   }
 
   .main-stage {
+    padding-top: var(--topbar-h);
     padding-bottom: calc(var(--bottombar-h) + env(safe-area-inset-bottom) + 20px);
+  }
+
+  .main-stage.is-focus {
+    padding-top: 0;
   }
 
   .page-pad {
@@ -2055,6 +2066,30 @@ select:focus-visible {
   min-height: calc(100vh - 118px);
   border-top: 1px solid var(--rule-soft);
   min-width: 0;
+}
+.notes-vault-layout.no-folders {
+  grid-template-columns: 242px minmax(0, 1fr);
+}
+.notes-vault-layout.no-list {
+  grid-template-columns: 214px minmax(0, 1fr);
+}
+.notes-vault-layout.no-folders.no-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+.notes-vault-layout.is-attachments {
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+.notes-vault-layout.is-attachments.no-folders {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.vault-tree-main-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
 }
 
 .notes-vault-layout .notes-list,
@@ -2282,9 +2317,92 @@ select:focus-visible {
   color: var(--accent-ink);
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: rgba(201, 74, 34, 0.4);
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
   text-underline-offset: 3px;
   transition: background-color 200ms var(--ease-lux), text-decoration-color 200ms var(--ease-lux);
+}
+
+.wiki-autocomplete {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 45;
+  width: min(340px, calc(100% - 20px));
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--paper-card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-popover);
+  border: 1px solid var(--rule-soft);
+  padding: 5px;
+}
+
+.wiki-ac-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.wiki-ac-item.active,
+.wiki-ac-item:hover {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+/* --- Focus Timer Floating Bar --- */
+.focus-timer-bar {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--paper-card);
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow-float);
+  max-width: calc(100vw - 32px);
+  flex-wrap: wrap;
+}
+
+.focus-pulse {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--ink-faint);
+  flex-shrink: 0;
+}
+
+.focus-pulse.running {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-wash);
+}
+
+@media (hover: none) {
+  .vault-tree-actions {
+    display: inline-flex;
+  }
+  .vault-tree-count {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .focus-timer-bar {
+    right: 12px;
+    left: 12px;
+    bottom: calc(var(--bottombar-h) + env(safe-area-inset-bottom) + 12px);
+    justify-content: space-between;
+    gap: 10px;
+  }
 }
 
 .wikilink-btn:hover {

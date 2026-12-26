@@ -181,6 +181,7 @@ export interface AgentSettings {
   sprintLabel: string;
   theme?: ThemeMode;
   themePack?: ThemePackId;
+  showAssistants?: boolean;
 }
 
 export interface ProposedBlock {
@@ -231,4 +232,5 @@ export interface AlmanacState {
   agentSettings: AgentSettings;
   agentMessages: AgentMessage[];
   dismissedAlerts: string[];
+  lastPlanDate?: string;
 }

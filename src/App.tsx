@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AgentId,
   AgentMessage,
@@ -18,6 +18,7 @@ import {
 } from './types';
 import { buildSeedState } from './data/seedData';
 import {
+  clearAllFileBlobs,
   clearState,
   deleteFileBlob,
   getFileBlob,
@@ -75,30 +76,44 @@ import { CalendarView } from './components/CalendarView';
 import { InboxView } from './components/InboxView';
 import { TasksView } from './components/TasksView';
 import { NotesView } from './components/NotesView';
-import { FilesView } from './components/FilesView';
-import { MindMapView } from './components/MindMapView';
 import { AgentDrawer } from './components/AgentDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { EventModal } from './components/EventModal';
 import { PlanDayModal } from './components/PlanDayModal';
 import { SettingsModal } from './components/SettingsModal';
+import { PeekTarget, SidePeekDrawer } from './components/SidePeekDrawer';
+import { FocusTimerBar } from './components/FocusTimerBar';
+
+const MindMapView = lazy(() =>
+  import('./components/MindMapView').then((m) => ({ default: m.MindMapView }))
+);
+
+interface FocusSession {
+  taskId: string;
+  taskTitle: string;
+  secondsLeft: number;
+  running: boolean;
+}
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AlmanacState>(() => {
     const saved = loadState();
     if (!saved) return buildSeedState();
-    const seedNotes = buildSeedState().notes;
-    const upgradedNotes = saved.notes.map((n) => {
-      if (n.id === 'n_1' && n.content.includes('∮_C F · dr')) {
-        const fresh = seedNotes.find((sn) => sn.id === 'n_1');
-        return fresh ? { ...n, content: fresh.content } : n;
+    // Resurface any already-expired snoozed emails on load
+    const nowMs = Date.now();
+    const emails = saved.emails.map((e) => {
+      if (e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs) {
+        return { ...e, snoozedUntil: null, done: false, unread: true };
       }
-      return n;
+      return e;
     });
-    return { ...saved, notes: upgradedNotes, emails: analyzeInbox(saved.emails, saved.courses) };
+    return { ...saved, emails: analyzeInbox(emails, saved.courses) };
   });
   const [view, setView] = useState<ViewId>('desk');
+  const [vaultTab, setVaultTab] = useState<'notes' | 'attachments'>('notes');
+  const [calendarDate, setCalendarDate] = useState<string>(() => todayKey());
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
+  const [autoOpenComposer, setAutoOpenComposer] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [notesFocusMode, setNotesFocusMode] = useState(false);
   const [notePreferredMode, setNotePreferredMode] = useState<'board' | 'read' | 'split' | 'edit' | null>(null);
@@ -112,7 +127,16 @@ export const App: React.FC = () => {
   const [planDayDate, setPlanDayDate] = useState<string | null>(null);
   const [completingIds, setCompletingIds] = useState<Set<string>>(() => new Set());
   const [eventModal, setEventModal] = useState<Partial<CalendarEvent> | null>(null);
+  const [peekTarget, setPeekTarget] = useState<PeekTarget>(null);
+  const [focusSession, setFocusSession] = useState<FocusSession | null>(null);
+  const [nowTick, setNowTick] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+
+  // Action-based Undo stack (⌘Z), feed cancellation, quota warning & timer refs
+  const undoStackRef = useRef<Array<{ label: string; undo: () => void }>>([]);
+  const deletedFeedIdsRef = useRef<Set<string>>(new Set());
+  const toggleTimersRef = useRef<Map<string, number>>(new Map());
+  const quotaWarnedRef = useRef(false);
 
   // Local Obsidian-compatible Vault state
   const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -216,24 +240,97 @@ export const App: React.FC = () => {
     setState((s) => ({ ...s, agentSettings: { ...s.agentSettings, theme: next } }));
   };
 
-  // Persist every state change
+  // Persist every state change with quota warning
   useEffect(() => {
-    saveState(state);
+    saveState(state, () => {
+      if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        setToast({
+          text: 'Browser storage is full — export a backup or connect a local folder to avoid losing edits.',
+        });
+      }
+    });
   }, [state]);
 
-  // Global Cmd+K / Ctrl+K shortcut
+  // 60-second clock tick + resurface expired snoozed emails
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowTick((t) => t + 1);
+      const nowMs = Date.now();
+      setState((s) => {
+        const hasExpired = s.emails.some((e) => e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs);
+        if (!hasExpired) return s;
+        const resurfaced = s.emails.map((e) =>
+          e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs
+            ? { ...e, snoozedUntil: null, done: false, unread: true }
+            : e
+        );
+        return { ...s, emails: analyzeInbox(resurfaced, s.courses) };
+      });
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Focus timer 1s tick
+  useEffect(() => {
+    if (!focusSession?.running) return;
+    const id = window.setInterval(() => {
+      setFocusSession((prev) => {
+        if (!prev || !prev.running) return prev;
+        if (prev.secondsLeft <= 1) {
+          sendLocalNotification('Focus block complete', `Time is up for "${prev.taskTitle}".`);
+          setToast({ text: `Focus block finished: "${prev.taskTitle}".` });
+          return { ...prev, secondsLeft: 0, running: false };
+        }
+        return { ...prev, secondsLeft: prev.secondsLeft - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [focusSession?.running]);
+
+  // Clean up pending debounce & task-completion timers on unmount
+  useEffect(() => {
+    return () => {
+      writeTimersRef.current.forEach((t) => window.clearTimeout(t));
+      writeTimersRef.current.clear();
+      toggleTimersRef.current.forEach((t) => window.clearTimeout(t));
+      toggleTimersRef.current.clear();
+    };
+  }, []);
+
+  // Global Cmd+K / Cmd+Z (action Undo outside text inputs) / Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !inEditable) {
+        const entry = undoStackRef.current.pop();
+        if (entry) {
+          e.preventDefault();
+          entry.undo();
+          setToast({ text: `Undid: ${entry.label}` });
+        }
       } else if (e.key === 'Escape') {
-        setPaletteOpen(false);
+        if (paletteOpen) setPaletteOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (agentOpen) setAgentOpen(false);
+        else if (eventModal) setEventModal(null);
+        else if (planDayDate !== null) setPlanDayDate(null);
+        else if (peekTarget) setPeekTarget(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [paletteOpen, settingsOpen, agentOpen, eventModal, planDayDate, peekTarget]);
 
   // Scroll to top when switching views and exit Notes focus mode when leaving Notes
   useEffect(() => {
@@ -249,15 +346,35 @@ export const App: React.FC = () => {
   }, [toast]);
 
   const showToast = useCallback((text: string, undo?: () => void) => {
+    if (undo) {
+      undoStackRef.current.push({ label: text.replace(/\.$/, ''), undo });
+      if (undoStackRef.current.length > 25) undoStackRef.current.shift();
+    }
     setToast({ text, undo });
   }, []);
 
+  const navigateTo = useCallback((nextView: ViewId, openAttachments?: boolean) => {
+    if (nextView === 'files') {
+      setVaultTab('attachments');
+      setView('notes');
+      return;
+    }
+    if (nextView === 'notes' && openAttachments !== undefined) {
+      setVaultTab(openAttachments ? 'attachments' : 'notes');
+    }
+    setView(nextView);
+  }, []);
+
+  const showAssistants = state.agentSettings.showAssistants !== false;
   const today = todayKey();
   const replyEmails = state.emails.filter((e) => !e.done && e.needsReply);
   const openTasksCount = state.tasks.filter((t) => t.status !== 'done').length;
-  const doneTasksCount = state.tasks.filter((t) => t.status === 'done').length;
   const todayEventsCount = state.events.filter((e) => e.date === today).length;
-  const openFreeMin = totalOpenMinutes(state.events, today, state.schedulePrefs, true);
+  const openFreeMin = useMemo(
+    () => totalOpenMinutes(state.events, today, state.schedulePrefs, true),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.events, today, state.schedulePrefs, nowTick]
+  );
 
   // Top alert strip for unanswered emails
   const urgentAlertKey = `reply_${replyEmails.map((e) => e.id).sort().join('_')}`;
@@ -269,15 +386,36 @@ export const App: React.FC = () => {
     !(view === 'notes' && notesFocusMode);
 
   // --- Email Handlers ---
+  const handleSelectEmail = (id: string | null) => {
+    setSelectedEmailId(id);
+    if (!id) return;
+    setState((s) => ({
+      ...s,
+      emails: s.emails.map((e) => (e.id === id && e.unread ? { ...e, unread: false } : e)),
+    }));
+  };
+
   const handleMarkEmailDone = (id: string) => {
-    const prev = state.emails;
+    const target = state.emails.find((e) => e.id === id);
+    if (!target) return;
+    const prevPatch = {
+      done: target.done,
+      unread: target.unread,
+      needsReply: target.needsReply,
+      bucket: target.bucket,
+    };
     setState((s) => ({
       ...s,
       emails: s.emails.map((e) =>
         e.id === id ? { ...e, done: true, unread: false, needsReply: false, bucket: 'done' } : e
       ),
     }));
-    showToast('Email marked done.', () => setState((s) => ({ ...s, emails: prev })));
+    showToast('Email marked done.', () =>
+      setState((s) => ({
+        ...s,
+        emails: s.emails.map((e) => (e.id === id ? { ...e, ...prevPatch } : e)),
+      }))
+    );
   };
 
   const handleSnoozeEmail = (id: string) => {
@@ -342,8 +480,9 @@ export const App: React.FC = () => {
   };
 
   const handleRescanInbox = () => {
-    setState((s) => ({ ...s, emails: analyzeInbox(s.emails, s.courses) }));
-    const needs = state.emails.filter((e) => !e.done && e.needsReply).length;
+    const nextEmails = analyzeInbox(state.emails, state.courses);
+    const needs = nextEmails.filter((e) => !e.done && e.needsReply).length;
+    setState((s) => ({ ...s, emails: nextEmails }));
     showToast(`Inbox scanned: ${needs} email${needs === 1 ? '' : 's'} need a reply.`);
   };
 
@@ -394,7 +533,8 @@ export const App: React.FC = () => {
     }
     if (completingIds.has(taskId)) return;
     setCompletingIds((prev) => new Set(prev).add(taskId));
-    setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toggleTimersRef.current.delete(taskId);
       setState((s) => ({
         ...s,
         tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'done' } : t)),
@@ -410,7 +550,46 @@ export const App: React.FC = () => {
           tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)),
         }))
       );
-    }, 580);
+    }, 520);
+    toggleTimersRef.current.set(taskId, timer);
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    const removed = state.tasks.find((t) => t.id === taskId);
+    if (!removed) return;
+    const pending = toggleTimersRef.current.get(taskId);
+    if (pending) {
+      window.clearTimeout(pending);
+      toggleTimersRef.current.delete(taskId);
+    }
+    setState((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== taskId) }));
+    if (focusSession?.taskId === taskId) setFocusSession(null);
+    showToast(`Deleted "${removed.title}".`, () =>
+      setState((s) => (s.tasks.some((t) => t.id === removed.id) ? s : { ...s, tasks: [removed, ...s.tasks] }))
+    );
+  };
+
+  const handleStartFocus = (task: TaskItem) => {
+    const secs = Math.max(15, Math.min(180, task.estMinutes || 25)) * 60;
+    setFocusSession({
+      taskId: task.id,
+      taskTitle: task.title,
+      secondsLeft: secs,
+      running: true,
+    });
+    showToast(`Focus timer started (${Math.round(secs / 60)}m) for "${task.title}".`);
+  };
+
+  const handleOpenNoteByTitle = (title: string) => {
+    const q = title.trim().toLowerCase();
+    const hit = state.notes.find((n) => n.title.toLowerCase() === q) ?? state.notes.find((n) => n.title.toLowerCase().includes(q));
+    if (hit) {
+      setSelectedNoteId(hit.id);
+      setVaultTab('notes');
+      setView('notes');
+    } else {
+      showToast(`Could not find note "${title}".`);
+    }
   };
 
   const handleScheduleTask = (task: TaskItem) => {
@@ -491,8 +670,25 @@ export const App: React.FC = () => {
     showToast(`Scheduled "${task.title}" at ${formatMin(startMin)}.`);
   };
 
-  const handleApplyProposedBlocks = (blocks: ProposedBlock[], msgId?: string) => {
-    const prevEvents = state.events;
+  const handleDeleteEvent = (id: string) => {
+    const removed = state.events.find((e) => e.id === id);
+    if (!removed) return;
+    const unlinkedTaskIds = state.tasks.filter((t) => t.scheduledEventId === id).map((t) => t.id);
+    setState((s) => ({
+      ...s,
+      events: s.events.filter((e) => e.id !== id),
+      tasks: s.tasks.map((t) => (t.scheduledEventId === id ? { ...t, scheduledEventId: undefined } : t)),
+    }));
+    showToast(`Deleted "${removed.title}".`, () =>
+      setState((s) => ({
+        ...s,
+        events: s.events.some((e) => e.id === removed.id) ? s.events : [...s.events, removed],
+        tasks: s.tasks.map((t) => (unlinkedTaskIds.includes(t.id) ? { ...t, scheduledEventId: removed.id } : t)),
+      }))
+    );
+  };
+
+  const handleApplyProposedBlocks = (blocks: ProposedBlock[], msgId?: string, planDate?: string) => {
     const added: CalendarEvent[] = blocks.map((b) => ({
       id: uid('ev'),
       title: b.title,
@@ -505,15 +701,38 @@ export const App: React.FC = () => {
       notes: b.reason,
       source: 'agent',
     }));
+    const addedIds = new Set(added.map((e) => e.id));
+    const taskEventLinks = new Map<string, string>();
+    blocks.forEach((b, idx) => {
+      if (b.taskId) taskEventLinks.set(b.taskId, added[idx].id);
+    });
+    const prevTaskLinks = new Map<string, string | undefined>();
+    state.tasks.forEach((t) => {
+      if (taskEventLinks.has(t.id)) prevTaskLinks.set(t.id, t.scheduledEventId);
+    });
+
     setState((s) => ({
       ...s,
       events: [...s.events, ...added],
+      tasks: s.tasks.map((t) =>
+        taskEventLinks.has(t.id) ? { ...t, scheduledEventId: taskEventLinks.get(t.id) } : t
+      ),
+      lastPlanDate: planDate ?? s.lastPlanDate,
       agentMessages: msgId
         ? s.agentMessages.map((m) => (m.id === msgId ? { ...m, applied: true } : m))
         : s.agentMessages,
     }));
     showToast(`Applied ${added.length} block${added.length === 1 ? '' : 's'} to calendar.`, () =>
-      setState((s) => ({ ...s, events: prevEvents }))
+      setState((s) => ({
+        ...s,
+        events: s.events.filter((e) => !addedIds.has(e.id)),
+        tasks: s.tasks.map((t) =>
+          prevTaskLinks.has(t.id) ? { ...t, scheduledEventId: prevTaskLinks.get(t.id) } : t
+        ),
+        agentMessages: msgId
+          ? s.agentMessages.map((m) => (m.id === msgId ? { ...m, applied: false } : m))
+          : s.agentMessages,
+      }))
     );
   };
 
@@ -533,11 +752,14 @@ export const App: React.FC = () => {
       setSyncingFeedIds((prev) => new Set(prev).add(feed.id));
       try {
         const text = await fetchIcsFeedText(feed.url);
+        if (deletedFeedIdsRef.current.has(feed.id)) return;
         const { events: parsedEvents, canvasTasks } = parseIcsFeed(text, {
           feed,
           courses: state.courses,
         });
         setState((s) => {
+          if (deletedFeedIdsRef.current.has(feed.id)) return s;
+          if (!(s.calendarFeeds ?? []).some((f) => f.id === feed.id)) return s;
           const otherEvents = s.events.filter((ev) => ev.feedId !== feed.id);
           const existingTaskUids = new Set(
             s.tasks.map((t) => t.sourceFeedUid).filter(Boolean)
@@ -584,13 +806,25 @@ export const App: React.FC = () => {
     [state.courses, showToast]
   );
 
-  const handleAddFeed = async (draft: Omit<CalendarFeed, 'id'>) => {
+  const handleAddFeed = async (draft: Omit<CalendarFeed, 'id'>): Promise<boolean> => {
     const newFeed: CalendarFeed = { ...draft, id: uid('feed') };
     setState((s) => ({
       ...s,
       calendarFeeds: [...(s.calendarFeeds ?? []), newFeed],
     }));
-    await syncFeed(newFeed, false);
+    try {
+      await syncFeed(newFeed, false);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleUpdateFeed = (updated: CalendarFeed) => {
+    setState((s) => ({
+      ...s,
+      calendarFeeds: (s.calendarFeeds ?? []).map((f) => (f.id === updated.id ? updated : f)),
+    }));
   };
 
   const handleSyncFeedById = async (feedId: string) => {
@@ -614,10 +848,12 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteFeed = (feedId: string) => {
+    deletedFeedIdsRef.current.add(feedId);
     setState((s) => ({
       ...s,
       calendarFeeds: (s.calendarFeeds ?? []).filter((f) => f.id !== feedId),
       events: s.events.filter((ev) => ev.feedId !== feedId),
+      tasks: s.tasks.filter((t) => !(t.sourceFeedUid?.startsWith(`${feedId}:`) && t.status !== 'done')),
     }));
     showToast('Removed calendar feed and its synced events.');
   };
@@ -638,8 +874,14 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const clearAllWriteTimers = () => {
+    writeTimersRef.current.forEach((t) => window.clearTimeout(t));
+    writeTimersRef.current.clear();
+  };
+
   // --- Local Vault (Obsidian-style nested folders) Handlers ---
   const applyScannedVault = (scanned: Awaited<ReturnType<typeof scanVaultDirectory>>) => {
+    clearAllWriteTimers();
     fileHandlesRef.current = scanned.fileHandles;
     setState((s) => ({
       ...s,
@@ -747,6 +989,7 @@ export const App: React.FC = () => {
   };
 
   const handleDisconnectVault = async () => {
+    clearAllWriteTimers();
     vaultHandleRef.current = null;
     fileHandlesRef.current = new Map();
     await clearVaultHandle();
@@ -782,6 +1025,14 @@ export const App: React.FC = () => {
       const norm = normalizeFolderPath(fp);
       return norm === clean || norm.startsWith(`${clean}/`);
     };
+    const removedNotes = state.notes.filter((n) => isUnder(n.folderPath));
+    for (const rn of removedNotes) {
+      const pending = writeTimersRef.current.get(rn.id);
+      if (pending) {
+        window.clearTimeout(pending);
+        writeTimersRef.current.delete(rn.id);
+      }
+    }
     const removedFiles = state.files.filter((f) => isUnder(f.folderPath));
     for (const f of removedFiles) {
       fileHandlesRef.current.delete(f.id);
@@ -806,17 +1057,29 @@ export const App: React.FC = () => {
   // --- Notes & Files Handlers ---
   const handleSaveNote = (note: NoteItem) => {
     const folderPath = normalizeFolderPath(note.folderPath);
-    const vaultPath = note.vaultPath ? normalizeFolderPath(note.vaultPath) : getNoteVaultPath({ ...note, folderPath });
+    const exists = state.notes.some((n) => n.id === note.id);
+    let vaultPath = note.vaultPath ? normalizeFolderPath(note.vaultPath) : getNoteVaultPath({ ...note, folderPath });
+    if (!exists && !note.vaultPath) {
+      const taken = new Set(state.notes.map((n) => normalizeFolderPath(getNoteVaultPath(n)).toLowerCase()));
+      const base = stripMdExt(getBaseName(vaultPath));
+      let candidate = vaultPath;
+      let n = 2;
+      while (taken.has(candidate.toLowerCase())) {
+        candidate = joinPath(folderPath, `${base} ${n}.md`);
+        n++;
+      }
+      vaultPath = candidate;
+    }
     const normalizedNote: NoteItem = { ...note, folderPath, vaultPath };
 
     setState((s) => {
-      const exists = s.notes.some((n) => n.id === normalizedNote.id);
+      const found = s.notes.some((n) => n.id === normalizedNote.id);
       return {
         ...s,
         vaultFolders: folderPath
           ? expandAncestorFolders([...(s.vaultFolders ?? []), folderPath])
           : s.vaultFolders,
-        notes: exists
+        notes: found
           ? s.notes.map((n) => (n.id === normalizedNote.id ? normalizedNote : n))
           : [normalizedNote, ...s.notes],
       };
@@ -846,6 +1109,11 @@ export const App: React.FC = () => {
     const oldPath = getNoteVaultPath(note);
     const filename = getBaseName(oldPath);
     const newPath = joinPath(targetFolder, filename);
+    const pending = writeTimersRef.current.get(noteId);
+    if (pending) {
+      window.clearTimeout(pending);
+      writeTimersRef.current.delete(noteId);
+    }
 
     setState((s) => ({
       ...s,
@@ -1083,73 +1351,89 @@ export const App: React.FC = () => {
     let replyMsg: AgentMessage | null = null;
     const apiKey = state.agentSettings.aiApiKey;
 
-    if (agent === 'inbox') {
-      const local = answerInboxQuery(userText, state.emails, state.courses);
-      let text = local.text;
-      if (apiKey.trim()) {
-        const context = state.emails
-          .filter((e) => !e.done)
-          .slice(0, 8)
-          .map((e) => `From: ${e.from} | Subject: ${e.subject} | NeedsReply: ${e.needsReply} | Summary: ${e.summary}`)
+    try {
+      if (agent === 'inbox') {
+        const local = answerInboxQuery(userText, state.emails, state.courses);
+        let text = local.text;
+        if (apiKey.trim()) {
+          const context = state.emails
+            .filter((e) => !e.done)
+            .slice(0, 8)
+            .map((e) => `From: ${e.from} | Subject: ${e.subject} | NeedsReply: ${e.needsReply} | Summary: ${e.summary}`)
+            .join('\n');
+          const live = await optionalGeminiText(
+            apiKey,
+            state.agentSettings.aiModel,
+            'You are Postmaster, a direct, concise student email assistant. No fluff, no buzzwords.',
+            `Active inbox:\n${context}\n\nStudent request: ${userText}`
+          );
+          if (live) text = live;
+        }
+        replyMsg = {
+          id: uid('msg'),
+          agent: 'inbox',
+          role: 'agent',
+          text,
+          timestamp: new Date().toISOString(),
+          emailAction: local.emailAction,
+        };
+      } else if (agent === 'calendar') {
+        let result: { text: string; proposedBlocks?: ProposedBlock[] } | null = null;
+        if (apiKey.trim()) {
+          result = await optionalGeminiCalendarAction(
+            apiKey,
+            state.agentSettings.aiModel,
+            userText,
+            state,
+            today
+          );
+        }
+        if (!result) {
+          result = answerCalendarQuery(userText, state, today);
+        }
+        replyMsg = {
+          id: uid('msg'),
+          agent: 'calendar',
+          role: 'agent',
+          text: result.text,
+          timestamp: new Date().toISOString(),
+          proposedBlocks: result.proposedBlocks,
+        };
+      } else {
+        const extracted = extractTasksFromText(userText, state.courses);
+        const summary = extracted
+          .map((t, i) => `${i + 1}. ${t.title} (${t.estMinutes}m${t.dueDate ? `, due ${t.dueDate}` : ''})`)
           .join('\n');
-        const live = await optionalGeminiText(
-          apiKey,
-          state.agentSettings.aiModel,
-          'You are Postmaster, a direct, concise student email assistant. No fluff, no buzzwords.',
-          `Active inbox:\n${context}\n\nStudent request: ${userText}`
-        );
-        if (live) text = live;
+        replyMsg = {
+          id: uid('msg'),
+          agent: 'course',
+          role: 'agent',
+          text:
+            extracted.length > 0
+              ? `Parsed ${extracted.length} task${extracted.length === 1 ? '' : 's'}:\n\n${summary}`
+              : 'Paste one or more assignment lines with optional dates and durations.',
+          timestamp: new Date().toISOString(),
+          suggestedTasks: extracted.length > 0 ? extracted : undefined,
+        };
       }
-      replyMsg = {
-        id: uid('msg'),
-        agent: 'inbox',
-        role: 'agent',
-        text,
-        timestamp: new Date().toISOString(),
-        emailAction: local.emailAction,
-      };
-    } else if (agent === 'calendar') {
-      let result: { text: string; proposedBlocks?: ProposedBlock[] } | null = null;
-      if (apiKey.trim()) {
-        result = await optionalGeminiCalendarAction(
-          apiKey,
-          state.agentSettings.aiModel,
-          userText,
-          state,
-          today
-        );
-      }
-      if (!result) {
-        result = answerCalendarQuery(userText, state, today);
-      }
-      replyMsg = {
-        id: uid('msg'),
-        agent: 'calendar',
-        role: 'agent',
-        text: result.text,
-        timestamp: new Date().toISOString(),
-        proposedBlocks: result.proposedBlocks,
-      };
-    } else {
-      const extracted = extractTasksFromText(userText, state.courses);
-      const summary = extracted
-        .map((t, i) => `${i + 1}. ${t.title} (${t.estMinutes}m${t.dueDate ? `, due ${t.dueDate}` : ''})`)
-        .join('\n');
-      replyMsg = {
-        id: uid('msg'),
-        agent: 'course',
-        role: 'agent',
-        text:
-          extracted.length > 0
-            ? `Parsed ${extracted.length} task${extracted.length === 1 ? '' : 's'}:\n\n${summary}`
-            : 'Paste one or more assignment lines with optional dates and durations.',
-        timestamp: new Date().toISOString(),
-        suggestedTasks: extracted.length > 0 ? extracted : undefined,
-      };
+      setState((s) => ({ ...s, agentMessages: [...s.agentMessages, replyMsg!] }));
+    } catch {
+      setState((s) => ({
+        ...s,
+        agentMessages: [
+          ...s.agentMessages,
+          {
+            id: uid('msg'),
+            agent,
+            role: 'agent',
+            text: 'Something went wrong handling that request. Try again.',
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      }));
+    } finally {
+      setAgentBusy(false);
     }
-
-    setState((s) => ({ ...s, agentMessages: [...s.agentMessages, replyMsg!] }));
-    setAgentBusy(false);
   };
 
   const openAgentWithPrompt = (agent: AgentId, prompt?: string) => {
@@ -1176,12 +1460,14 @@ export const App: React.FC = () => {
   return (
     <Shell
       view={view}
-      onChangeView={setView}
+      onChangeView={navigateTo}
+      onSelectCalendarDate={(dk) => {
+        setCalendarDate(dk);
+        setView('calendar');
+      }}
       termLabel={state.agentSettings.termLabel}
       replyNeededCount={replyEmails.length}
       openTasksCount={openTasksCount}
-      doneTasksCount={doneTasksCount}
-      totalTasksCount={state.tasks.length}
       todayEventsCount={todayEventsCount}
       filesCount={state.files.length}
       notesCount={state.notes.length}
@@ -1190,6 +1476,7 @@ export const App: React.FC = () => {
       theme={themePref}
       resolvedTheme={resolvedTheme}
       focusMode={view === 'notes' && notesFocusMode}
+      showAssistants={showAssistants}
       onToggleTheme={handleToggleTheme}
       onOpenAgent={(agent) => openAgentWithPrompt(agent)}
       onOpenPalette={() => setPaletteOpen(true)}
@@ -1244,18 +1531,23 @@ export const App: React.FC = () => {
           files={state.files}
           prefs={state.schedulePrefs}
           completingIds={completingIds}
-          onNavigate={setView}
-          onOpenEmail={(id) => {
-            setSelectedEmailId(id);
+          showAssistants={showAssistants}
+          onNavigate={navigateTo}
+          onOpenEmail={(id, openComposer) => {
+            handleSelectEmail(id);
+            setAutoOpenComposer(!!openComposer);
             setView('inbox');
           }}
           onArchiveEmail={handleMarkEmailDone}
           onToggleTask={handleToggleTask}
           onQuickAddTask={(text) => handleQuickAddTask(text)}
           onScheduleTask={handleScheduleTask}
+          onPeekTask={(taskId) => setPeekTarget({ kind: 'task', taskId })}
+          onPeekEvent={(eventId) => setPeekTarget({ kind: 'event', eventId })}
           onOpenEventModal={(preset) => setEventModal(preset ?? { date: today })}
           onOpenNote={(id) => {
             setSelectedNoteId(id);
+            setVaultTab('notes');
             setView('notes');
           }}
           onDownloadFile={handleDownloadFile}
@@ -1270,8 +1562,11 @@ export const App: React.FC = () => {
           events={state.events}
           tasks={state.tasks}
           prefs={state.schedulePrefs}
+          anchorDate={calendarDate}
+          onChangeAnchorDate={setCalendarDate}
+          showAssistants={showAssistants}
           onCreateEvent={(preset) => setEventModal(preset)}
-          onEditEvent={(ev) => setEventModal(ev)}
+          onEditEvent={(ev) => setPeekTarget({ kind: 'event', eventId: ev.id })}
           onMoveEvent={handleMoveEvent}
           onDropTask={handleDropTask}
           onImportIcs={handleImportIcs}
@@ -1293,7 +1588,11 @@ export const App: React.FC = () => {
           courses={state.courses}
           emails={state.emails}
           selectedEmailId={selectedEmailId}
-          onSelectEmail={setSelectedEmailId}
+          autoOpenComposer={autoOpenComposer}
+          onClearAutoComposer={() => setAutoOpenComposer(false)}
+          showAssistants={showAssistants}
+          modalsOpen={agentOpen || paletteOpen || settingsOpen || planDayDate !== null || eventModal !== null || peekTarget !== null}
+          onSelectEmail={handleSelectEmail}
           onMarkDone={handleMarkEmailDone}
           onSnooze={handleSnoozeEmail}
           onSendReply={handleSendReply}
@@ -1311,6 +1610,7 @@ export const App: React.FC = () => {
           courses={state.courses}
           tasks={state.tasks}
           completingIds={completingIds}
+          activeFocusTaskId={focusSession?.taskId ?? null}
           onQuickAdd={handleQuickAddTask}
           onBulkAdd={(items) => {
             setState((s) => ({ ...s, tasks: [...items, ...s.tasks] }));
@@ -1323,23 +1623,28 @@ export const App: React.FC = () => {
             }))
           }
           onToggleTask={handleToggleTask}
-          onDeleteTask={(id) => {
-            setState((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== id) }));
-            showToast('Task deleted.');
-          }}
+          onDeleteTask={handleDeleteTask}
           onScheduleTask={handleScheduleTask}
+          onStartFocus={handleStartFocus}
+          onOpenNoteByTitle={handleOpenNoteByTitle}
         />
       )}
 
-      {view === 'notes' && (
+      {(view === 'notes' || view === 'files') && (
         <NotesView
           courses={state.courses}
           notes={state.notes}
+          files={state.files}
           vaultFolders={vaultFolders}
           vaultInfo={vaultInfo}
           vaultBusy={vaultBusy}
           selectedNoteId={selectedNoteId}
           focusMode={notesFocusMode}
+          vaultTab={view === 'files' ? 'attachments' : vaultTab}
+          onChangeVaultTab={(nextTab) => {
+            setVaultTab(nextTab);
+            if (view === 'files') setView('notes');
+          }}
           preferredMode={notePreferredMode}
           onClearPreferredMode={() => setNotePreferredMode(null)}
           onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
@@ -1347,9 +1652,21 @@ export const App: React.FC = () => {
           onSaveNote={handleSaveNote}
           onMoveNote={(id, folder) => void handleMoveNote(id, folder)}
           onDeleteNote={(id) => void handleDeleteNote(id)}
+          onUploadFile={handleUploadFile}
+          onUploadFiles={(fl, folder) => void handleUploadFiles(fl, folder)}
+          onReadFileBlob={handleReadFileBlob}
+          onEditFileInNotes={(f) => void handleEditFileInNotes(f)}
+          onMoveFile={(id, folder) => void handleMoveFile(id, folder)}
+          onDownloadFile={handleDownloadFile}
+          onTogglePinFile={(id) =>
+            setState((s) => ({
+              ...s,
+              files: s.files.map((f) => (f.id === id ? { ...f, pinned: !f.pinned } : f)),
+            }))
+          }
+          onDeleteFile={(id) => void handleDeleteFile(id)}
           onCreateFolder={(fp) => void handleCreateFolder(fp)}
           onDeleteFolder={(fp) => void handleDeleteFolder(fp)}
-          onUploadFiles={(fl, folder) => void handleUploadFiles(fl, folder)}
           onConnectVault={() => void handleConnectVault()}
           onReconnectVault={() => void handleReconnectVault()}
           onSyncVault={() => void handleSyncVault()}
@@ -1364,62 +1681,96 @@ export const App: React.FC = () => {
         />
       )}
 
-      {view === 'files' && (
-        <FilesView
-          courses={state.courses}
-          files={state.files}
-          vaultFolders={vaultFolders}
-          vaultInfo={vaultInfo}
-          vaultBusy={vaultBusy}
-          onUploadFile={handleUploadFile}
-          onUploadFiles={(fl, folder) => void handleUploadFiles(fl, folder)}
-          onReadFileBlob={handleReadFileBlob}
-          onEditFileInNotes={(f) => void handleEditFileInNotes(f)}
-          onMoveFile={(id, folder) => void handleMoveFile(id, folder)}
-          onDownloadFile={handleDownloadFile}
-          onTogglePin={(id) =>
-            setState((s) => ({
-              ...s,
-              files: s.files.map((f) => (f.id === id ? { ...f, pinned: !f.pinned } : f)),
-            }))
+      {view === 'mindmap' && (
+        <Suspense
+          fallback={
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', color: 'var(--ink-muted)' }}>
+              <span className="font-mono" style={{ fontSize: 12 }}>Loading Almanac Library…</span>
+            </div>
           }
-          onDeleteFile={(id) => void handleDeleteFile(id)}
-          onCreateFolder={(fp) => void handleCreateFolder(fp)}
-          onDeleteFolder={(fp) => void handleDeleteFolder(fp)}
-          onConnectVault={() => void handleConnectVault()}
-          onReconnectVault={() => void handleReconnectVault()}
-          onSyncVault={() => void handleSyncVault()}
-          onImportFolder={(fl) => void handleImportFolder(fl)}
-          onDisconnectVault={() => void handleDisconnectVault()}
-          onOpenMindMap={(folderFilter) => {
-            setMindMapFolder(folderFilter ?? '');
-            setView('mindmap');
-          }}
-        />
+        >
+          <MindMapView
+            notes={state.notes}
+            files={state.files}
+            courses={state.courses}
+            vaultFolders={vaultFolders}
+            vaultInfo={vaultInfo}
+            resolvedTheme={resolvedTheme}
+            themePack={activeThemePack}
+            initialFolderFilter={mindMapFolder}
+            onOpenNote={(id, editMode) => {
+              setSelectedNoteId(id);
+              setNotePreferredMode(editMode ? 'edit' : 'read');
+              setVaultTab('notes');
+              setView('notes');
+            }}
+            onPeekNote={(id) => setPeekTarget({ kind: 'note', noteId: id })}
+            onOpenFiles={() => {
+              setVaultTab('attachments');
+              setView('notes');
+            }}
+            onConnectVault={() => void handleConnectVault()}
+          />
+        </Suspense>
       )}
 
-      {view === 'mindmap' && (
-        <MindMapView
-          notes={state.notes}
-          files={state.files}
-          courses={state.courses}
-          vaultFolders={vaultFolders}
-          vaultInfo={vaultInfo}
-          resolvedTheme={resolvedTheme}
-          themePack={activeThemePack}
-          initialFolderFilter={mindMapFolder}
-          onOpenNote={(id, editMode) => {
-            setSelectedNoteId(id);
-            setNotePreferredMode(editMode ? 'edit' : 'read');
-            setView('notes');
+      <SidePeekDrawer
+        target={peekTarget}
+        courses={state.courses}
+        events={state.events}
+        tasks={state.tasks}
+        notes={state.notes}
+        onClose={() => setPeekTarget(null)}
+        onEditEventFull={(ev) => setEventModal(ev)}
+        onDeleteEvent={handleDeleteEvent}
+        onUpdateTask={(updated) =>
+          setState((s) => ({
+            ...s,
+            tasks: s.tasks.map((t) => (t.id === updated.id ? updated : t)),
+          }))
+        }
+        onToggleTask={handleToggleTask}
+        onDeleteTask={handleDeleteTask}
+        onScheduleTask={handleScheduleTask}
+        onStartFocus={handleStartFocus}
+        onSaveNote={handleSaveNote}
+        onOpenNoteInVault={(id, editMode) => {
+          setSelectedNoteId(id);
+          setNotePreferredMode(editMode ? 'edit' : 'read');
+          setVaultTab('notes');
+          setView('notes');
+        }}
+        onOpenNoteByTitle={handleOpenNoteByTitle}
+        onOpenWikilink={(target) => {
+          const hit = state.notes.find((n) => n.title.toLowerCase() === target.trim().toLowerCase());
+          if (hit) setPeekTarget({ kind: 'note', noteId: hit.id });
+          else {
+            setPeekTarget(null);
+            handleOpenNoteByTitle(target);
+          }
+        }}
+      />
+
+      {focusSession && (
+        <FocusTimerBar
+          taskTitle={focusSession.taskTitle}
+          secondsLeft={focusSession.secondsLeft}
+          running={focusSession.running}
+          onToggleRun={() => setFocusSession((prev) => (prev ? { ...prev, running: !prev.running } : null))}
+          onAddMinutes={(m) =>
+            setFocusSession((prev) => (prev ? { ...prev, secondsLeft: prev.secondsLeft + m * 60 } : null))
+          }
+          onComplete={() => {
+            const tid = focusSession.taskId;
+            setFocusSession(null);
+            handleToggleTask(tid);
           }}
-          onOpenFiles={() => setView('files')}
-          onConnectVault={() => void handleConnectVault()}
+          onStop={() => setFocusSession(null)}
         />
       )}
 
       <AgentDrawer
-        open={agentOpen}
+        open={agentOpen && showAssistants}
         activeAgent={activeAgent}
         onSelectAgent={setActiveAgent}
         onClose={() => setAgentOpen(false)}
@@ -1430,7 +1781,7 @@ export const App: React.FC = () => {
         onApplyBlocks={(msgId, blocks) => handleApplyProposedBlocks(blocks, msgId)}
         onAddSuggestedTasks={handleAddSuggestedTasks}
         onOpenEmail={(id) => {
-          setSelectedEmailId(id);
+          handleSelectEmail(id);
           setView('inbox');
         }}
         onOpenPlanDay={() => setPlanDayDate(today)}
@@ -1444,15 +1795,19 @@ export const App: React.FC = () => {
         events={state.events}
         notes={state.notes}
         files={state.files}
-        onNavigate={setView}
+        showAssistants={showAssistants}
+        onNavigate={navigateTo}
         onOpenEmail={(id) => {
-          setSelectedEmailId(id);
+          handleSelectEmail(id);
           setView('inbox');
         }}
         onOpenNote={(id) => {
           setSelectedNoteId(id);
+          setVaultTab('notes');
           setView('notes');
         }}
+        onPeekTask={(taskId) => setPeekTarget({ kind: 'task', taskId })}
+        onPeekEvent={(eventId) => setPeekTarget({ kind: 'event', eventId })}
         onDownloadFile={handleDownloadFile}
         onQuickAddTask={(text) => handleQuickAddTask(text)}
         onRunAgent={openAgentWithPrompt}
@@ -1472,7 +1827,14 @@ export const App: React.FC = () => {
         onSaveMealPrefs={(partial) =>
           setState((s) => ({ ...s, schedulePrefs: { ...s.schedulePrefs, ...partial } }))
         }
-        onApplyPlan={(blocks) => handleApplyProposedBlocks(blocks)}
+        onApplyPlan={(blocks, date) => handleApplyProposedBlocks(blocks, undefined, date)}
+        onUpdateTaskDate={(taskId, dueDate) =>
+          setState((s) => ({
+            ...s,
+            tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, dueDate } : t)),
+          }))
+        }
+        onCompleteTask={handleToggleTask}
       />
 
       <EventModal
@@ -1482,10 +1844,7 @@ export const App: React.FC = () => {
         events={state.events}
         onClose={() => setEventModal(null)}
         onSave={handleSaveEvents}
-        onDelete={(id) => {
-          setState((s) => ({ ...s, events: s.events.filter((e) => e.id !== id) }));
-          showToast('Event deleted.');
-        }}
+        onDelete={handleDeleteEvent}
       />
 
       <SettingsModal
@@ -1498,6 +1857,7 @@ export const App: React.FC = () => {
         onUpdateAgentSettings={(agentSettings) => setState((s) => ({ ...s, agentSettings }))}
         onSaveCourses={(courses) => setState((s) => ({ ...s, courses }))}
         onAddFeed={handleAddFeed}
+        onUpdateFeed={handleUpdateFeed}
         onSyncFeed={handleSyncFeedById}
         onSyncAllFeeds={handleSyncAllFeeds}
         onToggleFeed={handleToggleFeed}
@@ -1508,11 +1868,23 @@ export const App: React.FC = () => {
           showToast('Backup restored.');
         }}
         onResetDemo={() => {
+          clearAllWriteTimers();
+          vaultHandleRef.current = null;
+          fileHandlesRef.current = new Map();
+          void clearVaultHandle();
+          void clearAllFileBlobs();
+          setVaultMode('browser');
+          setVaultName('');
+          setVaultNeedsPermission(false);
+          setVaultLastSyncedAt(undefined);
+          undoStackRef.current = [];
+          setFocusSession(null);
+          setPeekTarget(null);
           clearState();
           setState(buildSeedState());
           setSelectedEmailId(null);
           setSelectedNoteId(null);
-          showToast('Reset to sample semester data.');
+          showToast('Reset to sample semester data and unlinked local folder.');
         }}
       />
 

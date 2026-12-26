@@ -4,6 +4,8 @@ const STORAGE_KEY = 'almanac_state_v1';
 const DB_NAME = 'almanac_files_db';
 const STORE_NAME = 'blobs';
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 export function loadState(): AlmanacState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -16,11 +18,13 @@ export function loadState(): AlmanacState | null {
   }
 }
 
-export function saveState(state: AlmanacState): void {
+export function saveState(state: AlmanacState, onQuotaError?: () => void): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
-    // Storage quota exceeded or unavailable; ignore gracefully
+    onQuotaError?.();
+    return false;
   }
 }
 
@@ -33,20 +37,26 @@ export function clearState(): void {
 }
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error);
+      };
+    });
+  }
+  return dbPromise;
 }
 
-export async function putFileBlob(id: string, blob: Blob): Promise<void> {
+export async function putFileBlob(id: string, blob: Blob): Promise<boolean> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -55,23 +65,21 @@ export async function putFileBlob(id: string, blob: Blob): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
+    return true;
   } catch {
-    // Ignore IDB errors in restricted contexts
+    return false;
   }
 }
 
 export async function getFileBlob(id: string): Promise<Blob | null> {
   try {
     const db = await openDb();
-    const blob = await new Promise<Blob | null>((resolve, reject) => {
+    return await new Promise<Blob | null>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(id);
       req.onsuccess = () => resolve((req.result as Blob) ?? null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
-    return blob;
   } catch {
     return null;
   }
@@ -86,7 +94,20 @@ export async function deleteFileBlob(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
+  } catch {
+    // noop
+  }
+}
+
+export async function clearAllFileBlobs(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   } catch {
     // noop
   }

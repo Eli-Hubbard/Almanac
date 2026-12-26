@@ -1,4 +1,5 @@
 import { ClassFile, Course, NoteItem } from '../types';
+import { stripLatexForPreview } from './utils';
 
 export function normalizeFolderPath(raw?: string): string {
   if (!raw) return '';
@@ -199,8 +200,8 @@ export function extractFrontmatter(content: string): ParsedFrontmatter {
     }
   }
 
-  const isKanban =
-    typeof fields['kanban-plugin'] === 'string' && fields['kanban-plugin'].length > 0;
+  const kbVal = (fields['kanban-plugin'] ?? '').toLowerCase();
+  const isKanban = kbVal.length > 0 && kbVal !== 'false' && kbVal !== 'off' && kbVal !== 'no';
 
   return { raw: match[0], fields, tags: Array.from(new Set(tags)), isKanban, body };
 }
@@ -223,6 +224,8 @@ export interface KanbanColumn {
   headingLine: string; // exact heading text after "##" (can be empty string!)
   displayTitle: string;
   isCompleteMarker: boolean;
+  completeMarkerIndex: number; // position relative to raw items
+  extraLines: string[]; // preserve non-card content (notes, subheadings, indented subtasks, ***, etc.)
   cards: KanbanCard[];
 }
 
@@ -263,6 +266,8 @@ export function parseKanbanBoard(content: string): ParsedKanbanBoard {
         headingLine: rawTitle,
         displayTitle: rawTitle || `Column ${colIdx}`,
         isCompleteMarker: false,
+        completeMarkerIndex: -1,
+        extraLines: [],
         cards: [],
       };
       columns.push(current);
@@ -276,16 +281,17 @@ export function parseKanbanBoard(content: string): ParsedKanbanBoard {
 
     if (/^\*\*Complete\*\*$/i.test(line.trim())) {
       current.isCompleteMarker = true;
+      current.completeMarkerIndex = current.cards.length;
       if (!current.headingLine) {
         current.displayTitle = 'Complete';
       }
       continue;
     }
 
-    const cardMatch = line.match(/^[-*]\s+\[([ xX])\]\s+(.*)$/);
+    const cardMatch = line.match(/^[-*]\s+\[([ xX])\](?:\s+(.*))?$/);
     if (cardMatch) {
       const checked = cardMatch[1].toLowerCase() === 'x';
-      const rawText = cardMatch[2].trim();
+      const rawText = (cardMatch[2] ?? '').trim();
       const dateMatch = rawText.match(/@\{(\d{4}-\d{2}-\d{2})\}/);
       cardIdx += 1;
       current.cards.push({
@@ -294,6 +300,12 @@ export function parseKanbanBoard(content: string): ParsedKanbanBoard {
         checked,
         date: dateMatch?.[1],
       });
+      continue;
+    }
+
+    // Preserve any non-empty unrecognized lines (notes, subheadings, indented subtasks, *** archive dividers)
+    if (line.trim() !== '') {
+      current.extraLines.push(line);
     }
   }
 
@@ -311,25 +323,30 @@ export function serializeKanbanBoard(board: ParsedKanbanBoard): string {
   parts.push(fm);
 
   if (board.preamble) {
-    parts.push(`${board.preamble}\n`);
+    parts.push(`\n${board.preamble}\n`);
   }
 
   for (const col of board.columns) {
-    parts.push(col.headingLine ? `## ${col.headingLine}\n` : '## \n');
-    if (col.isCompleteMarker) {
-      parts.push('\n**Complete**\n');
+    parts.push(col.headingLine ? `\n## ${col.headingLine}\n\n` : '\n## \n\n');
+    if (col.isCompleteMarker && col.completeMarkerIndex <= 0) {
+      parts.push('**Complete**\n');
     }
-    for (const card of col.cards) {
+    col.cards.forEach((card, idx) => {
       parts.push(`- [${card.checked ? 'x' : ' '}] ${card.text}\n`);
+      if (col.isCompleteMarker && col.completeMarkerIndex === idx + 1) {
+        parts.push('**Complete**\n');
+      }
+    });
+    if (col.extraLines.length > 0) {
+      parts.push(`\n${col.extraLines.join('\n')}\n`);
     }
-    parts.push('\n');
   }
 
   if (board.footer) {
-    parts.push(`${board.footer}\n`);
+    parts.push(`\n${board.footer}\n`);
   }
 
-  return parts.join('').replace(/\n{3,}/g, '\n\n');
+  return parts.join('');
 }
 
 // --- Wikilinks & Inline Tags ---
@@ -350,7 +367,8 @@ function stripCodeBlocks(content: string): string {
 export function extractWikilinks(content: string): WikilinkRef[] {
   const cleaned = stripCodeBlocks(extractFrontmatter(content).body);
   const refs: WikilinkRef[] = [];
-  const re = /!?\[\[([^\]\n]+)\]\]/g;
+  // Skip Obsidian embeds (![[image.png]]) so attachments don't become fake note links
+  const re = /(?<!!)\[\[([^\]\n]+)\]\]/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(cleaned)) !== null) {
     const inner = m[1].trim();
@@ -367,18 +385,13 @@ export function extractWikilinks(content: string): WikilinkRef[] {
 export function extractInlineTags(content: string): string[] {
   const fm = extractFrontmatter(content);
   const cleaned = stripCodeBlocks(fm.body)
-    // Remove URLs so #anchors don't become tags
     .replace(/https?:\/\/\S+/g, '')
-    // Remove markdown headings
     .replace(/^#{1,6}\s+.*$/gm, '');
   const set = new Set<string>(fm.tags);
   const re = /(?:^|[\s,(])#([a-zA-Z][a-zA-Z0-9_/-]{1,32})\b/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(cleaned)) !== null) {
-    const tag = m[1].toLowerCase();
-    // Skip short hex colors or numbers
-    if (/^[0-9a-f]{3,6}$/i.test(tag)) continue;
-    set.add(tag);
+    set.add(m[1].toLowerCase());
   }
   return Array.from(set);
 }
@@ -530,16 +543,7 @@ export function buildMindMapGraph(
     const clusterKey = note.courseId ? `course:${note.courseId}` : top ? `top:${top}` : 'root';
     const noteTags = Array.from(new Set([...(note.tags ?? []), ...extractInlineTags(note.content)]));
     const fm = extractFrontmatter(note.content);
-    const plainPreview = fm.body
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/\$\$[\s\S]*?\$\$/g, ' ')
-      .replace(/\$[^$\n]+\$/g, ' ')
-      .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target, alias) => (alias || target).trim())
-      .replace(/@\{\d{4}-\d{2}-\d{2}\}/g, '')
-      .replace(/[#>*_`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 140);
+    const plainPreview = stripLatexForPreview(fm.body).slice(0, 140);
     const id = `note::${note.id}`;
     nodes.push({
       id,
