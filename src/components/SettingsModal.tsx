@@ -486,7 +486,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
               <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
-                Paste any private <code>.ics</code> or <code>webcal://</code> link. Almanac refreshes automatically when opened and deduplicates events cleanly.
+                Paste a private <code>.ics</code> or <code>webcal://</code> link to sync automatically.
               </p>
 
               <form onSubmit={handleAddFeed} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -513,7 +513,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   className="field-input font-mono"
                   style={{ fontSize: 12 }}
-                  placeholder="https://... .ics or webcal://..."
+                  placeholder="https://….ics or webcal://…"
                   value={feedUrl}
                   onChange={(e) => setFeedUrl(e.target.value)}
                   required
@@ -532,11 +532,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 11.5, color: 'var(--ink-faint)' }}>
-                    {feedKind === 'canvas' && 'Canvas → Calendar → Calendar Feed (bottom right)'}
-                    {feedKind === 'google' && 'Google Calendar → Settings → Secret address in iCal format'}
-                    {feedKind === 'apple' && 'iCloud Calendar → Share icon → Public Calendar URL'}
-                    {feedKind === 'outlook' && 'Outlook → Settings → Shared calendars → Publish ICS'}
-                    {feedKind === 'other' && 'Any public or secret RFC 5545 .ics URL'}
+                    {feedKind === 'canvas' && 'Canvas → Calendar → Calendar Feed'}
+                    {feedKind === 'google' && 'Google Calendar → Secret iCal URL'}
+                    {feedKind === 'apple' && 'iCloud → Share → Public Calendar URL'}
+                    {feedKind === 'outlook' && 'Outlook → Shared calendars → Publish ICS'}
+                    {feedKind === 'other' && 'Any RFC 5545 .ics URL'}
                   </span>
                   <button type="submit" className="btn btn-sm btn-primary" disabled={!feedUrl.trim() || feedBusy}>
                     {feedBusy ? 'Syncing…' : 'Add & sync'}
@@ -625,7 +625,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <strong style={{ display: 'block', marginBottom: 4, color: 'var(--accent-ink)' }}>
                 Two-way Google Calendar sync (next step)
               </strong>
-              Live <code>.ics</code> feeds above pull changes in automatically (read-only). When you’re ready for Almanac edits to write back to Google Calendar too, we’ll pair <strong>Supabase login</strong> with <strong>Google OAuth</strong> (documented in <code>docs/two-way-sync.md</code>).
+              Read-only <code>.ics</code> sync above. Two-way Google Calendar writes require <strong>Supabase</strong> + <strong>Google OAuth</strong> (<code>docs/two-way-sync.md</code>).
             </div>
           </div>
         )}
@@ -687,7 +687,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     AI Assistants (Opt-In)
                   </div>
                   <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
-                    Show or hide Postmaster, Timekeeper, and Archivist across the app. Almanac works completely offline with zero AI clutter when turned off.
+                    Toggle Postmaster, Timekeeper, and Archivist across the app.
                   </p>
                 </div>
                 <button
@@ -733,7 +733,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Optional Live Model Key (Gemini)
               </div>
               <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 10 }}>
-                Postmaster and Timekeeper already work offline with local rules; add a Gemini key for free-form replies (Archivist always parses syllabi locally). Sent via header only and excluded from JSON backups.
+                Works offline by default. Add a Gemini key for free-form replies (header only, excluded from backups).
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <input
@@ -759,7 +759,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {tab === 'data' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-              Everything lives locally on this device. Your Gemini API key is always stripped from exported backups.
+              Stored locally on this device. API keys are excluded from backups.
             </p>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
               <input
@@ -767,7 +767,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 checked={includeFeedUrls}
                 onChange={(e) => setIncludeFeedUrls(e.target.checked)}
               />
-              Include private calendar feed URLs (leave unchecked if sharing this file)
+              Include private calendar feed URLs
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button

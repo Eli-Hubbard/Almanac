@@ -390,7 +390,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               autoFocus
               className="field-input"
               style={{ padding: '7px 11px', fontSize: 13 }}
-              placeholder='Ask Timekeeper — e.g. "grocery shopping tomorrow 1:30 to 3:30"'
+              placeholder='Schedule something (e.g. "gym tomorrow 5pm")'
               value={agentPrompt}
               onChange={(e) => setAgentPrompt(e.target.value)}
             />

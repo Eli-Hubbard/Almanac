@@ -5,6 +5,9 @@ interface FocusTimerBarProps {
   taskTitle: string;
   secondsLeft: number;
   running: boolean;
+  phase?: 'focus' | 'break';
+  hasTask?: boolean;
+  inLibrary?: boolean;
   onToggleRun: () => void;
   onAddMinutes: (minutes: number) => void;
   onComplete: () => void;
@@ -15,6 +18,9 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
   taskTitle,
   secondsLeft,
   running,
+  phase = 'focus',
+  hasTask = true,
+  inLibrary = false,
   onToggleRun,
   onAddMinutes,
   onComplete,
@@ -24,14 +30,15 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   const display = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const statusLabel = !running ? 'Paused' : phase === 'break' ? 'Break' : 'Focusing';
 
   return (
-    <div className="focus-timer-bar" role="region" aria-label="Focus timer">
+    <div className={`focus-timer-bar ${inLibrary ? 'in-library' : ''}`} role="region" aria-label="Focus timer">
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
         <span className={`focus-pulse ${running ? 'running' : ''}`} aria-hidden="true" />
         <div style={{ minWidth: 0 }}>
           <div className="eyebrow" style={{ fontSize: 9.5 }}>
-            {running ? 'Focusing' : 'Paused'}
+            {statusLabel}
           </div>
           <div style={{ fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
             {taskTitle}
@@ -47,12 +54,14 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
         <button type="button" className="btn btn-xs btn-primary" onClick={onToggleRun}>
           {running ? 'Pause' : 'Resume'}
         </button>
-        <button type="button" className="btn btn-xs btn-soft" onClick={() => onAddMinutes(15)}>
-          +15m
+        <button type="button" className="btn btn-xs btn-soft" onClick={() => onAddMinutes(5)}>
+          +5m
         </button>
-        <button type="button" className="btn btn-xs btn-accent" onClick={onComplete} title="Finish task & stop timer">
-          <IconCheck size={12} /> Done
-        </button>
+        {hasTask && (
+          <button type="button" className="btn btn-xs btn-accent" onClick={onComplete} title="Finish task & stop timer">
+            <IconCheck size={12} /> Done
+          </button>
+        )}
         <button type="button" className="btn btn-xs btn-ghost" onClick={onStop} aria-label="Stop focus timer">
           <IconX size={13} />
         </button>

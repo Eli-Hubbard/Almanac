@@ -24,7 +24,7 @@ interface AgentDrawerProps {
 const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string[] }> = {
   inbox: {
     label: 'Postmaster',
-    desc: 'Reads your mail, flags letters needing a reply, drafts responses.',
+    desc: 'Reads mail, flags replies, drafts responses.',
     prompts: [
       'What emails need a reply?',
       'Summarize my inbox',
@@ -34,7 +34,7 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
   },
   calendar: {
     label: 'Timekeeper',
-    desc: 'Schedules clubs, study blocks & events naturally — no strict wording required.',
+    desc: 'Schedules clubs, study blocks & events naturally.',
     prompts: [
       'gym tomorrow at 5',
       'calc review tonight for 90 min',
@@ -43,7 +43,7 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
   },
   course: {
     label: 'Archivist',
-    desc: 'Turns raw syllabus notes or homework lists into dated tasks.',
+    desc: 'Turns syllabus notes into dated tasks.',
     prompts: [
       'Read ch 14 for HIST by tomorrow 45m\nSubmit lab sheet Friday 30m !high',
       'Finish Calc study guide due Thursday 90m !high',
@@ -272,7 +272,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                 rows={2}
                 className="field-textarea"
                 style={{ minHeight: 52, maxHeight: 140, padding: '8px 11px', fontSize: 13 }}
-                placeholder="Paste multi-line syllabus or assignment notes (⌘↵ to send)..."
+                placeholder="Paste syllabus or task notes (⌘↵ to send)…"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -290,8 +290,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                 className="field-input"
                 placeholder={
                   activeAgent === 'inbox'
-                    ? 'Ask about emails or request a draft...'
-                    : 'e.g. "grocery shopping tomorrow 1:30 to 3:30"...'
+                    ? 'Ask about mail or request a draft…'
+                    : 'e.g. "gym tomorrow 5–6pm"…'
                 }
                 value={input}
                 onChange={(e) => setInput(e.target.value)}

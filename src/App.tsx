@@ -90,10 +90,12 @@ const MindMapView = lazy(() =>
 );
 
 interface FocusSession {
-  taskId: string;
+  taskId?: string;
   taskTitle: string;
   secondsLeft: number;
   running: boolean;
+  phase?: 'focus' | 'break';
+  breakMinutes?: number;
 }
 
 export const App: React.FC = () => {
@@ -280,8 +282,24 @@ export const App: React.FC = () => {
       setFocusSession((prev) => {
         if (!prev || !prev.running) return prev;
         if (prev.secondsLeft <= 1) {
-          sendLocalNotification('Focus block complete', `Time is up for "${prev.taskTitle}".`);
-          setToast({ text: `Focus block finished: "${prev.taskTitle}".` });
+          if (prev.phase !== 'break' && prev.breakMinutes && prev.breakMinutes > 0) {
+            sendLocalNotification('Study block complete', `Time for a ${prev.breakMinutes}m break.`);
+            setToast({ text: `Break started (${prev.breakMinutes}m) — rest your eyes.` });
+            return {
+              ...prev,
+              phase: 'break',
+              secondsLeft: prev.breakMinutes * 60,
+              running: true,
+            };
+          }
+          const doneLabel = prev.phase === 'break' ? 'Break over' : 'Focus block complete';
+          sendLocalNotification(doneLabel, `Time is up for "${prev.taskTitle}".`);
+          setToast({
+            text:
+              prev.phase === 'break'
+                ? `Break finished: "${prev.taskTitle}".`
+                : `Focus block finished: "${prev.taskTitle}".`,
+          });
           return { ...prev, secondsLeft: 0, running: false };
         }
         return { ...prev, secondsLeft: prev.secondsLeft - 1 };
@@ -617,8 +635,21 @@ export const App: React.FC = () => {
       taskTitle: task.title,
       secondsLeft: secs,
       running: true,
+      phase: 'focus',
     });
     showToast(`Focus timer started (${Math.round(secs / 60)}m) for "${task.title}".`);
+  };
+
+  const handleStartStudySession = (title: string, workMin: number, breakMin: number, taskId?: string) => {
+    setFocusSession({
+      taskId,
+      taskTitle: title,
+      secondsLeft: workMin * 60,
+      running: true,
+      phase: 'focus',
+      breakMinutes: breakMin,
+    });
+    showToast(`Study timer started (${workMin}m / ${breakMin}m break).`);
   };
 
   const handleOpenNoteByTitle = (title: string) => {
@@ -1735,6 +1766,7 @@ export const App: React.FC = () => {
             notes={state.notes}
             files={state.files}
             courses={state.courses}
+            tasks={state.tasks}
             vaultFolders={vaultFolders}
             vaultInfo={vaultInfo}
             resolvedTheme={resolvedTheme}
@@ -1754,6 +1786,7 @@ export const App: React.FC = () => {
             onConnectVault={() => void handleConnectVault()}
             onExitLibrary={() => setView('desk')}
             onCreateFolder={(fp) => void handleCreateFolder(fp)}
+            onStartStudySession={handleStartStudySession}
           />
         </Suspense>
       )}
@@ -1800,6 +1833,9 @@ export const App: React.FC = () => {
           taskTitle={focusSession.taskTitle}
           secondsLeft={focusSession.secondsLeft}
           running={focusSession.running}
+          phase={focusSession.phase}
+          hasTask={Boolean(focusSession.taskId)}
+          inLibrary={view === 'mindmap'}
           onToggleRun={() => setFocusSession((prev) => (prev ? { ...prev, running: !prev.running } : null))}
           onAddMinutes={(m) =>
             setFocusSession((prev) => (prev ? { ...prev, secondsLeft: prev.secondsLeft + m * 60 } : null))
@@ -1807,7 +1843,7 @@ export const App: React.FC = () => {
           onComplete={() => {
             const tid = focusSession.taskId;
             setFocusSession(null);
-            handleToggleTask(tid);
+            if (tid) handleToggleTask(tid);
           }}
           onStop={() => setFocusSession(null)}
         />
@@ -1940,7 +1976,7 @@ export const App: React.FC = () => {
       />
 
       {toast && (
-        <div className="toast-bar" role="status" aria-live="polite">
+        <div className={`toast-bar ${view === 'mindmap' ? 'in-library' : ''}`} role="status" aria-live="polite">
           <span>{toast.text}</span>
           {toast.undo && (
             <button

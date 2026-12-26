@@ -665,8 +665,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
             <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
               {vaultTab === 'notes'
-                ? 'Editable Markdown notes, equations & Kanban boards you write and link together.'
-                : 'Stored PDFs, slide decks, images & handouts for viewing — click any file to read.'}
+                ? 'Markdown notes, math & Kanban boards.'
+                : 'PDFs, slides, images & handouts to view.'}
             </span>
           </div>
         </div>
@@ -1079,7 +1079,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   />
                 </form>
                 <span className="font-mono hide-mobile" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginLeft: 'auto' }}>
-                  {mode === 'read' ? 'Double-click text to edit · ⌘E edit · ⌘⇧F full screen' : '⌘B · ⌘I · ⌘⇧M math · ⌘E preview · type [[ to link'}
+                  {mode === 'read' ? 'Double-click to edit · ⌘E · ⌘⇧F' : '⌘B · ⌘I · ⌘⇧M · ⌘E · [[ links'}
                 </span>
               </div>
 
@@ -1317,7 +1317,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           background: 'var(--paper-elevated)',
                           borderColor: 'var(--rule-soft)',
                         }}
-                        placeholder="Write Markdown, [[wikilinks]], tables, checklists, or LaTeX ($inline$ and $$block$$)..."
+                        placeholder="Write Markdown, [[links]], checklists, or $math$…"
                         value={selected.content}
                         onChange={(e) => {
                           updateContent(e.target.value);

@@ -311,7 +311,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                 type="text"
                 className="field-input"
                 style={{ border: 'none', background: 'transparent', padding: '4px 0', fontSize: 14 }}
-                placeholder='Add a task — e.g. "Finish Bio summary due thu 45m !high"'
+                placeholder='Add task (e.g. "Bio summary thu 45m !high")'
                 value={quickTask}
                 onChange={(e) => setQuickTask(e.target.value)}
               />

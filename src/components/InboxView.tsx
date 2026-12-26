@@ -589,7 +589,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 <textarea
                   className="field-textarea"
                   rows={6}
-                  placeholder="Paste the email text here. Postmaster summarizes it, detects reply urgency, and checks for dates or meeting times."
+                  placeholder="Paste email text — Postmaster summarizes it and checks for dates."
                   value={impBody}
                   onChange={(e) => setImpBody(e.target.value)}
                   required
