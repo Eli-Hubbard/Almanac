@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AgentSettings, AlmanacState, CalendarFeed, CalendarFeedKind, Course, SchedulePreferences, ThemeMode, ThemePackId } from '../types';
 import { formatTimestamp, minToTimeInput, timeInputToMin, uid } from '../lib/date';
+import { validateBackupState } from '../lib/utils';
 import {
   notificationPermission,
   requestNotificationPermission,
@@ -17,7 +18,8 @@ interface SettingsModalProps {
   onUpdatePrefs: (prefs: SchedulePreferences) => void;
   onUpdateAgentSettings: (settings: AgentSettings) => void;
   onSaveCourses: (courses: Course[]) => void;
-  onAddFeed: (feed: Omit<CalendarFeed, 'id'>) => Promise<void>;
+  onAddFeed: (feed: Omit<CalendarFeed, 'id'>) => Promise<boolean>;
+  onUpdateFeed: (feed: CalendarFeed) => void;
   onSyncFeed: (feedId: string) => Promise<void>;
   onSyncAllFeeds: () => Promise<void>;
   onToggleFeed: (feedId: string) => void;
@@ -36,6 +38,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateAgentSettings,
   onSaveCourses,
   onAddFeed,
+  onUpdateFeed,
   onSyncFeed,
   onSyncAllFeeds,
   onToggleFeed,
@@ -55,7 +58,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [feedKind, setFeedKind] = useState<CalendarFeedKind>('canvas');
   const [feedImportTasks, setFeedImportTasks] = useState(true);
   const [feedBusy, setFeedBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [includeFeedUrls, setIncludeFeedUrls] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [bufDraft, setBufDraft] = useState(String(state.schedulePrefs.bufferMin));
+  const [maxDraft, setMaxDraft] = useState(String(state.schedulePrefs.maxBlockMin));
+  const [freeDraft, setFreeDraft] = useState(String(state.schedulePrefs.dailyFreeTargetMin));
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setPerm(notificationPermission());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -63,13 +82,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const feeds = state.calendarFeeds ?? [];
   const activeTheme: ThemeMode = a.theme ?? 'light';
   const activePack: ThemePackId = a.themePack ?? 'almanac';
+  const showAssistants = a.showAssistants !== false;
+  const replyCount = state.emails.filter((e) => !e.done && e.needsReply).length;
+  const invalidDayRange = p.dayStartMin >= p.dayEndMin;
 
   const handleAddFeed = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!feedUrl.trim() || feedBusy) return;
     setFeedBusy(true);
     try {
-      await onAddFeed({
+      const ok = await onAddFeed({
         label:
           feedLabel.trim() ||
           (feedKind === 'canvas'
@@ -84,8 +106,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         enabled: true,
         importAssignmentsAsTasks: feedKind === 'canvas' ? feedImportTasks : false,
       });
-      setFeedLabel('');
-      setFeedUrl('');
+      if (ok) {
+        setFeedLabel('');
+        setFeedUrl('');
+      }
     } finally {
       setFeedBusy(false);
     }
@@ -124,21 +148,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleBackupImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setBackupError(null);
     try {
-      const parsed = JSON.parse(await file.text()) as AlmanacState;
-      if (parsed && Array.isArray(parsed.courses) && Array.isArray(parsed.tasks)) {
-        onImportBackup(parsed);
+      const parsed: unknown = JSON.parse(await file.text());
+      const result = validateBackupState(parsed);
+      if (!result) {
+        setBackupError('This JSON file is missing required Almanac fields (courses, tasks, events, settings, etc.).');
+      } else {
+        onImportBackup(result);
         onClose();
       }
     } catch {
-      // ignore invalid JSON
+      setBackupError('That file is not valid JSON.');
     }
     e.target.value = '';
   };
 
   return (
     <div className="backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-panel"
+        style={{ maxWidth: 640 }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <h2 className="display-sm">Settings</h2>
           <button type="button" onClick={onClose} aria-label="Close">
@@ -297,53 +332,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'schedule' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div>
-              <label className="field-label" style={{ marginBottom: 10 }}>
-                Color Pack
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-                {([
-                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
-                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
-                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
-                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
-                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
-                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
-                ]).map((pack) => {
-                  const selected = activePack === pack.id;
-                  return (
-                    <button
-                      key={pack.id}
-                      type="button"
-                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
-                      style={{
-                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
-                        borderRadius: 'var(--radius)',
-                        padding: '10px 11px',
-                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
-                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
-                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
-                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
-                          {pack.desc}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <label className="field-label">Day starts</label>
@@ -351,7 +339,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="time"
                   className="field-input"
                   value={minToTimeInput(p.dayStartMin)}
-                  onChange={(e) => onUpdatePrefs({ ...p, dayStartMin: timeInputToMin(e.target.value) })}
+                  onChange={(e) => {
+                    const nextStart = timeInputToMin(e.target.value);
+                    onUpdatePrefs({ ...p, dayStartMin: nextStart });
+                  }}
                 />
               </div>
               <div>
@@ -360,57 +351,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="time"
                   className="field-input"
                   value={minToTimeInput(p.dayEndMin)}
-                  onChange={(e) => onUpdatePrefs({ ...p, dayEndMin: timeInputToMin(e.target.value) })}
+                  onChange={(e) => {
+                    const nextEnd = timeInputToMin(e.target.value);
+                    onUpdatePrefs({ ...p, dayEndMin: nextEnd });
+                  }}
                 />
               </div>
             </div>
-
-            <div>
-              <label className="field-label" style={{ marginBottom: 10 }}>
-                Color Pack
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-                {([
-                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
-                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
-                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
-                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
-                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
-                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
-                ]).map((pack) => {
-                  const selected = activePack === pack.id;
-                  return (
-                    <button
-                      key={pack.id}
-                      type="button"
-                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
-                      style={{
-                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
-                        borderRadius: 'var(--radius)',
-                        padding: '10px 11px',
-                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
-                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
-                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
-                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
-                          {pack.desc}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+            {invalidDayRange && (
+              <div style={{ fontSize: 12, color: 'var(--accent-ink)', background: 'var(--accent-wash)', padding: '8px 10px', borderRadius: 'var(--radius-sm)' }}>
+                Day start should be earlier than day end so open-time calculations stay accurate.
               </div>
-            </div>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
@@ -450,8 +402,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   min={0}
                   max={60}
                   step={5}
-                  value={p.bufferMin}
-                  onChange={(e) => onUpdatePrefs({ ...p, bufferMin: Number(e.target.value) || 0 })}
+                  value={bufDraft}
+                  onChange={(e) => {
+                    setBufDraft(e.target.value);
+                    if (e.target.value !== '') {
+                      const n = Math.max(0, Math.min(60, Number(e.target.value)));
+                      if (!Number.isNaN(n)) onUpdatePrefs({ ...p, bufferMin: n });
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = bufDraft === '' ? 0 : Math.max(0, Math.min(60, Number(bufDraft) || 0));
+                    setBufDraft(String(n));
+                    onUpdatePrefs({ ...p, bufferMin: n });
+                  }}
                 />
               </div>
               <div>
@@ -462,8 +425,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   min={30}
                   max={180}
                   step={15}
-                  value={p.maxBlockMin}
-                  onChange={(e) => onUpdatePrefs({ ...p, maxBlockMin: Number(e.target.value) || 60 })}
+                  value={maxDraft}
+                  onChange={(e) => {
+                    setMaxDraft(e.target.value);
+                    if (e.target.value !== '') {
+                      const n = Math.max(30, Math.min(180, Number(e.target.value)));
+                      if (!Number.isNaN(n)) onUpdatePrefs({ ...p, maxBlockMin: n });
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = maxDraft === '' ? 60 : Math.max(30, Math.min(180, Number(maxDraft) || 60));
+                    setMaxDraft(String(n));
+                    onUpdatePrefs({ ...p, maxBlockMin: n });
+                  }}
                 />
               </div>
               <div>
@@ -474,8 +448,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   min={0}
                   max={360}
                   step={15}
-                  value={p.dailyFreeTargetMin}
-                  onChange={(e) => onUpdatePrefs({ ...p, dailyFreeTargetMin: Number(e.target.value) || 0 })}
+                  value={freeDraft}
+                  onChange={(e) => {
+                    setFreeDraft(e.target.value);
+                    if (e.target.value !== '') {
+                      const n = Math.max(0, Math.min(360, Number(e.target.value)));
+                      if (!Number.isNaN(n)) onUpdatePrefs({ ...p, dailyFreeTargetMin: n });
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = freeDraft === '' ? 0 : Math.max(0, Math.min(360, Number(freeDraft) || 0));
+                    setFreeDraft(String(n));
+                    onUpdatePrefs({ ...p, dailyFreeTargetMin: n });
+                  }}
                 />
               </div>
             </div>
@@ -490,8 +475,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Link Canvas, Google, or Apple Feed
                 </span>
                 {feeds.length > 0 && (
-                  <button type="button" className="btn btn-xs" onClick={onSyncAllFeeds}>
-                    Sync all
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={syncingFeedIds.size > 0}
+                    onClick={onSyncAllFeeds}
+                  >
+                    {syncingFeedIds.size > 0 ? 'Syncing…' : 'Sync all'}
                   </button>
                 )}
               </div>
@@ -583,8 +573,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="tag" style={{ textTransform: 'capitalize' }}>
                               {f.kind}
                             </span>
-                            {f.kind === 'canvas' && f.importAssignmentsAsTasks && (
-                              <span className="tag tag-accent">→ Tasks</span>
+                            {f.kind === 'canvas' && (
+                              <button
+                                type="button"
+                                className={`tag ${f.importAssignmentsAsTasks ? 'tag-accent' : ''}`}
+                                onClick={() => onUpdateFeed({ ...f, importAssignmentsAsTasks: !f.importAssignmentsAsTasks })}
+                                title="Toggle importing upcoming Canvas deadlines into Tasks"
+                              >
+                                {f.importAssignmentsAsTasks ? '→ Tasks On' : '→ Tasks Off'}
+                              </button>
                             )}
                           </div>
                           <div style={{ fontSize: 11.5, color: f.lastError ? 'var(--accent-ink)' : 'var(--ink-faint)', marginTop: 3 }}>
@@ -684,6 +681,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {tab === 'agents' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                <div>
+                  <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 4 }}>
+                    AI Assistants (Opt-In)
+                  </div>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                    Show or hide Postmaster, Timekeeper, and Archivist across the app. Almanac works completely offline with zero AI clutter when turned off.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showAssistants ? 'btn-primary' : 'btn-soft'}`}
+                  onClick={() => onUpdateAgentSettings({ ...a, showAssistants: !showAssistants })}
+                >
+                  {showAssistants ? 'Shown' : 'Hidden'}
+                </button>
+              </div>
+            </div>
+
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
               <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 6 }}>
                 Postmaster Reply Notifications
               </div>
@@ -697,7 +714,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   className="btn btn-xs btn-soft"
-                  onClick={() => sendLocalNotification('Postmaster test', '3 emails are waiting on your reply.')}
+                  onClick={() =>
+                    sendLocalNotification(
+                      'Postmaster test',
+                      replyCount === 0
+                        ? 'Inbox is clear — zero emails need a reply.'
+                        : `${replyCount} email${replyCount === 1 ? ' is' : 's are'} waiting on your reply.`
+                    )
+                  }
                 >
                   Send test alert
                 </button>
@@ -709,16 +733,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Optional Live Model Key (Gemini)
               </div>
               <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 10 }}>
-                Postmaster, Timekeeper, and Archivist already work offline with local rules. Paste a Gemini API key if you want free-form model replies. Stored only in your browser.
+                Postmaster and Timekeeper already work offline with local rules; add a Gemini key for free-form replies (Archivist always parses syllabi locally). Sent via header only and excluded from JSON backups.
               </p>
-              <input
-                type="password"
-                className="field-input font-mono"
-                style={{ fontSize: 12 }}
-                placeholder="AIza..."
-                value={a.aiApiKey}
-                onChange={(e) => onUpdateAgentSettings({ ...a, aiApiKey: e.target.value })}
-              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <input
+                  type="password"
+                  className="field-input font-mono"
+                  style={{ fontSize: 12 }}
+                  placeholder="AIza..."
+                  value={a.aiApiKey}
+                  onChange={(e) => onUpdateAgentSettings({ ...a, aiApiKey: e.target.value })}
+                />
+                <input
+                  className="field-input font-mono"
+                  style={{ fontSize: 12 }}
+                  placeholder="Model (e.g. gemini-2.0-flash)"
+                  value={a.aiModel}
+                  onChange={(e) => onUpdateAgentSettings({ ...a, aiModel: e.target.value })}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -726,19 +759,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {tab === 'data' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-              Everything lives locally on this device. Export a JSON snapshot to move your setup between your laptop and phone.
+              Everything lives locally on this device. Your Gemini API key is always stripped from exported backups.
             </p>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={includeFeedUrls}
+                onChange={(e) => setIncludeFeedUrls(e.target.checked)}
+              />
+              Include private calendar feed URLs (leave unchecked if sharing this file)
+            </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                onClick={() =>
+                onClick={() => {
+                  const sanitized: AlmanacState = {
+                    ...state,
+                    agentSettings: { ...state.agentSettings, aiApiKey: '' },
+                    calendarFeeds: includeFeedUrls
+                      ? state.calendarFeeds
+                      : (state.calendarFeeds ?? []).map((f) => ({ ...f, url: '' })),
+                  };
                   triggerTextDownload(
                     `almanac-backup-${new Date().toISOString().slice(0, 10)}.json`,
-                    JSON.stringify(state, null, 2),
+                    JSON.stringify(sanitized, null, 2),
                     'application/json'
-                  )
-                }
+                  );
+                }}
               >
                 Export JSON backup
               </button>
@@ -747,18 +795,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Import JSON backup
               </button>
             </div>
+            {backupError && (
+              <div style={{ fontSize: 12.5, color: 'var(--accent-ink)', background: 'var(--accent-wash)', padding: '9px 12px', borderRadius: 'var(--radius-sm)' }}>
+                {backupError}
+              </div>
+            )}
             <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--rule-soft)' }}>
-              <button
-                type="button"
-                className="btn btn-sm btn-soft"
-                style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-                onClick={() => {
-                  onResetDemo();
-                  onClose();
-                }}
-              >
-                Reset sample semester data
-              </button>
+              {!confirmReset ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+                  onClick={() => setConfirmReset(true)}
+                >
+                  Reset sample semester data
+                </button>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--accent-wash)' }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--accent-ink)', flex: 1 }}>
+                    Erase local edits and unlink any connected folder?
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    onClick={() => {
+                      onResetDemo();
+                      setConfirmReset(false);
+                      onClose();
+                    }}
+                  >
+                    Confirm reset
+                  </button>
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => setConfirmReset(false)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ClassFile, Course, FileKind, LocalVaultInfo } from '../types';
 import { formatBytes, formatTimestamp } from '../lib/date';
 import { expandAncestorFolders, normalizeFolderPath } from '../lib/vaultTree';
 import { FolderTree } from './FolderTree';
 import { MarkdownNote } from './MarkdownNote';
 import {
-  IconBook,
   IconChevronLeft,
   IconChevronRight,
   IconCopy,
@@ -23,6 +22,8 @@ interface FilesViewProps {
   vaultFolders: string[];
   vaultInfo: LocalVaultInfo;
   vaultBusy: boolean;
+  embedded?: boolean;
+  externalSelectedFolder?: string | null;
   onUploadFile: (file: File, courseId?: string, kind?: FileKind, folderPath?: string) => Promise<void>;
   onUploadFiles: (files: FileList, targetFolder: string) => void;
   onReadFileBlob: (file: ClassFile) => Promise<Blob | null>;
@@ -58,7 +59,7 @@ interface PreviewData {
   url?: string;
 }
 
-type ScopeFilter = 'all' | 'attachments' | 'markdown';
+type ScopeFilter = 'all' | 'media' | 'text';
 
 export const FilesView: React.FC<FilesViewProps> = ({
   courses,
@@ -66,7 +67,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
   vaultFolders,
   vaultInfo,
   vaultBusy,
-  onUploadFile,
+  embedded = false,
+  externalSelectedFolder,
   onUploadFiles,
   onReadFileBlob,
   onEditFileInNotes,
@@ -81,18 +83,30 @@ export const FilesView: React.FC<FilesViewProps> = ({
   onSyncVault,
   onImportFolder,
   onDisconnectVault,
-  onOpenMindMap,
 }) => {
   const [scope, setScope] = useState<ScopeFilter>('all');
   const [courseFilter, setCourseFilter] = useState('all');
-  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [localFolder, setLocalFolder] = useState<string | null>(null);
+  const selectedFolder = embedded ? (externalSelectedFolder ?? null) : localFolder;
+  const setSelectedFolder = setLocalFolder;
   const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
+  const previewReqRef = useRef(0);
   const [fullView, setFullView] = useState<PreviewData | null>(null);
   const [copied, setCopied] = useState(false);
 
   const courseCode = (id?: string) => courses.find((c) => c.id === id)?.code;
   const isEditableText = (f: ClassFile) => /\.(md|markdown|txt)$/i.test(f.name) || f.mimeType === 'text/markdown';
   const isMarkdownFile = (f: ClassFile) => /\.(md|markdown)$/i.test(f.name) || f.mimeType === 'text/markdown';
+  const isTextDoc = (f: ClassFile) => /\.(md|markdown|txt|csv|r|py|json)$/i.test(f.name) || f.mimeType.startsWith('text/');
+
+  // Revoke object URL whenever preview changes or unmounts
+  useEffect(() => {
+    const urlToRevoke = fullView?.url;
+    return () => {
+      if (urlToRevoke) URL.revokeObjectURL(urlToRevoke);
+    };
+  }, [fullView?.url]);
 
   const allFolderOptions = useMemo(
     () => expandAncestorFolders([...vaultFolders, ...files.map((f) => f.folderPath ?? '')]),
@@ -103,8 +117,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
     () =>
       files
         .filter((f) => {
-          if (scope === 'attachments') return !isMarkdownFile(f);
-          if (scope === 'markdown') return isMarkdownFile(f);
+          if (scope === 'media') return !isTextDoc(f);
+          if (scope === 'text') return isTextDoc(f);
           return true;
         })
         .filter((f) => {
@@ -134,8 +148,13 @@ export const FilesView: React.FC<FilesViewProps> = ({
   };
 
   const openPreview = async (f: ClassFile) => {
+    const reqId = ++previewReqRef.current;
     setCopied(false);
     const data = await loadFilePreview(f);
+    if (reqId !== previewReqRef.current) {
+      if (data.url) URL.revokeObjectURL(data.url);
+      return;
+    }
     setFullView({ file: f, ...data });
   };
 
@@ -157,8 +176,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [fullView, filtered]);
 
-  const attachmentCount = files.filter((f) => !isMarkdownFile(f)).length;
-  const mdCount = files.filter((f) => isMarkdownFile(f)).length;
+  const mediaCount = files.filter((f) => !isTextDoc(f)).length;
+  const textCount = files.filter((f) => isTextDoc(f)).length;
   const fullIdx = fullView ? filtered.findIndex((x) => x.id === fullView.file.id) : -1;
 
   // Group files cleanly by folder location for a crisp directory index
@@ -175,94 +194,108 @@ export const FilesView: React.FC<FilesViewProps> = ({
 
   return (
     <div
-      className="view-enter"
-      onDragOver={(e) => {
+      className={embedded ? '' : 'view-enter'}
+      onDragEnter={(e) => {
         if (Array.from(e.dataTransfer.types).includes('Files')) {
-          e.preventDefault();
+          dragDepthRef.current++;
           setDragActive(true);
         }
       }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragActive(false);
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.types).includes('Files')) {
+          e.preventDefault();
+        }
       }}
-      onDrop={async (e) => {
+      onDragLeave={() => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        dragDepthRef.current = 0;
+        setDragActive(false);
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           e.preventDefault();
-          setDragActive(false);
           const targetFolder = selectedFolder && selectedFolder.length > 0 ? selectedFolder : '';
-          for (const f of Array.from(e.dataTransfer.files)) {
-            await onUploadFile(f, undefined, 'handout', targetFolder);
-          }
+          onUploadFiles(e.dataTransfer.files, targetFolder);
         }
       }}
       style={{ position: 'relative' }}
     >
-      <header
-        style={{
-          padding: '22px clamp(16px, 3vw, 36px) 16px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          flexWrap: 'wrap',
-          gap: 12,
-        }}
-      >
-        <div>
-          <div className="eyebrow" style={{ marginBottom: 4 }}>
-            Vault index &amp; attachments · PDFs, slides &amp; handouts
+      {!embedded && (
+        <header
+          style={{
+            padding: '22px clamp(16px, 3vw, 36px) 16px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-end',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 4 }}>
+              Vault index &amp; attachments · PDFs, slides &amp; handouts
+            </div>
+            <h1 className="display-md">Attachments</h1>
           </div>
-          <h1 className="display-md">Files</h1>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div className="seg-group">
-            <button type="button" className={`seg-btn ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
-              All ({files.length})
-            </button>
-            <button type="button" className={`seg-btn ${scope === 'attachments' ? 'active' : ''}`} onClick={() => setScope('attachments')}>
-              PDFs &amp; Media ({attachmentCount})
-            </button>
-            <button type="button" className={`seg-btn ${scope === 'markdown' ? 'active' : ''}`} onClick={() => setScope('markdown')}>
-              Markdown ({mdCount})
-            </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="seg-group">
+              <button type="button" className={`seg-btn ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
+                All ({files.length})
+              </button>
+              <button type="button" className={`seg-btn ${scope === 'media' ? 'active' : ''}`} onClick={() => setScope('media')}>
+                PDFs &amp; Media ({mediaCount})
+              </button>
+              <button type="button" className={`seg-btn ${scope === 'text' ? 'active' : ''}`} onClick={() => setScope('text')}>
+                Docs &amp; Text ({textCount})
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-soft"
-            onClick={() => onOpenMindMap(selectedFolder ?? '')}
-          >
-            <IconBook size={14} /> 3D Library
-          </button>
-        </div>
-      </header>
+        </header>
+      )}
 
-      <div className={`files-vault-layout ${dragActive ? 'files-drop-active' : ''}`}>
-        {/* Unified Vault Sidebar (Open Folder + Import Folder + Upload Files all together!) */}
-        <aside className="vault-sidebar">
-          <FolderTree
-            label="files"
-            folders={vaultFolders}
-            itemFolders={files.map((f) => f.folderPath)}
-            selectedFolder={selectedFolder}
-            onSelectFolder={setSelectedFolder}
-            onCreateFolder={onCreateFolder}
-            onDeleteFolder={onDeleteFolder}
-            onDropItemOnFolder={(fileId, targetFolder) => onMoveFile(fileId, targetFolder)}
-            dragMimeType={FILE_DRAG_MIME}
-            vaultInfo={vaultInfo}
-            onConnectVault={onConnectVault}
-            onReconnectVault={onReconnectVault}
-            onSyncVault={onSyncVault}
-            onImportFolder={onImportFolder}
-            onUploadFiles={onUploadFiles}
-            onDisconnectVault={onDisconnectVault}
-            vaultBusy={vaultBusy}
-          />
-        </aside>
+      <div className={`${embedded ? '' : 'files-vault-layout'} ${dragActive ? 'files-drop-active' : ''}`}>
+        {!embedded && (
+          <aside className="vault-sidebar">
+            <FolderTree
+              label="files"
+              folders={vaultFolders}
+              itemFolders={files.map((f) => f.folderPath)}
+              selectedFolder={selectedFolder}
+              onSelectFolder={setSelectedFolder}
+              onCreateFolder={onCreateFolder}
+              onDeleteFolder={onDeleteFolder}
+              onDropItemOnFolder={(fileId, targetFolder) => onMoveFile(fileId, targetFolder)}
+              dragMimeType={FILE_DRAG_MIME}
+              vaultInfo={vaultInfo}
+              onConnectVault={onConnectVault}
+              onReconnectVault={onReconnectVault}
+              onSyncVault={onSyncVault}
+              onImportFolder={onImportFolder}
+              onUploadFiles={onUploadFiles}
+              onDisconnectVault={onDisconnectVault}
+              vaultBusy={vaultBusy}
+            />
+          </aside>
+        )}
 
         {/* Clean Directory Index */}
         <div className="files-vault-main">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingBottom: 14, borderBottom: '1px solid var(--rule-soft)' }}>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {embedded && (
+                <div className="seg-group" style={{ marginRight: 6 }}>
+                  <button type="button" className={`seg-btn ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
+                    All ({files.length})
+                  </button>
+                  <button type="button" className={`seg-btn ${scope === 'media' ? 'active' : ''}`} onClick={() => setScope('media')}>
+                    PDFs &amp; Media ({mediaCount})
+                  </button>
+                  <button type="button" className={`seg-btn ${scope === 'text' ? 'active' : ''}`} onClick={() => setScope('text')}>
+                    Docs &amp; Text ({textCount})
+                  </button>
+                </div>
+              )}
               <button type="button" className={`chip-btn ${courseFilter === 'all' ? 'active' : ''}`} onClick={() => setCourseFilter('all')}>
                 All courses
               </button>
@@ -411,7 +444,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
       {/* Full Expanded Reader Modal */}
       {fullView && (
         <div className="backdrop" onClick={() => setFullView(null)}>
-          <div className="modal-panel modal-expanded" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-panel modal-expanded" role="dialog" aria-modal="true" aria-label={fullView.file.name} onClick={(e) => e.stopPropagation()}>
             <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--rule-soft)', background: 'var(--paper-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 0 }}>
                 <div className="eyebrow">

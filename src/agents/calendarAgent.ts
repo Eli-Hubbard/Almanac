@@ -19,6 +19,7 @@ import {
   uid,
   weekdayShort,
 } from '../lib/date';
+import { escapeRegExp } from '../lib/utils';
 
 export interface TimeGap {
   date: string;
@@ -142,11 +143,17 @@ const MONTHS: Record<string, number> = {
   nov: 11, november: 11, dec: 12, december: 12,
 };
 
+function isValidYmd(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(year, month - 1, day, 12, 0, 0);
+  return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
+}
+
 function nextDateForDay(anchor: string, targetDay: number, forceNextWeek = false): string {
   const cur = dayOfWeekFromKey(anchor);
   let delta = targetDay - cur;
   if (delta < 0 || (forceNextWeek && delta === 0)) delta += 7;
-  if (forceNextWeek && delta < 7) delta += 0;
+  if (forceNextWeek && delta < 7) delta += 7;
   return addDays(anchor, delta);
 }
 
@@ -207,15 +214,23 @@ function extractDates(raw: string, anchorDate: string): { dates: string[]; expli
 
   // Explicit ISO date: 2026-12-28
   const iso = raw.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
-  if (iso) return { dates: [iso[0]], explicitDate: true };
+  if (iso && isValidYmd(parseInt(iso[1], 10), parseInt(iso[2], 10), parseInt(iso[3], 10))) {
+    return { dates: [iso[0]], explicitDate: true };
+  }
 
-  // Explicit MM/DD
+  // Explicit MM/DD (ignore ratios like "part 3/4", "scored 3/4", and invalid dates like "2/31")
   const slash = raw.match(/\b(1[0-2]|0?[1-9])\/([12]?\d|3[01])(?:\/(\d{2,4}))?\b/);
   if (slash) {
+    const before = raw.slice(Math.max(0, (slash.index ?? 0) - 14), slash.index ?? 0);
+    const isRatio = /\b(part|chapter|ch|section|sec|problem|prob|score|scored|grade|step|page|pg|pp|vol|ratio)\s*$/i.test(before);
     const baseYear = parseInt(anchorDate.slice(0, 4), 10);
+    const mo = parseInt(slash[1], 10);
+    const da = parseInt(slash[2], 10);
     const yr = slash[3] ? (slash[3].length === 2 ? 2000 + parseInt(slash[3], 10) : parseInt(slash[3], 10)) : baseYear;
-    const candidate = formatYmd(yr, parseInt(slash[1], 10), parseInt(slash[2], 10));
-    return { dates: [candidate], explicitDate: true };
+    if (!isRatio && isValidYmd(yr, mo, da)) {
+      const candidate = formatYmd(yr, mo, da);
+      return { dates: [candidate], explicitDate: true };
+    }
   }
 
   // Explicit Month Day: "Jan 5", "January 5th"
@@ -225,16 +240,18 @@ function extractDates(raw: string, anchorDate: string): { dates: string[]; expli
     const mo = MONTHS[mHit[1].toLowerCase()];
     const da = parseInt(mHit[2], 10);
     const baseYear = parseInt(anchorDate.slice(0, 4), 10);
-    let candidate = formatYmd(baseYear, mo, da);
-    if (diffDays(anchorDate, candidate) < -30) candidate = formatYmd(baseYear + 1, mo, da);
-    return { dates: [candidate], explicitDate: true };
+    if (isValidYmd(baseYear, mo, da)) {
+      let candidate = formatYmd(baseYear, mo, da);
+      if (diffDays(anchorDate, candidate) < -30) candidate = formatYmd(baseYear + 1, mo, da);
+      return { dates: [candidate], explicitDate: true };
+    }
   }
 
   // Relative days
   if (/\b(today|tonight|this (?:morning|afternoon|evening))\b/i.test(lower)) {
     return { dates: [anchorDate], explicitDate: true };
   }
-  if (/\b(tomorrow|tmr|tmrw|tomorow)\b/i.test(lower)) {
+  if (/\b(tomorrow|tmr|tmrw|tomorow|tommorrow)\b/i.test(lower)) {
     return { dates: [addDays(anchorDate, 1)], explicitDate: true };
   }
   if (/\bin\s+(\d+)\s+days?\b/i.test(lower)) {
@@ -291,6 +308,10 @@ function extractTimeWindow(
       const sMer = rangeMatch[3]?.toLowerCase() ?? eMer;
       let startMin = smartMeridiem(sH, sMer, norm) + sM;
       let endMin = smartMeridiem(eH, eMer ?? sMer, norm) + eM;
+      // Treat "11pm-12am" or "10pm to midnight" as ending at 24:00 (1440)
+      if (endMin === 0 && eMer === 'am' && startMin >= 720) {
+        endMin = 1440;
+      }
       if (endMin <= startMin && !rangeMatch[3] && sMer === 'pm' && sH >= 7 && sH <= 11) {
         startMin = sH * 60 + sM;
       }
@@ -352,22 +373,26 @@ function cleanEventTitle(raw: string): { title: string; location?: string } {
       : undefined;
 
   let title = raw
-    .replace(/^(?:can you|could you|please|hey|yo|timekeeper[,:]?)?\s*/i, '')
+    .replace(/^(?:can you|could you|would you|please|hey|yo|timekeeper[,:]?)?\s*/i, '')
     .replace(/^(?:add|schedule|put|block(?:\s+off|\s+out)?|create|book|set up|log|remind me to|make time for|pencil in|fit in|i need to|i have)\s+/i, '')
-    .replace(/\b(?:on|to)\s+my\s+(?:calendar|schedule)\b/gi, '')
+    .replace(/\b(?:on|to|into)\s+(?:my|the)\s+(?:cal(?:l)?end(?:a|e)r|schedule)\b/gi, '')
     .replace(/\b(?:for\s+)?(?:half\s+an?\s+hour|an?\s+hour\s+and\s+a?\s*half|a\s+couple\s+(?:of\s+)?hours?|an?\s+hour)\b/gi, '')
     .replace(/\b(?:for\s+)?\d+(?:\.\d+)?\s*(?:h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b/gi, '')
     .replace(/\b(?:from|between|around|at|@|by)\s+(?:noon|midday|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s*(?:-|–|—|to|until|til)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\b/gi, '')
-    .replace(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*(?:-|–|—|to|until|til)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, '')
+    .replace(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*(?:-|–|—|to|until|til)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi, (m) =>
+      /(am|pm|:)/i.test(m) ? '' : m
+    )
     .replace(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, '')
     .replace(/\b(?:noon|midday|midnight)\b/gi, '')
     .replace(/\b(20\d{2}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/g, '')
     .replace(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?\b/gi, '')
-    .replace(/\b(this|next|every|on|for|before|after)\s+(today|tonight|tomorrow|tmr|tmrw|morning|afternoon|evening|lunch|dinner|week|weekend|weekday|mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b/gi, ' ')
-    .replace(/\b(today|tonight|tomorrow|tmr|tmrw|weekdays?|weekends?|daily|mwf|tth|t\/th|morning|afternoon|evening|every|and|on|for)\b/gi, ' ')
+    .replace(/\b(this|next|every|on|for|before|after)\s+(today|tonight|tomorrow|tmr|tmrw|tomorow|tommorrow|morning|afternoon|evening|lunch|dinner|week|weekend|weekday|mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b/gi, ' ')
+    .replace(/\b(today|tonight|tomorrow|tmr|tmrw|tomorow|tommorrow|weekdays?|weekends?|daily|mwf|tth|t\/th|morning|afternoon|evening|every)\b/gi, ' ')
     .replace(/\b(mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b/gi, ' ')
-    .replace(location ? new RegExp(`\\b(at|in)\\s+${location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') : /$^/, '')
+    .replace(location ? new RegExp(`\\b(at|in)\\s+${escapeRegExp(location)}`, 'i') : /$^/, '')
     .replace(/\s+/g, ' ')
+    .replace(/^(?:and|on|for|at|from|to|the|my|in)\s+/i, '')
+    .replace(/\s+(?:and|on|for|at|from|to|the|my|in)$/i, '')
     .replace(/^[,.\-–:;\s]+|[,.\-–:;\s]+$/g, '')
     .trim();
 
@@ -433,7 +458,7 @@ export function parseNaturalEvent(
   const course = courses.find((c) => {
     const code = c.code.toLowerCase();
     const dept = code.split(' ')[0];
-    return raw.toLowerCase().includes(code) || new RegExp(`\\b${dept}\\b`, 'i').test(raw);
+    return raw.toLowerCase().includes(code) || (dept.length >= 2 && new RegExp(`(^|[^a-z0-9])${escapeRegExp(dept)}([^a-z0-9]|$)`, 'i').test(raw));
   }) ?? (matchedTask?.courseId ? courses.find((c) => c.id === matchedTask.courseId) : undefined);
 
   const category = guessCategoryFromText(raw);
@@ -514,46 +539,33 @@ export function planStudyAndFreeTime(
   const maxBlocks = options?.maxStudyBlocks ?? 4;
 
   if (options?.includeMealBlocks) {
-    if (options.lunchWindow && options.lunchWindow.endMin > options.lunchWindow.startMin) {
-      const lunchBlock: ProposedBlock = {
+    const isToday = targetDate === todayKey();
+    const curMin = nowMinutes();
+    const tryMeal = (title: string, win: { startMin: number; endMin: number } | null | undefined) => {
+      if (!win || win.endMin <= win.startMin) return;
+      if (isToday && win.endMin <= curMin) return;
+      if (findConflicts(tempEvents, { date: targetDate, startMin: win.startMin, endMin: win.endMin }).length > 0) return;
+      const mealBlock: ProposedBlock = {
         id: uid('prop'),
-        title: 'Lunch',
+        title,
         date: targetDate,
-        startMin: options.lunchWindow.startMin,
-        endMin: options.lunchWindow.endMin,
+        startMin: win.startMin,
+        endMin: win.endMin,
         category: 'free',
         reason: 'Reserved meal break.',
       };
-      proposals.push(lunchBlock);
+      proposals.push(mealBlock);
       tempEvents.push({
-        id: lunchBlock.id,
-        title: lunchBlock.title,
+        id: mealBlock.id,
+        title: mealBlock.title,
         date: targetDate,
-        startMin: lunchBlock.startMin,
-        endMin: lunchBlock.endMin,
+        startMin: mealBlock.startMin,
+        endMin: mealBlock.endMin,
         category: 'free',
       });
-    }
-    if (options.dinnerWindow && options.dinnerWindow.endMin > options.dinnerWindow.startMin) {
-      const dinnerBlock: ProposedBlock = {
-        id: uid('prop'),
-        title: 'Dinner',
-        date: targetDate,
-        startMin: options.dinnerWindow.startMin,
-        endMin: options.dinnerWindow.endMin,
-        category: 'free',
-        reason: 'Reserved meal break.',
-      };
-      proposals.push(dinnerBlock);
-      tempEvents.push({
-        id: dinnerBlock.id,
-        title: dinnerBlock.title,
-        date: targetDate,
-        startMin: dinnerBlock.startMin,
-        endMin: dinnerBlock.endMin,
-        category: 'free',
-      });
-    }
+    };
+    tryMeal('Lunch', options.lunchWindow);
+    tryMeal('Dinner', options.dinnerWindow);
   }
 
   const gaps = findOpenGaps(tempEvents, targetDate, effectivePrefs, {
@@ -724,7 +736,7 @@ export function answerCalendarQuery(
 
     const courseMatch = state.courses.find((c) => {
       const dept = c.code.toLowerCase().split(' ')[0];
-      return q.includes(c.code.toLowerCase()) || new RegExp(`\\b${dept}\\b`, 'i').test(q);
+      return q.includes(c.code.toLowerCase()) || (dept.length >= 2 && new RegExp(`(^|[^a-z0-9])${escapeRegExp(dept)}([^a-z0-9]|$)`, 'i').test(q));
     });
 
     const proposals = planStudyAndFreeTime(
@@ -799,13 +811,19 @@ Use minutes from midnight for startMin/endMin (e.g. 9:00 AM = 540, 2:30 PM = 870
 
   const prompt = `Upcoming events:\n${upcoming || '(none)'}\n\nOpen tasks:\n${openTasks || '(none)'}\n\nUser request: ${userPrompt}`;
 
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 15000);
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model || 'gemini-2.0-flash'
-    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+    )}:generateContent`;
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim(),
+      },
+      signal: ctrl.signal,
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -833,7 +851,12 @@ Use minutes from midnight for startMin/endMin (e.g. 9:00 AM = 540, 2:30 PM = 870
       }>;
     };
     const blocks: ProposedBlock[] = (parsed.blocks ?? [])
-      .filter((b) => b.title && b.date && typeof b.startMin === 'number' && typeof b.endMin === 'number' && b.endMin > b.startMin)
+      .filter((b) => {
+        if (!b.title || !b.date || typeof b.startMin !== 'number' || typeof b.endMin !== 'number' || b.endMin <= b.startMin) return false;
+        const m = b.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return false;
+        return isValidYmd(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10));
+      })
       .map((b) => ({
         id: uid('prop'),
         title: b.title!,
@@ -852,5 +875,7 @@ Use minutes from midnight for startMin/endMin (e.g. 9:00 AM = 540, 2:30 PM = 870
     };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }

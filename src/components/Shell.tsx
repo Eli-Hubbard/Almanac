@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AgentId, CalendarEvent, ThemeMode, ViewId } from '../types';
 import { formatMin, getWeekKeys, nowMinutes, parseDateKey, todayKey, weekdayShort } from '../lib/date';
 import {
@@ -20,12 +20,11 @@ import {
 
 interface ShellProps {
   view: ViewId;
-  onChangeView: (view: ViewId) => void;
+  onChangeView: (view: ViewId, openAttachments?: boolean) => void;
+  onSelectCalendarDate: (dateKey: string) => void;
   termLabel: string;
   replyNeededCount: number;
   openTasksCount: number;
-  doneTasksCount: number;
-  totalTasksCount: number;
   todayEventsCount: number;
   filesCount: number;
   notesCount: number;
@@ -34,6 +33,7 @@ interface ShellProps {
   theme: ThemeMode;
   resolvedTheme: 'light' | 'dark';
   focusMode?: boolean;
+  showAssistants: boolean;
   onToggleTheme: () => void;
   onOpenAgent: (agent: AgentId) => void;
   onOpenPalette: () => void;
@@ -46,19 +46,17 @@ const NAV_ITEMS: Array<{ id: ViewId; idx: string; label: string }> = [
   { id: 'calendar', idx: '02', label: 'Calendar' },
   { id: 'inbox', idx: '03', label: 'Inbox' },
   { id: 'tasks', idx: '04', label: 'Tasks' },
-  { id: 'notes', idx: '05', label: 'Notes' },
-  { id: 'files', idx: '06', label: 'Files' },
-  { id: 'mindmap', idx: '07', label: 'Library' },
+  { id: 'notes', idx: '05', label: 'Vault' },
+  { id: 'mindmap', idx: '06', label: 'Library' },
 ];
 
 export const Shell: React.FC<ShellProps> = ({
   view,
   onChangeView,
+  onSelectCalendarDate,
   termLabel,
   replyNeededCount,
   openTasksCount,
-  doneTasksCount,
-  totalTasksCount,
   todayEventsCount,
   filesCount,
   notesCount,
@@ -66,6 +64,7 @@ export const Shell: React.FC<ShellProps> = ({
   events,
   resolvedTheme,
   focusMode = false,
+  showAssistants,
   onToggleTheme,
   onOpenAgent,
   onOpenPalette,
@@ -73,6 +72,15 @@ export const Shell: React.FC<ShellProps> = ({
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+
+  // Close mobile More sheet when resizing to desktop width
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 860) setMoreOpen(false);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const today = todayKey();
   const nowMin = nowMinutes();
@@ -82,14 +90,11 @@ export const Shell: React.FC<ShellProps> = ({
     .filter((e) => e.date === today && e.endMin > nowMin && e.category !== 'free')
     .sort((a, b) => a.startMin - b.startMin)[0];
 
-  const progressPct = totalTasksCount > 0 ? Math.round((doneTasksCount / totalTasksCount) * 100) : 0;
-
   const countFor = (id: ViewId): { value: string | number; urgent?: boolean } => {
     if (id === 'inbox' && replyNeededCount > 0) return { value: replyNeededCount, urgent: true };
     if (id === 'tasks' && openTasksCount > 0) return { value: openTasksCount };
     if (id === 'calendar') return { value: todayEventsCount };
-    if (id === 'notes') return { value: notesCount };
-    if (id === 'files') return { value: filesCount };
+    if (id === 'notes') return { value: notesCount + filesCount };
     return { value: '' };
   };
 
@@ -100,7 +105,7 @@ export const Shell: React.FC<ShellProps> = ({
       {/* Desktop Left Editorial Index Rail */}
       {!focusMode && (
       <aside className="rail" aria-label="Primary navigation">
-        <div>
+        <div className="rail-top">
           <div className="rail-brand">
             <button
               type="button"
@@ -113,7 +118,7 @@ export const Shell: React.FC<ShellProps> = ({
                   Almanac<span className="rail-brand-mark" aria-hidden="true" />
                 </span>
               </div>
-              <div className="eyebrow" style={{ marginTop: 6 }}>
+              <div className="eyebrow" style={{ marginTop: 4 }}>
                 {termLabel}
               </div>
             </button>
@@ -122,7 +127,7 @@ export const Shell: React.FC<ShellProps> = ({
           <nav className="rail-nav">
             {NAV_ITEMS.map((item) => {
               const count = countFor(item.id);
-              const isActive = view === item.id;
+              const isActive = view === item.id || (item.id === 'notes' && view === 'files');
               return (
                 <button
                   key={item.id}
@@ -141,60 +146,29 @@ export const Shell: React.FC<ShellProps> = ({
             })}
           </nav>
 
-          {/* Assistants */}
-          <div className="rail-section">
-            <div className="eyebrow" style={{ marginBottom: 4 }}>
-              Assistants
-            </div>
-
-            <button type="button" className="rail-agent-btn" onClick={() => onOpenAgent('inbox')}>
-              <span className="rail-agent-btn-top">
-                <span>Postmaster</span>
-                {replyNeededCount > 0 && <span className="dot-accent" aria-label="Needs reply" />}
-              </span>
-              <span className="rail-agent-sub">
-                {replyNeededCount > 0 ? `Mail · ${replyNeededCount} need reply` : 'Mail · All caught up'}
-              </span>
-            </button>
-
-            <button type="button" className="rail-agent-btn" onClick={() => onOpenAgent('calendar')}>
-              <span className="rail-agent-btn-top">
-                <span>Timekeeper</span>
-              </span>
-              <span className="rail-agent-sub">Schedule · {openFreeLabel} open</span>
-            </button>
-
-            <button type="button" className="rail-agent-btn" onClick={() => onOpenAgent('course')}>
-              <span className="rail-agent-btn-top">
-                <span>Archivist</span>
-              </span>
-              <span className="rail-agent-sub">Syllabi → dated tasks</span>
-            </button>
-          </div>
-
-          {/* Up Next + Mini Week Strip */}
+          {/* Compact Up Next + Mini Week Strip */}
           <div className="rail-section">
             <div className="eyebrow">Up Next</div>
             {nextEvent ? (
               <button
                 type="button"
                 className="rail-upnext-card"
-                onClick={() => onChangeView('calendar')}
+                onClick={() => onSelectCalendarDate(today)}
               >
                 <div className="font-mono tabular" style={{ fontSize: 10, color: 'var(--accent-ink)' }}>
                   {nextEvent.startMin <= nowMin ? 'Happening now' : formatMin(nextEvent.startMin)}
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {nextEvent.title}
                 </div>
                 {nextEvent.location && (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-faint)', marginTop: 1 }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 1 }}>
                     {nextEvent.location}
                   </div>
                 )}
               </button>
             ) : (
-              <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 8, fontFamily: 'var(--font-display)', fontStyle: 'italic' }}>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6, fontFamily: 'var(--font-display)', fontStyle: 'italic' }}>
                 Evening is clear.
               </div>
             )}
@@ -210,8 +184,8 @@ export const Shell: React.FC<ShellProps> = ({
                     key={dk}
                     type="button"
                     className={`rail-week-day ${isToday ? 'today' : ''}`}
-                    onClick={() => onChangeView('calendar')}
-                    title={dk}
+                    onClick={() => onSelectCalendarDate(dk)}
+                    title={`Open ${dk} in Calendar`}
                   >
                     <span style={{ fontSize: 8.5, opacity: 0.72 }}>{weekdayShort(d.getDay()).slice(0, 1)}</span>
                     <span style={{ fontSize: 11, fontWeight: 600 }}>{d.getDate()}</span>
@@ -229,30 +203,32 @@ export const Shell: React.FC<ShellProps> = ({
               })}
             </div>
           </div>
-
-          {/* Term Pulse */}
-          <div className="rail-section" style={{ borderBottom: 'none' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span className="eyebrow">Progress</span>
-              <span className="font-mono tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                {doneTasksCount}/{totalTasksCount}
-              </span>
-            </div>
-            <div style={{ height: 4, background: 'var(--paper-deep)', borderRadius: 999, overflow: 'hidden' }}>
-              <div
-                style={{
-                  width: `${progressPct}%`,
-                  height: '100%',
-                  background: 'var(--accent)',
-                  borderRadius: 999,
-                  transition: 'width 420ms var(--ease-out)',
-                }}
-              />
-            </div>
-          </div>
         </div>
 
         <div className="rail-foot">
+          {showAssistants && (
+            <button
+              type="button"
+              className="btn btn-sm btn-accent"
+              style={{ width: '100%', justifyContent: 'space-between' }}
+              onClick={() => onOpenAgent(view === 'calendar' ? 'calendar' : view === 'notes' ? 'course' : 'inbox')}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span>✦</span>
+                Assistants
+              </span>
+              {replyNeededCount > 0 ? (
+                <span className="font-mono" style={{ fontSize: 10 }}>
+                  {replyNeededCount} reply
+                </span>
+              ) : (
+                <span className="font-mono" style={{ fontSize: 10, opacity: 0.72 }}>
+                  Open
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             className="btn btn-sm"
@@ -326,21 +302,23 @@ export const Shell: React.FC<ShellProps> = ({
           >
             <IconSearch size={17} />
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => onOpenAgent(view === 'calendar' ? 'calendar' : 'inbox')}
-            aria-label="Open assistants"
-            style={{ minWidth: 36, justifyContent: 'center', position: 'relative' }}
-          >
-            <IconBell size={17} />
-            {replyNeededCount > 0 && (
-              <span
-                className="dot-accent"
-                style={{ position: 'absolute', top: 6, right: 6, width: 6, height: 6 }}
-              />
-            )}
-          </button>
+          {showAssistants && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onOpenAgent(view === 'calendar' ? 'calendar' : 'inbox')}
+              aria-label="Open assistants"
+              style={{ minWidth: 36, justifyContent: 'center', position: 'relative' }}
+            >
+              <IconBell size={17} />
+              {replyNeededCount > 0 && (
+                <span
+                  className="dot-accent"
+                  style={{ position: 'absolute', top: 6, right: 6, width: 6, height: 6 }}
+                />
+              )}
+            </button>
+          )}
         </div>
       </header>
       )}
@@ -419,7 +397,6 @@ export const Shell: React.FC<ShellProps> = ({
         <div
           className="backdrop"
           onClick={() => setMoreOpen(false)}
-          style={{ zIndex: 55 }}
         >
           <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -437,12 +414,12 @@ export const Shell: React.FC<ShellProps> = ({
                 className="ledger-row"
                 style={{ width: '100%', alignItems: 'center' }}
                 onClick={() => {
-                  onChangeView('notes');
+                  onChangeView('notes', false);
                   setMoreOpen(false);
                 }}
               >
                 <IconNote size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Notes</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Vault · Notes</span>
                 <span className="font-mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                   {notesCount}
                 </span>
@@ -453,12 +430,12 @@ export const Shell: React.FC<ShellProps> = ({
                 className="ledger-row"
                 style={{ width: '100%', alignItems: 'center' }}
                 onClick={() => {
-                  onChangeView('files');
+                  onChangeView('notes', true);
                   setMoreOpen(false);
                 }}
               >
                 <IconFile size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Files</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Vault · Attachments</span>
                 <span className="font-mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                   {filesCount}
                 </span>
@@ -480,53 +457,57 @@ export const Shell: React.FC<ShellProps> = ({
                 </span>
               </button>
 
-              <button
-                type="button"
-                className="ledger-row"
-                style={{ width: '100%', alignItems: 'center' }}
-                onClick={() => {
-                  onOpenAgent('inbox');
-                  setMoreOpen(false);
-                }}
-              >
-                <IconMail size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Postmaster</span>
-                <span className="font-mono" style={{ fontSize: 11, color: 'var(--accent-ink)' }}>
-                  {replyNeededCount > 0 ? `${replyNeededCount} reply` : 'Clear'}
-                </span>
-              </button>
+              {showAssistants && (
+                <>
+                  <button
+                    type="button"
+                    className="ledger-row"
+                    style={{ width: '100%', alignItems: 'center' }}
+                    onClick={() => {
+                      onOpenAgent('inbox');
+                      setMoreOpen(false);
+                    }}
+                  >
+                    <IconMail size={16} />
+                    <span style={{ flex: 1, fontWeight: 500 }}>Postmaster</span>
+                    <span className="font-mono" style={{ fontSize: 11, color: 'var(--accent-ink)' }}>
+                      {replyNeededCount > 0 ? `${replyNeededCount} reply` : 'Clear'}
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                className="ledger-row"
-                style={{ width: '100%', alignItems: 'center' }}
-                onClick={() => {
-                  onOpenAgent('calendar');
-                  setMoreOpen(false);
-                }}
-              >
-                <IconCalendar size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Timekeeper</span>
-                <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  {openFreeLabel} open
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    className="ledger-row"
+                    style={{ width: '100%', alignItems: 'center' }}
+                    onClick={() => {
+                      onOpenAgent('calendar');
+                      setMoreOpen(false);
+                    }}
+                  >
+                    <IconCalendar size={16} />
+                    <span style={{ flex: 1, fontWeight: 500 }}>Timekeeper</span>
+                    <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      {openFreeLabel} open
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                className="ledger-row"
-                style={{ width: '100%', alignItems: 'center' }}
-                onClick={() => {
-                  onOpenAgent('course');
-                  setMoreOpen(false);
-                }}
-              >
-                <IconTasks size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Archivist</span>
-                <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  Syllabi
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    className="ledger-row"
+                    style={{ width: '100%', alignItems: 'center' }}
+                    onClick={() => {
+                      onOpenAgent('course');
+                      setMoreOpen(false);
+                    }}
+                  >
+                    <IconTasks size={16} />
+                    <span style={{ flex: 1, fontWeight: 500 }}>Archivist</span>
+                    <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      Syllabi
+                    </span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"

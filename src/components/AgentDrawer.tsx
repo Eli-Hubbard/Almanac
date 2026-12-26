@@ -51,6 +51,11 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
   },
 };
 
+const PROMPT_LABELS: Record<string, string> = {
+  'Read ch 14 for HIST by tomorrow 45m\nSubmit lab sheet Friday 30m !high': 'Paste sample 2-line syllabus',
+  'Finish Calc study guide due Thursday 90m !high': 'Calc study guide due Thu',
+};
+
 export const AgentDrawer: React.FC<AgentDrawerProps> = ({
   open,
   activeAgent,
@@ -80,6 +85,15 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
     return () => window.clearTimeout(t);
   }, [open, lastMsgId, activeAgent, busy]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const meta = AGENT_META[activeAgent];
@@ -93,7 +107,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
 
   return (
     <div className="backdrop backdrop-right" onClick={onClose}>
-      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()} aria-label="Assistants">
+      <aside className="drawer-panel" role="dialog" aria-modal="true" aria-label="Assistants" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div
           style={{
@@ -248,23 +262,41 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                 onClick={() => onSendMessage(activeAgent, p)}
                 style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}
               >
-                {p.replace(/\n/g, ' · ').slice(0, 42)}
+                {PROMPT_LABELS[p] ?? p.replace(/\n/g, ' · ')}
               </button>
             ))}
           </div>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8 }}>
-            <input
-              className="field-input"
-              placeholder={
-                activeAgent === 'inbox'
-                  ? 'Ask about emails or request a draft...'
-                  : activeAgent === 'calendar'
-                  ? 'Add an event or plan homework...'
-                  : 'Paste tasks or syllabus lines...'
-              }
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-            />
+          <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+            {activeAgent === 'course' ? (
+              <textarea
+                rows={2}
+                className="field-textarea"
+                style={{ minHeight: 52, maxHeight: 140, padding: '8px 11px', fontSize: 13 }}
+                placeholder="Paste multi-line syllabus or assignment notes (⌘↵ to send)..."
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    if (input.trim() && !busy) {
+                      onSendMessage(activeAgent, input.trim());
+                      setInput('');
+                    }
+                  }
+                }}
+              />
+            ) : (
+              <input
+                className="field-input"
+                placeholder={
+                  activeAgent === 'inbox'
+                    ? 'Ask about emails or request a draft...'
+                    : 'e.g. "grocery shopping tomorrow 1:30 to 3:30"...'
+                }
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+              />
+            )}
             <button type="submit" className="btn btn-primary" disabled={!input.trim() || busy} aria-label="Send">
               <IconSend size={15} />
             </button>

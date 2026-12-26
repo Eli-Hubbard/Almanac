@@ -63,6 +63,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   const [newFolderName, setNewFolderName] = useState('');
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const cancelledRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
@@ -79,6 +80,12 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   };
 
   const commitNewFolder = () => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false;
+      setNewFolderName('');
+      setCreatingParent(null);
+      return;
+    }
     if (creatingParent === null) return;
     const clean = sanitizeSegment(newFolderName);
     if (clean) {
@@ -123,46 +130,40 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
         <div
           className={`vault-tree-row ${isSelected ? 'active' : ''} ${isDropTarget ? 'drop-target' : ''}`}
           style={{ paddingLeft: 10 + node.depth * 14 }}
-          onClick={() => onSelectFolder(node.path)}
           onDragOver={(e) => handleDragOver(e, node.path)}
           onDragLeave={() => setDragOverPath((p) => (p === node.path ? null : p))}
           onDrop={(e) => handleDrop(e, node.path)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelectFolder(node.path);
-            }
-          }}
         >
           <button
             type="button"
             className={`vault-tree-chevron ${isOpen ? 'open' : ''}`}
             style={{ visibility: node.children.length > 0 ? 'visible' : 'hidden' }}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleExpand(node.path);
-            }}
-            aria-label={isOpen ? 'Collapse folder' : 'Expand folder'}
+            onClick={() => toggleExpand(node.path)}
+            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
           >
             <IconChevronRight size={11} />
           </button>
 
-          <span className="vault-tree-icon" aria-hidden="true">
-            {isOpen && node.children.length > 0 ? <IconFolderOpen size={13} /> : <IconFolder size={13} />}
-          </span>
-
-          <span className="vault-tree-name">{node.name}</span>
+          <button
+            type="button"
+            className="vault-tree-main-btn"
+            onClick={() => onSelectFolder(node.path)}
+          >
+            <span className="vault-tree-icon" aria-hidden="true">
+              {isOpen && node.children.length > 0 ? <IconFolderOpen size={13} /> : <IconFolder size={13} />}
+            </span>
+            <span className="vault-tree-name">{node.name}</span>
+          </button>
 
           <span className="vault-tree-count font-mono tabular">{node.totalCount}</span>
 
-          <span className="vault-tree-actions" onClick={(e) => e.stopPropagation()}>
+          <span className="vault-tree-actions">
             <button
               type="button"
               className="vault-icon-btn"
               title={`New subfolder in ${node.name}`}
               onClick={() => {
+                cancelledRef.current = false;
                 setExpanded((prev) => new Set(prev).add(node.path));
                 setCreatingParent(node.path);
                 setNewFolderName('');
@@ -192,6 +193,9 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
                 className="btn btn-xs btn-accent"
                 onClick={() => {
                   onDeleteFolder(node.path);
+                  if (selectedFolder === node.path || selectedFolder?.startsWith(`${node.path}/`)) {
+                    onSelectFolder(null);
+                  }
                   setConfirmDelete(null);
                 }}
               >
@@ -222,6 +226,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               onChange={(e) => setNewFolderName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
+                  cancelledRef.current = true;
                   setCreatingParent(null);
                   setNewFolderName('');
                 }
@@ -372,6 +377,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
           className="vault-icon-btn"
           title="New folder"
           onClick={() => {
+            cancelledRef.current = false;
             setCreatingParent('');
             setNewFolderName('');
           }}
@@ -442,6 +448,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               onChange={(e) => setNewFolderName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
+                  cancelledRef.current = true;
                   setCreatingParent(null);
                   setNewFolderName('');
                 }

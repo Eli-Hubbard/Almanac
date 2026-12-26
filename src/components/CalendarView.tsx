@@ -38,6 +38,9 @@ interface CalendarViewProps {
   events: CalendarEvent[];
   tasks: TaskItem[];
   prefs: SchedulePreferences;
+  anchorDate: string;
+  onChangeAnchorDate: (date: string) => void;
+  showAssistants: boolean;
   onCreateEvent: (ev: Partial<CalendarEvent>) => void;
   onEditEvent: (ev: CalendarEvent) => void;
   onMoveEvent: (eventId: string, newDate: string, newStartMin: number) => void;
@@ -104,6 +107,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   events,
   tasks,
   prefs,
+  anchorDate,
+  onChangeAnchorDate,
+  showAssistants,
   onCreateEvent,
   onEditEvent,
   onMoveEvent,
@@ -119,8 +125,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [mode, setMode] = useState<CalMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
   );
-  const [anchorDate, setAnchorDate] = useState(todayKey());
   const [agentPrompt, setAgentPrompt] = useState('');
+  const [agentBarOpen, setAgentBarOpen] = useState(false);
   const [dragEventId, setDragEventId] = useState<string | null>(null);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [calMenuOpen, setCalMenuOpen] = useState(false);
@@ -150,10 +156,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const activeDates = mode === 'day' ? [anchorDate] : weekKeys;
   const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
   const nowMin = nowMinutes();
-  const unscheduledTasks = tasks.filter((t) => t.status !== 'done').slice(0, 8);
+  const eventIdSet = new Set(events.map((e) => e.id));
+  const unscheduledTasks = tasks
+    .filter((t) => t.status !== 'done' && (!t.scheduledEventId || !eventIdSet.has(t.scheduledEventId)))
+    .slice(0, 8);
 
   const stepPeriod = (dir: -1 | 1) => {
-    setAnchorDate((d) => addDays(d, mode === 'day' ? dir : dir * 7));
+    onChangeAnchorDate(addDays(anchorDate, mode === 'day' ? dir : dir * 7));
   };
 
   const courseCode = (id?: string) => courses.find((c) => c.id === id)?.code;
@@ -235,7 +244,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button type="button" className="btn btn-xs btn-soft" onClick={() => stepPeriod(-1)} aria-label="Previous">
               <IconChevronLeft size={13} />
             </button>
-            <button type="button" className="btn btn-xs" onClick={() => setAnchorDate(today)}>
+            <button type="button" className="btn btn-xs" onClick={() => onChangeAnchorDate(today)}>
               Today
             </button>
             <button type="button" className="btn btn-xs btn-soft" onClick={() => stepPeriod(1)} aria-label="Next">
@@ -266,6 +275,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             onChange={handleIcsUpload}
             style={{ display: 'none' }}
           />
+
+          <button type="button" className="btn btn-sm btn-accent" onClick={handlePreviewAutoPlan}>
+            Plan {anchorDate === today ? 'today' : weekdayShort(dayOfWeekFromKey(anchorDate))}
+          </button>
+
+          {showAssistants && (
+            <button
+              type="button"
+              className={`btn btn-sm ${agentBarOpen ? 'btn-soft' : 'btn-ghost'}`}
+              onClick={() => setAgentBarOpen((v) => !v)}
+              title="Ask Timekeeper"
+            >
+              ✦
+            </button>
+          )}
 
           <button
             type="button"
@@ -349,33 +373,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </div>
 
-      {/* Inline Timekeeper Command Strip */}
-      <div
-        style={{
-          padding: '0 clamp(16px, 3vw, 36px) 16px',
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 8,
-          alignItems: 'center',
-        }}
-      >
-        <form onSubmit={handleAgentSubmit} style={{ display: 'flex', flex: 1, minWidth: 240, gap: 6 }}>
-          <input
-            type="text"
-            className="field-input"
-            style={{ padding: '7px 11px', fontSize: 13 }}
-            placeholder='Ask Timekeeper — e.g. "Add debate Tue & Thu 5-6:30pm" or "Keep 2h free tonight"'
-            value={agentPrompt}
-            onChange={(e) => setAgentPrompt(e.target.value)}
-          />
-          <button type="submit" className="btn btn-sm" disabled={!agentPrompt.trim()}>
-            Ask
-          </button>
-        </form>
-        <button type="button" className="btn btn-sm btn-accent" onClick={handlePreviewAutoPlan}>
-          Plan {anchorDate === today ? 'today' : weekdayShort(dayOfWeekFromKey(anchorDate))}
-        </button>
-      </div>
+      {/* Optional compact Timekeeper Command Strip */}
+      {showAssistants && agentBarOpen && (
+        <div
+          style={{
+            padding: '0 clamp(16px, 3vw, 36px) 14px',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            alignItems: 'center',
+          }}
+        >
+          <form onSubmit={handleAgentSubmit} style={{ display: 'flex', flex: 1, minWidth: 240, gap: 6 }}>
+            <input
+              type="text"
+              autoFocus
+              className="field-input"
+              style={{ padding: '7px 11px', fontSize: 13 }}
+              placeholder='Ask Timekeeper — e.g. "grocery shopping tomorrow 1:30 to 3:30"'
+              value={agentPrompt}
+              onChange={(e) => setAgentPrompt(e.target.value)}
+            />
+            <button type="submit" className="btn btn-sm btn-primary" disabled={!agentPrompt.trim()}>
+              Ask
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Mobile Compact 7-day strip */}
       <div
@@ -395,7 +419,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button
               key={dk}
               type="button"
-              onClick={() => setAnchorDate(dk)}
+              onClick={() => onChangeAnchorDate(dk)}
               style={{
                 padding: '6px 2px',
                 textAlign: 'center',
@@ -508,7 +532,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       key={dk}
                       type="button"
                       onClick={() => {
-                        setAnchorDate(dk);
+                        onChangeAnchorDate(dk);
                         if (mode === 'week') setMode('day');
                       }}
                       style={{
@@ -578,14 +602,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         position: 'relative',
                         borderRight: '1px solid var(--rule-soft)',
                         height: hours.length * HOUR_H,
-                        background: isToday ? 'rgba(249, 234, 228, 0.25)' : 'transparent',
+                        background: isToday ? 'var(--today-col)' : 'transparent',
                       }}
                     >
                       {/* Clickable hour slots */}
                       {hours.map((h) => (
                         <div
                           key={h}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Add block on ${dk} at ${formatMin(h * 60)}`}
                           onClick={() => onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 });
+                            }
+                          }}
                           onDragOver={(e) => e.preventDefault()}
                           onDrop={(e) => handleSlotDrop(e, dk, h)}
                           style={{
@@ -598,12 +631,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       ))}
 
                       {/* Scheduled Events */}
-                      {layoutOverlappingEvents(dayEvs).map(({ event: ev, col, totalCols }) => {
+                      {layoutOverlappingEvents(
+                        dayEvs.filter((ev) => ev.endMin > START_HOUR * 60 && ev.startMin < END_HOUR * 60)
+                      ).map(({ event: ev, col, totalCols }) => {
                         const clampedStart = Math.max(START_HOUR * 60, ev.startMin);
                         const clampedEnd = Math.min(END_HOUR * 60, Math.max(clampedStart + 25, ev.endMin));
                         const top = ((clampedStart - START_HOUR * 60) / 60) * HOUR_H;
-                        const height = Math.max(24, ((clampedEnd - clampedStart) / 60) * HOUR_H - 2);
-                        const isCompact = height < 40;
+                        const height = Math.max(26, ((clampedEnd - clampedStart) / 60) * HOUR_H - 2);
+                        const isCompact = height < 42;
+                        const isNarrow = mode === 'week' && totalCols >= 2;
                         const widthPct = 100 / totalCols;
                         const leftPct = col * widthPct;
                         return (
@@ -617,14 +653,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               e.stopPropagation();
                               onEditEvent(ev);
                             }}
+                            title={`${ev.title} (${formatMin(ev.startMin)}–${formatMin(ev.endMin)}${ev.location ? ` · ${ev.location}` : ''})`}
                             className={eventClass(ev.category)}
                             style={{
                               position: 'absolute',
                               top,
-                              left: `calc(${leftPct}% + 3px)`,
-                              width: `calc(${widthPct}% - 6px)`,
+                              left: `calc(${leftPct}% + 2px)`,
+                              width: `calc(${widthPct}% - 4px)`,
                               height,
-                              padding: isCompact ? '2px 6px' : '4px 7px',
+                              padding: isCompact || isNarrow ? '2px 5px' : '4px 7px',
                               overflow: 'hidden',
                               zIndex: 3,
                               display: 'flex',
@@ -635,17 +672,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           >
                             <div
                               style={{
-                                fontSize: isCompact ? 11 : 12,
+                                fontSize: isNarrow ? 10 : isCompact ? 11 : 12,
                                 fontWeight: 600,
-                                lineHeight: 1.2,
-                                whiteSpace: 'nowrap',
+                                lineHeight: 1.18,
+                                whiteSpace: mode === 'day' && !isCompact ? 'normal' : 'nowrap',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
+                                display: mode === 'day' && !isCompact ? '-webkit-box' : 'block',
+                                WebkitLineClamp: mode === 'day' && !isCompact ? 2 : undefined,
+                                WebkitBoxOrient: 'vertical',
                               }}
                             >
                               {ev.title}
                             </div>
-                            {!isCompact && (
+                            {!isCompact && !isNarrow && (
                               <div className="font-mono tabular" style={{ fontSize: 10, opacity: 0.78, marginTop: 1 }}>
                                 {formatMinShort(ev.startMin)}–{formatMinShort(ev.endMin)}
                                 {ev.location && mode === 'day' ? ` · ${ev.location}` : ''}

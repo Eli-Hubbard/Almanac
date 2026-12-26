@@ -1,5 +1,6 @@
 import { Course, EmailBucket, EmailMessage } from '../types';
-import { addDays, dayOfWeekFromKey, formatDateShort, formatMin, todayKey } from '../lib/date';
+import { addDays, dayOfWeekFromKey, diffDays, formatDateShort, formatMin, toDateKey, todayKey } from '../lib/date';
+import { escapeRegExp } from '../lib/utils';
 
 const WEEKDAY_MAP: Record<string, number> = {
   sun: 0,
@@ -66,7 +67,7 @@ function matchCourse(email: EmailMessage, courses: Course[]): Course | undefined
       haystack.includes(code) ||
       haystack.includes(compactCode) ||
       (lastName.length >= 4 && haystack.includes(lastName)) ||
-      (dept.length >= 3 && new RegExp(`\\b${dept}\\b`, 'i').test(haystack) && /class|lab|lecture|exam|essay|problem set|quiz|homework|prof|ta/i.test(haystack))
+      (dept.length >= 3 && new RegExp(`(^|[^a-z0-9])${escapeRegExp(dept)}([^a-z0-9]|$)`, 'i').test(haystack) && /class|lab|lecture|exam|essay|problem set|quiz|homework|prof|ta/i.test(haystack))
     ) {
       return c;
     }
@@ -92,25 +93,43 @@ export function extractDateFromText(text: string, baseKey = todayKey()): string 
   const slash = text.match(/\b(1[0-2]|0?[1-9])\/([12]?\d|3[01])\b/);
   if (slash) {
     const yr = parseInt(baseKey.slice(0, 4), 10);
-    const mo = String(parseInt(slash[1], 10)).padStart(2, '0');
-    const da = String(parseInt(slash[2], 10)).padStart(2, '0');
-    return `${yr}-${mo}-${da}`;
+    const moNum = parseInt(slash[1], 10);
+    const daNum = parseInt(slash[2], 10);
+    const check = new Date(yr, moNum - 1, daNum, 12, 0, 0);
+    if (check.getMonth() === moNum - 1 && check.getDate() === daNum) {
+      const candidate = `${yr}-${String(moNum).padStart(2, '0')}-${String(daNum).padStart(2, '0')}`;
+      return diffDays(baseKey, candidate) < -30
+        ? `${yr + 1}-${String(moNum).padStart(2, '0')}-${String(daNum).padStart(2, '0')}`
+        : candidate;
+    }
   }
 
-  const monthNames = 'jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec';
-  const monthMatch = lower.match(new RegExp(`\\b(${monthNames})[a-z]*\\s+(\\d{1,2})\\b`));
+  const monthMatch = lower.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b/);
   if (monthMatch) {
     const mMap: Record<string, string> = {
-      jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
-      jul: '07', aug: '08', sep: '09', sept: '09', oct: '10', nov: '11', dec: '12',
+      jan: '01', january: '01', feb: '02', february: '02', mar: '03', march: '03',
+      apr: '04', april: '04', may: '05', jun: '06', june: '06', jul: '07', july: '07',
+      aug: '08', august: '08', sep: '09', sept: '09', september: '09', oct: '10', october: '10',
+      nov: '11', november: '11', dec: '12', december: '12',
     };
     const yr = parseInt(baseKey.slice(0, 4), 10);
-    return `${yr}-${mMap[monthMatch[1]]}-${String(parseInt(monthMatch[2], 10)).padStart(2, '0')}`;
+    const moStr = mMap[monthMatch[1]];
+    const daNum = parseInt(monthMatch[2], 10);
+    const moNum = parseInt(moStr, 10);
+    const check = new Date(yr, moNum - 1, daNum, 12, 0, 0);
+    if (check.getMonth() === moNum - 1 && check.getDate() === daNum) {
+      const candidate = `${yr}-${moStr}-${String(daNum).padStart(2, '0')}`;
+      return diffDays(baseKey, candidate) < -30
+        ? `${yr + 1}-${moStr}-${String(daNum).padStart(2, '0')}`
+        : candidate;
+    }
   }
 
-  const wdMatch = lower.match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat)\b/);
-  if (wdMatch && WEEKDAY_MAP[wdMatch[1]] !== undefined) {
-    return nextDateForWeekday(WEEKDAY_MAP[wdMatch[1]], baseKey);
+  // Require full "saturday" or preposition before 3-letter "sat" to avoid matching past tense of "sit"
+  const wdMatch = lower.match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thur|thu|fri)\b|\b(?:on|by|this|next)\s+(sat)\b/);
+  const wdToken = wdMatch?.[1] ?? wdMatch?.[2];
+  if (wdToken && WEEKDAY_MAP[wdToken] !== undefined) {
+    return nextDateForWeekday(WEEKDAY_MAP[wdToken], baseKey);
   }
 
   return null;
@@ -134,8 +153,15 @@ function extractTimeRange(text: string): { startMin: number; endMin: number; sen
         if (mer === 'pm') hh += 12;
         return hh * 60 + m;
       };
-      const startMin = toMin(sH, sM, sMer);
-      const endMin = toMin(eH, eM, eMer);
+      let startMin = toMin(sH, sM, sMer);
+      let endMin = toMin(eH, eM, eMer);
+      // Handle "11-1pm" -> 11:00 AM to 1:00 PM
+      if (endMin <= startMin && !rangeMatch[3] && eMer === 'pm' && sH >= 7 && sH <= 11) {
+        startMin = toMin(sH, sM, 'am');
+      }
+      if (endMin === 0 && eMer === 'am' && startMin >= 720) {
+        endMin = 1440;
+      }
       if (endMin > startMin) return { startMin, endMin, sentence: s };
     }
 
@@ -234,12 +260,14 @@ export function analyzeEmail(email: EmailMessage, courses: Course[]): EmailMessa
     bullets.push(sentences[1].length > 110 ? sentences[1].slice(0, 107).trimEnd() + '…' : sentences[1]);
   }
 
-  // Date & Event extraction (prefer the date mentioned in the same sentence as the time range)
-  const detectedDue = extractDateFromText(fullText, todayKey());
+  // Date & Event extraction anchored to email.receivedAt (not today)
+  const receivedDate = new Date(email.receivedAt);
+  const anchorKey = Number.isNaN(receivedDate.getTime()) ? todayKey() : toDateKey(receivedDate);
+  const detectedDue = extractDateFromText(fullText, anchorKey);
   const timeRange = extractTimeRange(email.body);
   let detectedEvent: EmailMessage['detectedEvent'] = null;
   if (timeRange) {
-    const eventDate = extractDateFromText(timeRange.sentence, todayKey()) ?? detectedDue;
+    const eventDate = extractDateFromText(timeRange.sentence, anchorKey) ?? detectedDue;
     if (eventDate) {
       const locMatch = timeRange.sentence.match(/\b(?:in|at)\s+([A-Z][A-Za-z]+\s+(?:Hall|Room|Lab|Center|Library|Gym|Commons|Bldg|Sci)\s*[A-Z0-9-]*)/)
         ?? email.body.match(/\b(?:in|at)\s+([A-Z][A-Za-z]+\s+(?:Hall|Room|Lab|Center|Library|Gym|Commons|Bldg|Sci)\s*[A-Z0-9-]*)/);
@@ -324,10 +352,14 @@ export function buildDraftReply(
   }
 
   // brief
+  const questionSentence = email.body
+    .split(/(?<=[.?!])\s+|\n+/)
+    .map((s) => s.trim())
+    .find((s) => s.endsWith('?') && s.length > 10);
   const directLine = email.detectedEvent
     ? `Confirmed for ${formatDateShort(email.detectedEvent.date)} at ${formatMin(email.detectedEvent.startMin)}.`
-    : /\?/.test(email.body)
-    ? `Got this—yes, that works on my end. I'll follow up with any final details shortly.`
+    : questionSentence
+    ? `Re: "${questionSentence.length > 72 ? questionSentence.slice(0, 69).trimEnd() + '…' : questionSentence}" — [fill in your answer here].`
     : `Confirmed, thanks for the heads-up. I'll handle it before the deadline.`;
 
   return `Hi ${greetingName},\n\n${directLine}\n\nThanks,\n${studentName}`;
@@ -423,13 +455,19 @@ export async function optionalGeminiText(
   userPrompt: string
 ): Promise<string | null> {
   if (!apiKey || !apiKey.trim()) return null;
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 15000);
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model || 'gemini-2.0-flash'
-    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+    )}:generateContent`;
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim(),
+      },
+      signal: ctrl.signal,
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -442,5 +480,7 @@ export async function optionalGeminiText(
     return typeof out === 'string' && out.trim() ? out.trim() : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }

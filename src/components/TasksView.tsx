@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Course, TaskItem, TaskStatus } from '../types';
 import { extractTasksFromText } from '../agents/courseAgent';
 import { diffDays, formatDuration, formatRelativeDay, todayKey, uid } from '../lib/date';
@@ -9,16 +9,19 @@ interface TasksViewProps {
   courses: Course[];
   tasks: TaskItem[];
   completingIds: Set<string>;
+  activeFocusTaskId?: string | null;
   onQuickAdd: (text: string, defaultCourseId?: string) => void;
   onBulkAdd: (items: TaskItem[]) => void;
   onUpdateTask: (task: TaskItem) => void;
   onToggleTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onScheduleTask: (task: TaskItem) => void;
+  onStartFocus: (task: TaskItem) => void;
+  onOpenNoteByTitle?: (title: string) => void;
 }
 
 type LayoutMode = 'list' | 'kanban';
-type KanbanColId = 'not_started' | 'started' | 'completed';
+type KanbanColId = 'not_started' | 'started' | 'waiting' | 'completed';
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: 'Not Started',
@@ -29,13 +32,15 @@ const STATUS_LABELS: Record<TaskStatus, string> = {
 
 const KANBAN_COLS: Array<{ id: KanbanColId; label: string; targetStatus: TaskStatus; desc: string }> = [
   { id: 'not_started', label: 'Not Started', targetStatus: 'todo', desc: 'Queued up next' },
-  { id: 'started', label: 'Started', targetStatus: 'in_progress', desc: 'In progress or waiting' },
+  { id: 'started', label: 'Started', targetStatus: 'in_progress', desc: 'Active work' },
+  { id: 'waiting', label: 'Waiting', targetStatus: 'waiting', desc: 'Blocked / awaiting reply' },
   { id: 'completed', label: 'Completed', targetStatus: 'done', desc: 'Finished' },
 ];
 
 function colForStatus(status: TaskStatus): KanbanColId {
   if (status === 'done') return 'completed';
-  if (status === 'in_progress' || status === 'waiting') return 'started';
+  if (status === 'in_progress') return 'started';
+  if (status === 'waiting') return 'waiting';
   return 'not_started';
 }
 
@@ -44,23 +49,35 @@ export const TasksView: React.FC<TasksViewProps> = ({
   courses,
   tasks,
   completingIds,
+  activeFocusTaskId,
   onQuickAdd,
   onBulkAdd,
   onUpdateTask,
   onToggleTask,
   onDeleteTask,
   onScheduleTask,
+  onStartFocus,
+  onOpenNoteByTitle,
 }) => {
   const [layout, setLayout] = useState<LayoutMode>('list');
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [input, setInput] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [newSubtask, setNewSubtask] = useState('');
+  const [subtaskDrafts, setSubtaskDrafts] = useState<Record<string, string>>({});
   const [syllabusOpen, setSyllabusOpen] = useState(false);
   const [syllabusText, setSyllabusText] = useState('');
   const [syllabusCourse, setSyllabusCourse] = useState<string>('');
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<KanbanColId | null>(null);
+
+  useEffect(() => {
+    if (!syllabusOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSyllabusOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [syllabusOpen]);
 
   const today = todayKey();
   const courseById = (id?: string) => courses.find((c) => c.id === id);
@@ -136,12 +153,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
 
   const addSubtask = (task: TaskItem) => {
-    if (!newSubtask.trim()) return;
+    const draft = (subtaskDrafts[task.id] ?? '').trim();
+    if (!draft) return;
     onUpdateTask({
       ...task,
-      subtasks: [...task.subtasks, { id: uid('st'), title: newSubtask.trim(), done: false }],
+      subtasks: [...task.subtasks, { id: uid('st'), title: draft, done: false }],
     });
-    setNewSubtask('');
+    setSubtaskDrafts((prev) => ({ ...prev, [task.id]: '' }));
+  };
+
+  const deleteSubtask = (task: TaskItem, subId: string) => {
+    onUpdateTask({
+      ...task,
+      subtasks: task.subtasks.filter((s) => s.id !== subId),
+    });
   };
 
   const moveKanban = (task: TaskItem, col: KanbanColId) => {
@@ -329,7 +354,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                 <span className="tag">{STATUS_LABELS[task.status]}</span>
                               )}
                               <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                                {formatRelativeDay(task.dueDate)}
+                                {visualDone ? 'Completed' : formatRelativeDay(task.dueDate)}
                               </span>
                               <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-faint)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                                 <IconClock size={11} /> {task.estMinutes}m
@@ -343,13 +368,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           </button>
 
                           {!visualDone && (
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-soft hide-mobile"
-                              onClick={() => onScheduleTask(task)}
-                            >
-                              Schedule
-                            </button>
+                            <div style={{ display: 'flex', gap: 5, flexShrink: 0 }} className="hide-mobile">
+                              <button
+                                type="button"
+                                className={`btn btn-xs ${activeFocusTaskId === task.id ? 'btn-accent' : 'btn-ghost'}`}
+                                onClick={() => onStartFocus(task)}
+                                title="Start focus timer"
+                              >
+                                {activeFocusTaskId === task.id ? 'Focusing' : '▶ Focus'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-soft"
+                                onClick={() => onScheduleTask(task)}
+                              >
+                                Schedule
+                              </button>
+                            </div>
                           )}
                         </div>
 
@@ -423,6 +458,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
                               <div>
                                 <label className="field-label">Notes</label>
+                                {task.notes?.startsWith('From note: ') && onOpenNoteByTitle && (
+                                  <button
+                                    type="button"
+                                    className="font-mono"
+                                    style={{ fontSize: 11.5, color: 'var(--accent-ink)', marginBottom: 6, textDecoration: 'underline', textUnderlineOffset: 3 }}
+                                    onClick={() => onOpenNoteByTitle(task.notes!.slice('From note: '.length).split('\n')[0].trim())}
+                                  >
+                                    Open source note: {task.notes.slice('From note: '.length).split('\n')[0].trim()}
+                                  </button>
+                                )}
                                 <textarea
                                   className="field-textarea"
                                   rows={2}
@@ -446,9 +491,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                       >
                                         {st.done && <IconCheckAnimated size={10} />}
                                       </button>
-                                      <span className={`task-title-wrap ${st.done ? 'done' : ''}`} style={{ fontSize: 13.5 }}>
+                                      <span className={`task-title-wrap ${st.done ? 'done' : ''}`} style={{ fontSize: 13.5, flex: 1 }}>
                                         {st.title}
                                       </span>
+                                      <button
+                                        type="button"
+                                        className="btn btn-xs btn-ghost"
+                                        style={{ padding: '0 4px', minHeight: 22, color: 'var(--ink-faint)' }}
+                                        onClick={() => deleteSubtask(task, st.id)}
+                                        aria-label={`Remove step ${st.title}`}
+                                      >
+                                        <IconX size={11} />
+                                      </button>
                                     </div>
                                   ))}
                                 </div>
@@ -457,8 +511,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                     className="field-input"
                                     style={{ padding: '6px 9px', fontSize: 13 }}
                                     placeholder="Add a step..."
-                                    value={newSubtask}
-                                    onChange={(e) => setNewSubtask(e.target.value)}
+                                    value={subtaskDrafts[task.id] ?? ''}
+                                    onChange={(e) => setSubtaskDrafts((prev) => ({ ...prev, [task.id]: e.target.value }))}
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') {
                                         e.preventDefault();
@@ -472,22 +526,43 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                 </div>
                               </div>
 
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, flexWrap: 'wrap', gap: 8, position: 'relative', zIndex: 2 }}>
                                 <button
                                   type="button"
                                   className="btn btn-xs btn-soft"
                                   style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-                                  onClick={() => onDeleteTask(task.id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedId(null);
+                                    onDeleteTask(task.id);
+                                  }}
                                 >
                                   <IconTrash size={12} /> Delete
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-xs btn-primary"
-                                  onClick={() => onScheduleTask(task)}
-                                >
-                                  Schedule block
-                                </button>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  {!visualDone && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-xs btn-accent"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onStartFocus(task);
+                                      }}
+                                    >
+                                      ▶ Focus timer
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs btn-primary"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onScheduleTask(task);
+                                    }}
+                                  >
+                                    Schedule block
+                                  </button>
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -599,10 +674,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
                             {course && <span className="tag">{course.code}</span>}
-                            {task.status === 'waiting' && <span className="tag tag-accent">Waiting</span>}
                             {task.priority === 'high' && !visualDone && <span className="tag tag-accent">High</span>}
                             <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                              {formatRelativeDay(task.dueDate)} · {task.estMinutes}m
+                              {visualDone ? 'Done' : formatRelativeDay(task.dueDate)} · {task.estMinutes}m
                             </span>
                           </div>
 
@@ -655,7 +729,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Paste Syllabus Modal */}
       {syllabusOpen && (
         <div className="backdrop" onClick={() => setSyllabusOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-panel" role="dialog" aria-modal="true" aria-label="Extract tasks from syllabus" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <h2 className="display-sm">Extract tasks from syllabus</h2>
               <button type="button" onClick={() => setSyllabusOpen(false)} aria-label="Close">

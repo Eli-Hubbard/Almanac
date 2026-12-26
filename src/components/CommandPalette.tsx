@@ -18,9 +18,12 @@ interface CommandPaletteProps {
   events: CalendarEvent[];
   notes: NoteItem[];
   files: ClassFile[];
-  onNavigate: (view: ViewId) => void;
+  showAssistants: boolean;
+  onNavigate: (view: ViewId, openAttachments?: boolean) => void;
   onOpenEmail: (id: string) => void;
   onOpenNote: (id: string) => void;
+  onPeekTask: (taskId: string) => void;
+  onPeekEvent: (eventId: string) => void;
   onDownloadFile: (f: ClassFile) => void;
   onQuickAddTask: (text: string) => void;
   onRunAgent: (agent: AgentId, prompt: string) => void;
@@ -37,9 +40,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   events,
   notes,
   files,
+  showAssistants,
   onNavigate,
   onOpenEmail,
   onOpenNote,
+  onPeekTask,
+  onPeekEvent,
   onDownloadFile,
   onQuickAddTask,
   onRunAgent,
@@ -48,13 +54,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   resolvedTheme,
 }) => {
   const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
+    if (!open) return;
+    setQuery('');
+    setActiveIndex(0);
+    const t = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => window.clearTimeout(t);
   }, [open]);
 
   if (!open) return null;
@@ -69,42 +77,46 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: 'qa_task',
           group: 'Capture',
           title: `Add task: "${query.trim()}"`,
-          sub: 'Archivist parses due date, duration, and course',
+          sub: 'Parses due date, duration, and course locally',
           run: () => {
             onQuickAddTask(query.trim());
             onClose();
           },
         },
-        {
-          id: 'qa_cal',
-          group: 'Capture',
-          title: `Ask Timekeeper: "${query.trim()}"`,
-          sub: 'Schedule an event, club, or find open time',
-          run: () => {
-            onRunAgent('calendar', query.trim());
-            onClose();
-          },
-        },
-        {
-          id: 'qa_inbox',
-          group: 'Capture',
-          title: `Ask Postmaster: "${query.trim()}"`,
-          sub: 'Search emails or draft a reply',
-          run: () => {
-            onRunAgent('inbox', query.trim());
-            onClose();
-          },
-        },
+        ...(showAssistants
+          ? [
+              {
+                id: 'qa_cal',
+                group: 'Capture',
+                title: `Ask Timekeeper: "${query.trim()}"`,
+                sub: 'Schedule an event, club, or find open time',
+                run: () => {
+                  onRunAgent('calendar', query.trim());
+                  onClose();
+                },
+              },
+              {
+                id: 'qa_inbox',
+                group: 'Capture',
+                title: `Ask Postmaster: "${query.trim()}"`,
+                sub: 'Search emails or draft a reply',
+                run: () => {
+                  onRunAgent('inbox', query.trim());
+                  onClose();
+                },
+              },
+            ]
+          : []),
       ]
     : [
         { id: 'go_desk', group: 'Jump', title: 'Desk (Today)', sub: 'Overview', run: () => { onNavigate('desk'); onClose(); } },
         { id: 'go_cal', group: 'Jump', title: 'Calendar', sub: 'Day, week & time blocking', run: () => { onNavigate('calendar'); onClose(); } },
         { id: 'go_inbox', group: 'Jump', title: 'Inbox', sub: 'Split triage & replies', run: () => { onNavigate('inbox'); onClose(); } },
         { id: 'go_tasks', group: 'Jump', title: 'Tasks', sub: 'List & Kanban board', run: () => { onNavigate('tasks'); onClose(); } },
-        { id: 'go_notes', group: 'Jump', title: 'Notes', sub: 'Nested vault, Markdown & Kanban', run: () => { onNavigate('notes'); onClose(); } },
-        { id: 'go_files', group: 'Jump', title: 'Files', sub: 'Nested local folders & previews', run: () => { onNavigate('files'); onClose(); } },
+        { id: 'go_notes', group: 'Jump', title: 'Vault (Notes)', sub: 'Nested vault, Markdown & Kanban', run: () => { onNavigate('notes', false); onClose(); } },
+        { id: 'go_files', group: 'Jump', title: 'Vault Attachments', sub: 'PDFs, slides, images & local files', run: () => { onNavigate('notes', true); onClose(); } },
         { id: 'go_map', group: 'Jump', title: '3D Library', sub: 'Bookshelf & constellation graph', run: () => { onNavigate('mindmap'); onClose(); } },
-        { id: 'act_plan', group: 'Timekeeper', title: 'Plan my day (lunch, dinner & study)', sub: 'Choose meal windows first', run: () => { onOpenPlanDay(); onClose(); } },
+        { id: 'act_plan', group: 'Ritual', title: 'Plan my day (daily ritual)', sub: 'Rollover, reality check & meals', run: () => { onOpenPlanDay(); onClose(); } },
         { id: 'act_theme', group: 'Display', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`, sub: 'Toggle appearance', run: () => { onToggleTheme(); onClose(); } },
       ];
 
@@ -132,7 +144,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             title: t.title,
             sub: t.dueDate ?? 'No due date',
             run: () => {
-              onNavigate('tasks');
+              onPeekTask(t.id);
               onClose();
             },
           })),
@@ -143,7 +155,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             id: n.id,
             group: 'Notes',
             title: n.title,
-            sub: 'Note',
+            sub: n.folderPath ? `/${n.folderPath}` : 'Note',
             run: () => {
               onOpenNote(n.id);
               onClose();
@@ -158,7 +170,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             title: ev.title,
             sub: ev.date,
             run: () => {
-              onNavigate('calendar');
+              onPeekEvent(ev.id);
               onClose();
             },
           })),
@@ -167,7 +179,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           .slice(0, 2)
           .map((f) => ({
             id: f.id,
-            group: 'Files',
+            group: 'Attachments',
             title: f.name,
             sub: 'Download',
             run: () => {
@@ -179,11 +191,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     : [];
 
   const allItems = [...quickActions, ...searchHits];
+  const clampedIdx = allItems.length > 0 ? Math.min(activeIndex, allItems.length - 1) : 0;
 
   return (
     <div className="backdrop" onClick={onClose} style={{ alignItems: 'flex-start', paddingTop: '11vh' }}>
       <div
         className="modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick capture and search"
         style={{ padding: 0, maxWidth: 600, maxHeight: '72vh', display: 'flex', flexDirection: 'column' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -191,6 +207,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <IconSearch size={16} />
           <input
             ref={inputRef}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="cmd-palette-list"
+            aria-activedescendant={allItems[clampedIdx] ? `cmd-opt-${allItems[clampedIdx].id}` : undefined}
             style={{
               flex: 1,
               border: 'none',
@@ -198,13 +218,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               background: 'transparent',
               fontSize: 15,
             }}
-            placeholder='Search anything or type "Add track practice Mon 4-5:30pm"...'
+            placeholder='Search anything or type "grocery shopping tomorrow 1:30 to 3:30"...'
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && allItems[0]) {
+              if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                allItems[0].run();
+                setActiveIndex((i) => Math.min(Math.max(0, allItems.length - 1), i + 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActiveIndex((i) => Math.max(0, i - 1));
+              } else if (e.key === 'Enter' && allItems[clampedIdx]) {
+                e.preventDefault();
+                allItems[clampedIdx].run();
               } else if (e.key === 'Escape') {
                 onClose();
               }
@@ -215,12 +244,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </button>
         </div>
 
-        <div style={{ overflowY: 'auto', padding: '8px 0' }}>
-          {allItems.map((item) => (
+        <div id="cmd-palette-list" role="listbox" style={{ overflowY: 'auto', padding: '8px 0' }}>
+          {allItems.map((item, idx) => (
             <button
               key={item.id}
+              id={`cmd-opt-${item.id}`}
+              role="option"
+              aria-selected={idx === clampedIdx}
               type="button"
               onClick={item.run}
+              onMouseEnter={() => setActiveIndex(idx)}
               style={{
                 width: '100%',
                 display: 'flex',
@@ -229,9 +262,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 gap: 12,
                 padding: '10px 18px',
                 borderBottom: '1px solid var(--paper-tint)',
+                background: idx === clampedIdx ? 'var(--paper-tint)' : 'transparent',
               }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--paper-tint)')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
             >
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

@@ -5,8 +5,10 @@ import {
   getBaseName,
   getParentFolder,
   normalizeFolderPath,
+  sanitizeSegment,
   stripMdExt,
 } from './vaultTree';
+import { escapeRegExp } from './utils';
 import { putFileBlob } from './storage';
 
 const VAULT_DB = 'almanac_vault_db';
@@ -80,7 +82,8 @@ function matchCourseFromPath(path: string, courses: Course[]): string | undefine
   for (const c of courses) {
     const code = c.code.toLowerCase();
     const codeCompact = code.replace(/\s+/g, '');
-    if (lower.includes(code) || compact.includes(codeCompact)) {
+    if (new RegExp(`(?:^|[/\\s_-])${escapeRegExp(code)}(?:$|[/\\s_.-])`, 'i').test(lower) ||
+        new RegExp(`(?:^|[/\\s_-])${escapeRegExp(codeCompact)}(?:$|[/\\s_.-])`, 'i').test(compact)) {
       return c.id;
     }
   }
@@ -222,7 +225,12 @@ export async function scanVaultDirectory(
       }
 
       if (/\.(md|markdown)$/i.test(name)) {
-        const content = await fileObj.text();
+        let content = '';
+        try {
+          content = await fileObj.text();
+        } catch {
+          continue;
+        }
         const prev = existingNoteByPath.get(relPath);
         const folderPath = normalizeFolderPath(relPrefix);
         notes.push({
@@ -304,8 +312,13 @@ export async function writeVaultTextFile(
   const dir = await ensureDirectory(root, parent, true);
   const fh = await dir.getFileHandle(name, { create: true });
   const writable = await fh.createWritable();
-  await writable.write(content);
-  await writable.close();
+  try {
+    await writable.write(content);
+    await writable.close();
+  } catch (err) {
+    await writable.abort().catch(() => undefined);
+    throw err;
+  }
   return fh;
 }
 
@@ -320,8 +333,13 @@ export async function writeVaultBinaryFile(
   const dir = await ensureDirectory(root, parent, true);
   const fh = await dir.getFileHandle(name, { create: true });
   const writable = await fh.createWritable();
-  await writable.write(data);
-  await writable.close();
+  try {
+    await writable.write(data);
+    await writable.close();
+  } catch (err) {
+    await writable.abort().catch(() => undefined);
+    throw err;
+  }
   return fh;
 }
 
@@ -367,9 +385,11 @@ export async function importFolderFromFileList(
 
   for (const file of rawFiles) {
     const rawRel = file.webkitRelativePath || file.name;
-    const parts = rawRel.split('/');
-    const trimmedParts = parts.length > 1 && parts[0] === rootName ? parts.slice(1) : parts;
-    if (trimmedParts.some((p) => IGNORED_NAMES.has(p) || p.startsWith('.'))) continue;
+    const parts = rawRel.replace(/\\/g, '/').split('/');
+    const trimmedParts = (parts.length > 1 && parts[0] === rootName ? parts.slice(1) : parts)
+      .map((p) => sanitizeSegment(p))
+      .filter((p) => p && p !== '.' && p !== '..');
+    if (trimmedParts.length === 0 || trimmedParts.some((p) => IGNORED_NAMES.has(p) || p.startsWith('.'))) continue;
 
     const relPath = trimmedParts.join('/');
     const fileName = trimmedParts[trimmedParts.length - 1];
@@ -377,7 +397,12 @@ export async function importFolderFromFileList(
     if (folderPath) folders.push(folderPath);
 
     if (/\.(md|markdown)$/i.test(fileName)) {
-      const content = await file.text();
+      let content = '';
+      try {
+        content = await file.text();
+      } catch {
+        continue;
+      }
       notes.push({
         id: stableId('vn', relPath),
         title: stripMdExt(fileName),
@@ -391,11 +416,9 @@ export async function importFolderFromFileList(
       });
     } else {
       const id = stableId('vf', relPath);
-      // Cache imported files up to 15MB in IndexedDB
       let stored = false;
       if (file.size <= 15 * 1024 * 1024) {
-        await putFileBlob(id, file);
-        stored = true;
+        stored = await putFileBlob(id, file);
       }
       files.push({
         id,

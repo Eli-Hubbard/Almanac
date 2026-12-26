@@ -125,7 +125,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       headingLine: title,
       displayTitle: title,
       isCompleteMarker: false,
+      completeMarkerIndex: -1,
       cards: [],
+      extraLines: [],
     };
     commitColumns([...board.columns, nextCol]);
     setNewColTitle('');

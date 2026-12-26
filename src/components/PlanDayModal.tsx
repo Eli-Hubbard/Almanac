@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CalendarEvent, ProposedBlock, SchedulePreferences, TaskItem } from '../types';
-import { planStudyAndFreeTime } from '../agents/calendarAgent';
-import { addDays, formatDateShort, formatDuration, formatMin, minToTimeInput, timeInputToMin, todayKey } from '../lib/date';
+import { planStudyAndFreeTime, totalOpenMinutes } from '../agents/calendarAgent';
+import { addDays, diffDays, formatDateShort, formatDuration, formatMin, formatRelativeDay, minToTimeInput, timeInputToMin, todayKey } from '../lib/date';
 import { IconX } from './Icons';
 
 interface PlanDayModalProps {
@@ -12,7 +12,9 @@ interface PlanDayModalProps {
   tasks: TaskItem[];
   onClose: () => void;
   onSaveMealPrefs: (next: Partial<SchedulePreferences>) => void;
-  onApplyPlan: (blocks: ProposedBlock[]) => void;
+  onApplyPlan: (blocks: ProposedBlock[], planDate: string) => void;
+  onUpdateTaskDate?: (taskId: string, dueDate: string | null) => void;
+  onCompleteTask?: (taskId: string) => void;
 }
 
 const LUNCH_PRESETS = [
@@ -40,9 +42,19 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
   onClose,
   onSaveMealPrefs,
   onApplyPlan,
+  onUpdateTaskDate,
+  onCompleteTask,
 }) => {
   const today = todayKey();
   const [date, setDate] = useState(initialDate ?? today);
+  const [step, setStep] = useState<'ritual' | 'meals' | 'draft'>('ritual');
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(() => {
+    const initial = tasks
+      .filter((t) => t.status !== 'done' && t.dueDate && diffDays(initialDate ?? today, t.dueDate) <= 1)
+      .slice(0, 4)
+      .map((t) => t.id);
+    return new Set(initial);
+  });
   const [skipLunch, setSkipLunch] = useState(false);
   const [lunchStart, setLunchStart] = useState(prefs.lunchStartMin);
   const [lunchDur, setLunchDur] = useState(Math.max(30, prefs.lunchEndMin - prefs.lunchStartMin));
@@ -53,47 +65,96 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
   const [addMealMarkers, setAddMealMarkers] = useState(true);
   const [draft, setDraft] = useState<ProposedBlock[] | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const lunchWindow = skipLunch ? null : { startMin: lunchStart, endMin: lunchStart + lunchDur };
   const dinnerWindow = skipDinner ? null : { startMin: dinnerStart, endMin: dinnerStart + dinnerDur };
+  const openTasks = tasks.filter((t) => t.status !== 'done');
+  const rolloverTasks = openTasks.filter((t) => t.dueDate && diffDays(date, t.dueDate) < 0);
+  const focusCandidates = openTasks
+    .filter((t) => !t.dueDate || diffDays(date, t.dueDate) >= 0)
+    .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'))
+    .slice(0, 8);
+
+  const selectedMin = openTasks
+    .filter((t) => selectedTaskIds.has(t.id))
+    .reduce((sum, t) => sum + t.estMinutes, 0);
+  const effectiveCapacityPrefs: SchedulePreferences = {
+    ...prefs,
+    lunchStartMin: lunchWindow ? lunchWindow.startMin : 0,
+    lunchEndMin: lunchWindow ? lunchWindow.endMin : 0,
+    dinnerStartMin: dinnerWindow ? dinnerWindow.startMin : 0,
+    dinnerEndMin: dinnerWindow ? dinnerWindow.endMin : 0,
+  };
+  const capacityMin = totalOpenMinutes(events, date, effectiveCapacityPrefs, date === today);
+  const loadPct = capacityMin > 0 ? Math.min(100, Math.round((selectedMin / capacityMin) * 100)) : selectedMin > 0 ? 100 : 0;
+  const overloaded = selectedMin > capacityMin && selectedMin > 0;
+
+  const toggleSelectTask = (id: string) => {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const buildDraft = () => {
-    onSaveMealPrefs({
-      ...(lunchWindow ? { lunchStartMin: lunchWindow.startMin, lunchEndMin: lunchWindow.endMin } : {}),
-      ...(dinnerWindow ? { dinnerStartMin: dinnerWindow.startMin, dinnerEndMin: dinnerWindow.endMin } : {}),
-      dailyFreeTargetMin: freeTarget,
-    });
-    const proposed = planStudyAndFreeTime(tasks, events, date, prefs, {
+    const pickedTasks = openTasks.filter((t) => selectedTaskIds.has(t.id));
+    const pool = pickedTasks.length > 0 ? pickedTasks : openTasks;
+    const proposed = planStudyAndFreeTime(pool, events, date, prefs, {
       reserveFreeMin: freeTarget,
-      maxStudyBlocks: 4,
+      maxStudyBlocks: Math.max(4, pickedTasks.length),
       lunchWindow,
       dinnerWindow,
       includeMealBlocks: addMealMarkers,
     });
     setDraft(proposed);
+    setStep('draft');
   };
 
   const handleConfirm = () => {
     if (!draft || draft.length === 0) return;
-    onApplyPlan(draft);
+    onSaveMealPrefs({
+      ...(lunchWindow ? { lunchStartMin: lunchWindow.startMin, lunchEndMin: lunchWindow.endMin } : {}),
+      ...(dinnerWindow ? { dinnerStartMin: dinnerWindow.startMin, dinnerEndMin: dinnerWindow.endMin } : {}),
+      dailyFreeTargetMin: freeTarget,
+    });
+    onApplyPlan(draft, date);
     setDraft(null);
     onClose();
   };
 
   return (
     <div className="backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 18 }}>
+      <div className="modal-panel" style={{ maxWidth: 590 }} role="dialog" aria-modal="true" aria-label="Daily planning ritual" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
           <div>
             <div className="eyebrow" style={{ color: 'var(--accent-ink)', marginBottom: 4 }}>
-              Timekeeper
+              Daily Ritual · Step {step === 'ritual' ? '1' : step === 'meals' ? '2' : '3'} of 3
             </div>
-            <h2 className="display-sm">{draft ? `Draft schedule · ${formatDateShort(date)}` : 'Plan my day'}</h2>
+            <h2 className="display-sm">
+              {step === 'ritual'
+                ? `Plan ${formatDateShort(date)}`
+                : step === 'meals'
+                ? 'Meals & breathing room'
+                : `Draft schedule · ${formatDateShort(date)}`}
+            </h2>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 3 }}>
-              {draft
-                ? 'Look over the meal windows, homework blocks, and downtime before adding them.'
-                : 'Tell me when you want to eat lunch and dinner, and I’ll fit your homework and free time around them.'}
+              {step === 'ritual'
+                ? 'Clear overdue work, pick realistic tasks against today’s actual open hours.'
+                : step === 'meals'
+                ? 'Anchor lunch, dinner, and protected downtime before placing study blocks.'
+                : 'Review every block before adding it to your calendar.'}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" style={{ padding: 4 }}>
@@ -101,35 +162,138 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
           </button>
         </div>
 
-        {!draft ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            {/* Day selector */}
-            <div>
-              <label className="field-label">Day to plan</label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className={`chip-btn ${date === today ? 'active' : ''}`}
-                  onClick={() => setDate(today)}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  className={`chip-btn ${date === addDays(today, 1) ? 'active' : ''}`}
-                  onClick={() => setDate(addDays(today, 1))}
-                >
-                  Tomorrow
-                </button>
-                <input
-                  type="date"
-                  className="field-input"
-                  style={{ width: 'auto', padding: '5px 9px', fontSize: 12.5 }}
-                  value={date}
-                  onChange={(e) => e.target.value && setDate(e.target.value)}
+        {/* Step 1: Rollover + Reality Check */}
+        {step === 'ritual' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button type="button" className={`chip-btn ${date === today ? 'active' : ''}`} onClick={() => setDate(today)}>
+                Today
+              </button>
+              <button type="button" className={`chip-btn ${date === addDays(today, 1) ? 'active' : ''}`} onClick={() => setDate(addDays(today, 1))}>
+                Tomorrow
+              </button>
+              <input
+                type="date"
+                className="field-input"
+                style={{ width: 'auto', padding: '5px 9px', fontSize: 12.5 }}
+                value={date}
+                onChange={(e) => e.target.value && setDate(e.target.value)}
+              />
+            </div>
+
+            {/* Reality Check Meter */}
+            <div style={{ borderRadius: 'var(--radius)', padding: '12px 14px', background: overloaded ? 'var(--accent-wash)' : 'var(--paper-tint)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, marginBottom: 6 }} className="font-mono">
+                <span style={{ color: overloaded ? 'var(--accent-ink)' : 'var(--ink)', fontWeight: 600 }}>
+                  {formatDuration(selectedMin)} planned / {formatDuration(capacityMin)} open
+                </span>
+                <span style={{ color: overloaded ? 'var(--accent-ink)' : 'var(--ink-muted)' }}>
+                  {overloaded ? 'Overbooked' : 'Realistic'}
+                </span>
+              </div>
+              <div style={{ height: 6, borderRadius: 999, background: 'var(--paper-deep)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${loadPct}%`,
+                    height: '100%',
+                    background: overloaded ? 'var(--accent)' : 'var(--ink)',
+                    borderRadius: 999,
+                    transition: 'width 280ms var(--ease-lux)',
+                  }}
                 />
               </div>
             </div>
+
+            {rolloverTasks.length > 0 && (
+              <div>
+                <div className="eyebrow" style={{ color: 'var(--accent-ink)', marginBottom: 6 }}>
+                  Overdue / Rollover ({rolloverTasks.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {rolloverTasks.map((t) => (
+                    <div
+                      key={t.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--paper-tint)',
+                      }}
+                    >
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1, cursor: 'pointer', fontSize: 13 }}>
+                        <input type="checkbox" checked={selectedTaskIds.has(t.id)} onChange={() => toggleSelectTask(t.id)} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                      </label>
+                      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                        {onUpdateTaskDate && (
+                          <button type="button" className="btn btn-xs btn-soft" onClick={() => onUpdateTaskDate(t.id, addDays(date, 1))}>
+                            Tomorrow
+                          </button>
+                        )}
+                        {onCompleteTask && (
+                          <button type="button" className="btn btn-xs btn-soft" onClick={() => onCompleteTask(t.id)}>
+                            Done
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>
+                Focus tasks for {formatDateShort(date)}
+              </div>
+              {focusCandidates.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>No open tasks yet — proceed to anchor meals and free time.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>
+                  {focusCandidates.map((t) => (
+                    <label
+                      key={t.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '7px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: selectedTaskIds.has(t.id) ? 'var(--accent-wash)' : 'var(--paper-tint)',
+                        cursor: 'pointer',
+                        fontSize: 13,
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <input type="checkbox" checked={selectedTaskIds.has(t.id)} onChange={() => toggleSelectTask(t.id)} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                      </span>
+                      <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', flexShrink: 0 }}>
+                        {formatRelativeDay(t.dueDate)} · {t.estMinutes}m
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
+              <button type="button" className="btn btn-sm btn-soft" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => setStep('meals')}>
+                Next: Meals &amp; rest
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 'meals' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
 
             {/* Lunch */}
             <div style={{ borderRadius: 'var(--radius)', padding: '15px 16px', background: 'var(--paper-tint)' }}>
@@ -261,16 +425,23 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
               Show Lunch and Dinner directly on the calendar grid
             </label>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 6 }}>
-              <button type="button" className="btn btn-sm btn-soft" onClick={onClose}>
-                Cancel
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6 }}>
+              <button type="button" className="btn btn-sm btn-soft" onClick={() => setStep('ritual')}>
+                Back
               </button>
-              <button type="button" className="btn btn-sm btn-primary" onClick={buildDraft}>
-                Draft schedule
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-sm btn-soft" onClick={onClose}>
+                  Cancel
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={buildDraft}>
+                  Draft schedule
+                </button>
+              </div>
             </div>
           </div>
-        ) : (
+        )}
+
+        {step === 'draft' && draft && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {draft.length === 0 ? (
               <div style={{ padding: '18px 14px', border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)', color: 'var(--ink-muted)', fontSize: 13.5 }}>
@@ -305,7 +476,7 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
             )}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6 }}>
-              <button type="button" className="btn btn-sm btn-soft" onClick={() => setDraft(null)}>
+              <button type="button" className="btn btn-sm btn-soft" onClick={() => setStep('meals')}>
                 Adjust meals
               </button>
               <div style={{ display: 'flex', gap: 8 }}>

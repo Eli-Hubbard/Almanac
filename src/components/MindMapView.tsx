@@ -32,6 +32,7 @@ interface MindMapViewProps {
   themePack: ThemePackId;
   initialFolderFilter?: string;
   onOpenNote: (noteId: string, editMode?: boolean) => void;
+  onPeekNote: (noteId: string) => void;
   onOpenFiles: () => void;
   onConnectVault: () => void;
 }
@@ -138,6 +139,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   themePack,
   initialFolderFilter = '',
   onOpenNote,
+  onPeekNote,
   onOpenFiles,
   onConnectVault,
 }) => {
@@ -152,30 +154,34 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [seedSalt, setSeedSalt] = useState(1);
   const [resetSignal, setResetSignal] = useState(0);
+  const [webglFailed, setWebglFailed] = useState(false);
 
   // Library selection state
   const [libItems, setLibItems] = useState<LibraryItemRef[]>([]);
+  const [allBayNames, setAllBayNames] = useState<string[]>([]);
   const [selectedLibItem, setSelectedLibItem] = useState<LibraryItemRef | null>(null);
   const [searchTargetLibId, setSearchTargetLibId] = useState<string | null>(null);
 
   // Graph selection state
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
-  const [hoveredGraphId, setHoveredGraphId] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const labelRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const selectedIdRef = useRef<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const showLabelsRef = useRef(showLabels);
+  const autoRotateRef = useRef(true);
   const cameraGoalRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const nodePosMapRef = useRef<Map<string, THREE.Vector3>>(new Map());
 
   selectedIdRef.current = selectedGraphId;
-  hoveredIdRef.current = hoveredGraphId;
   showLabelsRef.current = showLabels;
 
-  const handleLibraryItemsBuilt = useCallback((items: LibraryItemRef[]) => {
+  const handleLibraryItemsBuilt = useCallback((items: LibraryItemRef[], bayNames: string[]) => {
     setLibItems(items);
-  }, []);
+    if (!folderFilter) {
+      setAllBayNames(bayNames);
+    }
+  }, [folderFilter]);
 
   const allFolders = useMemo(
     () =>
@@ -186,6 +192,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       ]),
     [vaultFolders, notes, files]
   );
+
+  const shelfOptions = useMemo(() => {
+    const courseBays = notes
+      .map((n) => (!n.folderPath?.trim() && n.courseId ? courses.find((c) => c.id === n.courseId)?.code ?? 'General' : ''))
+      .filter(Boolean);
+    return Array.from(new Set([...allFolders, ...allBayNames, ...courseBays])).sort((a, b) => a.localeCompare(b));
+  }, [allFolders, allBayNames, notes, courses]);
 
   const graph = useMemo(
     () =>
@@ -236,6 +249,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       graph.nodes.find((n) => n.label.toLowerCase().includes(q) || n.folderPath.toLowerCase().includes(q));
     if (hit) {
       setSelectedGraphId(hit.id);
+      autoRotateRef.current = false;
       const p = nodePosMapRef.current.get(hit.id);
       if (p) {
         const dir = p.length() > 1 ? p.clone().normalize() : new THREE.Vector3(0.4, 0.3, 1).normalize();
@@ -253,7 +267,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      setWebglFailed(false);
     } catch {
+      setWebglFailed(true);
       return;
     }
 
@@ -362,6 +378,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
     const hMat = addLines(graph.edges.filter((e) => e.kind === 'hierarchy'), edgeBaseHex, isDark ? 0.34 : 0.42);
     const wMat = addLines(graph.edges.filter((e) => e.kind === 'wikilink'), accentHex, 0.82);
+    const tMat = addLines(graph.edges.filter((e) => e.kind === 'tag'), isDark ? 0x6ea2a7 : 0x4a6b6e, isDark ? 0.42 : 0.38);
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2(-99, -99);
@@ -379,12 +396,12 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       const id = hits.length > 0 ? meshToId.get(hits[0].object) ?? null : null;
       renderer.domElement.style.cursor = id ? 'pointer' : 'grab';
       hoveredIdRef.current = id;
-      setHoveredGraphId(id);
     };
     const onDown = (ev: PointerEvent) => {
       downPt.x = ev.clientX;
       downPt.y = ev.clientY;
       cameraGoalRef.current = null;
+      autoRotateRef.current = false;
       controls.autoRotate = false;
     };
     const onUp = (ev: PointerEvent) => {
@@ -399,19 +416,25 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
 
+    let stageW = width;
+    let stageH = height;
     const onResize = () => {
-      const w = container.clientWidth || 800;
-      const h = container.clientHeight || 560;
-      camera.aspect = w / h;
+      stageW = container.clientWidth || 800;
+      stageH = container.clientHeight || 560;
+      camera.aspect = stageW / stageH;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(stageW, stageH);
     };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    ro?.observe(container);
     window.addEventListener('resize', onResize);
 
     const proj = new THREE.Vector3();
     let animId = 0;
     const tick = () => {
       animId = requestAnimationFrame(tick);
+      if (document.hidden) return;
+      controls.autoRotate = autoRotateRef.current;
       if (cameraGoalRef.current) {
         camera.position.lerp(cameraGoalRef.current.pos, 0.08);
         controls.target.lerp(cameraGoalRef.current.target, 0.09);
@@ -423,6 +446,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       const activeN = focusId ? neighborMap.get(focusId) : undefined;
       hMat.opacity = focusId ? 0.16 : isDark ? 0.34 : 0.42;
       wMat.opacity = focusId ? 0.55 : 0.82;
+      tMat.opacity = focusId ? 0.2 : isDark ? 0.42 : 0.38;
 
       for (const item of positioned) {
         const isF = item.node.id === focusId;
@@ -433,12 +457,17 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
       renderer.render(scene, camera);
 
-      const w = container.clientWidth || 800;
-      const h = container.clientHeight || 560;
       for (const item of positioned) {
         const el = labelRefs.current.get(item.node.id);
         if (!el) continue;
-        const show = showLabelsRef.current && (item.node.id === focusId || item.node.kind === 'root' || item.node.kind === 'folder' || !!activeN?.has(item.node.id));
+        const show = showLabelsRef.current && (
+          !focusId ||
+          item.node.id === focusId ||
+          item.node.kind === 'root' ||
+          item.node.kind === 'folder' ||
+          item.node.kind === 'note' ||
+          !!activeN?.has(item.node.id)
+        );
         if (!show) {
           el.style.opacity = '0';
           continue;
@@ -450,16 +479,17 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           el.style.opacity = '0';
           continue;
         }
-        const sx = (proj.x * 0.5 + 0.5) * w;
-        const sy = (-proj.y * 0.5 + 0.5) * h;
+        const sx = (proj.x * 0.5 + 0.5) * stageW;
+        const sy = (-proj.y * 0.5 + 0.5) * stageH;
         el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
-        el.style.opacity = item.node.id === focusId ? '1' : '0.84';
+        el.style.opacity = item.node.id === focusId ? '1' : item.node.kind === 'note' ? '0.78' : '0.88';
       }
     };
     tick();
 
     return () => {
       cancelAnimationFrame(animId);
+      ro?.disconnect();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerdown', onDown);
@@ -529,9 +559,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onChange={(e) => setFolderFilter(e.target.value)}
           >
             <option value="">All shelves</option>
-            {allFolders.map((fp) => (
+            {shelfOptions.map((fp) => (
               <option key={fp} value={fp}>
-                /{fp}
+                {fp}
               </option>
             ))}
           </select>
@@ -604,6 +634,15 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onItemsBuilt={handleLibraryItemsBuilt}
             resetSignal={resetSignal}
           />
+        ) : webglFailed ? (
+          <div className="mindmap-canvas" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
+            <div>
+              <div className="font-display" style={{ fontSize: 22, color: 'var(--ink)', marginBottom: 6 }}>
+                3D Graph unavailable on this device
+              </div>
+              <p style={{ fontSize: 13.5 }}>WebGL could not initialize. Open your Vault to browse notes normally.</p>
+            </div>
+          </div>
         ) : (
           <>
             <div ref={stageRef} className="mindmap-canvas" />
@@ -689,17 +728,17 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 14 }}>
               {selectedLibItem.noteId && (
                 <>
-                  <button type="button" className="btn btn-xs btn-primary" onClick={() => onOpenNote(selectedLibItem.noteId!, true)}>
-                    <IconEdit size={12} /> Edit volume
+                  <button type="button" className="btn btn-xs btn-primary" onClick={() => onPeekNote(selectedLibItem.noteId!)}>
+                    <IconNote size={12} /> Peek
                   </button>
-                  <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedLibItem.noteId!, false)}>
-                    <IconNote size={12} /> Read
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedLibItem.noteId!, true)}>
+                    <IconEdit size={12} /> Edit in Vault
                   </button>
                 </>
               )}
               {selectedLibItem.fileId && (
                 <button type="button" className="btn btn-xs btn-primary" onClick={onOpenFiles}>
-                  <IconFolder size={12} /> Open in Files
+                  <IconFolder size={12} /> Open in Attachments
                 </button>
               )}
             </div>
@@ -761,17 +800,17 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 14 }}>
               {selectedGraphNode.noteId && (
                 <>
-                  <button type="button" className="btn btn-xs btn-primary" onClick={() => onOpenNote(selectedGraphNode.noteId!, true)}>
-                    <IconEdit size={12} /> Edit
+                  <button type="button" className="btn btn-xs btn-primary" onClick={() => onPeekNote(selectedGraphNode.noteId!)}>
+                    <IconNote size={12} /> Peek
                   </button>
-                  <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedGraphNode.noteId!, false)}>
-                    <IconNote size={12} /> Read
+                  <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedGraphNode.noteId!, true)}>
+                    <IconEdit size={12} /> Edit
                   </button>
                 </>
               )}
               {selectedGraphNode.fileId && (
                 <button type="button" className="btn btn-xs btn-primary" onClick={onOpenFiles}>
-                  <IconFolder size={12} /> View in Files
+                  <IconFolder size={12} /> View in Attachments
                 </button>
               )}
             </div>
