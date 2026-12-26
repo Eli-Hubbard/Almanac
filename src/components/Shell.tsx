@@ -3,6 +3,7 @@ import { AgentId, CalendarEvent, ThemeMode, ViewId } from '../types';
 import { formatMin, getWeekKeys, nowMinutes, parseDateKey, todayKey, weekdayShort } from '../lib/date';
 import {
   IconBell,
+  IconBook,
   IconCalendar,
   IconDesk,
   IconFile,
@@ -32,6 +33,7 @@ interface ShellProps {
   events: CalendarEvent[];
   theme: ThemeMode;
   resolvedTheme: 'light' | 'dark';
+  focusMode?: boolean;
   onToggleTheme: () => void;
   onOpenAgent: (agent: AgentId) => void;
   onOpenPalette: () => void;
@@ -46,6 +48,7 @@ const NAV_ITEMS: Array<{ id: ViewId; idx: string; label: string }> = [
   { id: 'tasks', idx: '04', label: 'Tasks' },
   { id: 'notes', idx: '05', label: 'Notes' },
   { id: 'files', idx: '06', label: 'Files' },
+  { id: 'mindmap', idx: '07', label: 'Library' },
 ];
 
 export const Shell: React.FC<ShellProps> = ({
@@ -62,6 +65,7 @@ export const Shell: React.FC<ShellProps> = ({
   openFreeLabel,
   events,
   resolvedTheme,
+  focusMode = false,
   onToggleTheme,
   onOpenAgent,
   onOpenPalette,
@@ -92,8 +96,9 @@ export const Shell: React.FC<ShellProps> = ({
   const titleFor = (id: ViewId) => NAV_ITEMS.find((n) => n.id === id)?.label ?? 'Almanac';
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${focusMode ? 'is-focus' : ''}`}>
       {/* Desktop Left Editorial Index Rail */}
+      {!focusMode && (
       <aside className="rail" aria-label="Primary navigation">
         <div>
           <div className="rail-brand">
@@ -286,8 +291,10 @@ export const Shell: React.FC<ShellProps> = ({
           </div>
         </div>
       </aside>
+      )}
 
       {/* Mobile Top Bar */}
+      {!focusMode && (
       <header className="mobile-header">
         <button
           type="button"
@@ -336,11 +343,13 @@ export const Shell: React.FC<ShellProps> = ({
           </button>
         </div>
       </header>
+      )}
 
       {/* Main Content Stage */}
-      <main className="main-stage">{children}</main>
+      <main className={`main-stage ${focusMode ? 'is-focus' : ''}`}>{children}</main>
 
       {/* Mobile Bottom Navigation */}
+      {!focusMode && (
       <nav className="mobile-bottom" aria-label="Mobile navigation">
         <button
           type="button"
@@ -396,13 +405,14 @@ export const Shell: React.FC<ShellProps> = ({
         </button>
         <button
           type="button"
-          className={`mobile-nav-btn ${view === 'notes' || view === 'files' || moreOpen ? 'active' : ''}`}
+          className={`mobile-nav-btn ${view === 'notes' || view === 'files' || view === 'mindmap' || moreOpen ? 'active' : ''}`}
           onClick={() => setMoreOpen((v) => !v)}
         >
           <IconMore size={17} />
           <span>More</span>
         </button>
       </nav>
+      )}
 
       {/* Mobile More Sheet */}
       {moreOpen && (
@@ -448,9 +458,25 @@ export const Shell: React.FC<ShellProps> = ({
                 }}
               >
                 <IconFile size={16} />
-                <span style={{ flex: 1, fontWeight: 500 }}>Class Downloads</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Files</span>
                 <span className="font-mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                   {filesCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="ledger-row"
+                style={{ width: '100%', alignItems: 'center' }}
+                onClick={() => {
+                  onChangeView('mindmap');
+                  setMoreOpen(false);
+                }}
+              >
+                <IconBook size={16} />
+                <span style={{ flex: 1, fontWeight: 500 }}>3D Library</span>
+                <span className="font-mono" style={{ fontSize: 11, color: 'var(--accent-ink)' }}>
+                  3D
                 </span>
               </button>
 

@@ -76,7 +76,6 @@ export function findOpenGaps(
     }
   }
 
-  // Merge overlapping busy windows
   busy.sort((a, b) => a.startMin - b.startMin);
   const merged: Array<{ startMin: number; endMin: number }> = [];
   for (const b of busy) {
@@ -136,149 +135,354 @@ const DAY_NAMES: Array<{ regex: RegExp; day: number }> = [
   { regex: /\bsat(urday)?s?\b/i, day: 6 },
 ];
 
-function nextDateForDay(anchor: string, targetDay: number): string {
+const MONTHS: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+  apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+  aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10,
+  nov: 11, november: 11, dec: 12, december: 12,
+};
+
+function nextDateForDay(anchor: string, targetDay: number, forceNextWeek = false): string {
   const cur = dayOfWeekFromKey(anchor);
   let delta = targetDay - cur;
-  if (delta < 0) delta += 7;
+  if (delta < 0 || (forceNextWeek && delta === 0)) delta += 7;
+  if (forceNextWeek && delta < 7) delta += 0;
   return addDays(anchor, delta);
+}
+
+function formatYmd(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 function guessCategoryFromText(text: string): EventCategory {
   const t = text.toLowerCase();
   if (/exam|midterm|final|quiz|test/.test(t)) return 'exam';
-  if (/club|practice|track|soccer|basketball|robotics|band|choir|debate|rehearsal|volunteer|shift|meeting|gym/.test(t)) {
+  if (/club|practice|track|soccer|basketball|robotics|band|choir|debate|rehearsal|volunteer|shift|meeting|gym|workout|lift|run\b/.test(t)) {
     return 'extracurricular';
   }
-  if (/free time|rest|downtime|break|walk|movie|hang out|gaming|read for fun|nap|relax/.test(t)) return 'free';
-  if (/homework|study|essay|problem set|lab report|prep|review/.test(t)) return 'study';
-  if (/lecture|seminar|class|recitation|calc|bio|hist|lit|eng|cs\s?\d|chem|phys/.test(t)) return 'class';
+  if (/free time|rest|downtime|break|walk|movie|hang out|gaming|read for fun|nap|relax|coffee|lunch|dinner|breakfast/.test(t)) {
+    return 'free';
+  }
+  if (/homework|hw\b|study|essay|problem set|pset|lab report|prep|review|read\b|chapter|assignment|paper|project/.test(t)) {
+    return 'study';
+  }
+  if (/lecture|seminar|class|recitation|office hours/.test(t)) return 'class';
   return 'personal';
+}
+
+function parseDurationMinutes(raw: string): number | null {
+  const lower = raw.toLowerCase();
+  if (/\b(?:for\s+)?half\s+an?\s+hour\b/.test(lower)) return 30;
+  if (/\b(?:for\s+)?an?\s+hour\s+and\s+a?\s*half\b/.test(lower)) return 90;
+  if (/\b(?:for\s+)?a\s+couple\s+(?:of\s+)?hours?\b/.test(lower)) return 120;
+  if (/\b(?:for\s+)?an?\s+hour\b/.test(lower)) return 60;
+
+  const hrMin = lower.match(/\b(\d+)\s*(?:h|hr|hrs|hour|hours)\s*(\d+)\s*(?:m|min|mins|minute|minutes)\b/);
+  if (hrMin) return parseInt(hrMin[1], 10) * 60 + parseInt(hrMin[2], 10);
+
+  const single = lower.match(/\b(?:for\s+)?(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b/);
+  if (single) {
+    const val = parseFloat(single[1]);
+    return /^h/i.test(single[2]) ? Math.round(val * 60) : Math.round(val);
+  }
+  return null;
+}
+
+function smartMeridiem(hour: number, mer: string | undefined, text: string): number {
+  const h = hour;
+  if (mer === 'am') return (h % 12) * 60;
+  if (mer === 'pm') return ((h % 12) + 12) * 60;
+  if (h >= 13 && h <= 23) return h * 60;
+  if (h === 12) return /\b(midnight|12\s*am)\b/i.test(text) ? 0 : 12 * 60;
+  const wantsMorning = /\b(morning|early|breakfast|wake|sunrise)\b/i.test(text);
+  const wantsEvening = /\b(evening|tonight|night|dinner|pm|afternoon|late)\b/i.test(text);
+  if (wantsMorning) return h * 60;
+  if (wantsEvening) return (h + 12) * 60;
+  // Natural daytime heuristic: 1..6 defaults to PM, 7..11 defaults to AM
+  return h >= 1 && h <= 6 ? (h + 12) * 60 : h * 60;
+}
+
+function extractDates(raw: string, anchorDate: string): { dates: string[]; explicitDate: boolean } {
+  const lower = raw.toLowerCase();
+
+  // Explicit ISO date: 2026-12-28
+  const iso = raw.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  if (iso) return { dates: [iso[0]], explicitDate: true };
+
+  // Explicit MM/DD
+  const slash = raw.match(/\b(1[0-2]|0?[1-9])\/([12]?\d|3[01])(?:\/(\d{2,4}))?\b/);
+  if (slash) {
+    const baseYear = parseInt(anchorDate.slice(0, 4), 10);
+    const yr = slash[3] ? (slash[3].length === 2 ? 2000 + parseInt(slash[3], 10) : parseInt(slash[3], 10)) : baseYear;
+    const candidate = formatYmd(yr, parseInt(slash[1], 10), parseInt(slash[2], 10));
+    return { dates: [candidate], explicitDate: true };
+  }
+
+  // Explicit Month Day: "Jan 5", "January 5th"
+  const mRegex = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b/i;
+  const mHit = raw.match(mRegex);
+  if (mHit) {
+    const mo = MONTHS[mHit[1].toLowerCase()];
+    const da = parseInt(mHit[2], 10);
+    const baseYear = parseInt(anchorDate.slice(0, 4), 10);
+    let candidate = formatYmd(baseYear, mo, da);
+    if (diffDays(anchorDate, candidate) < -30) candidate = formatYmd(baseYear + 1, mo, da);
+    return { dates: [candidate], explicitDate: true };
+  }
+
+  // Relative days
+  if (/\b(today|tonight|this (?:morning|afternoon|evening))\b/i.test(lower)) {
+    return { dates: [anchorDate], explicitDate: true };
+  }
+  if (/\b(tomorrow|tmr|tmrw|tomorow)\b/i.test(lower)) {
+    return { dates: [addDays(anchorDate, 1)], explicitDate: true };
+  }
+  if (/\bin\s+(\d+)\s+days?\b/i.test(lower)) {
+    const n = parseInt(lower.match(/\bin\s+(\d+)\s+days?\b/i)![1], 10);
+    return { dates: [addDays(anchorDate, n)], explicitDate: true };
+  }
+
+  // Multi-day shorthand: mwf, tth, weekdays, weekend, daily
+  const matchedDays: number[] = [];
+  if (/\bmwf\b/i.test(lower)) matchedDays.push(1, 3, 5);
+  else if (/\bt\/?th\b|\btth\b/i.test(lower)) matchedDays.push(2, 4);
+  else if (/\bweekdays?\b|\bmon(?:day)?s?\s*(?:-|–|through|to)\s*fri(?:day)?s?\b/i.test(lower)) matchedDays.push(1, 2, 3, 4, 5);
+  else if (/\bweekends?\b/i.test(lower)) matchedDays.push(6, 0);
+  else if (/\b(every\s*day|daily)\b/i.test(lower)) matchedDays.push(0, 1, 2, 3, 4, 5, 6);
+  else {
+    for (const d of DAY_NAMES) {
+      if (d.regex.test(raw)) matchedDays.push(d.day);
+    }
+  }
+
+  if (matchedDays.length > 0) {
+    const forceNext = /\bnext\s+(?:sun|mon|tue|wed|thu|fri|sat)/i.test(lower);
+    const unique = [...new Set(matchedDays)].sort();
+    return {
+      dates: unique.map((wd) => nextDateForDay(anchorDate, wd, forceNext)),
+      explicitDate: true,
+    };
+  }
+
+  return { dates: [anchorDate], explicitDate: false };
+}
+
+function extractTimeWindow(
+  raw: string,
+  prefs?: SchedulePreferences
+): { startMin: number; endMin: number; explicitTime: boolean; partOfDay?: 'morning' | 'afternoon' | 'evening' | 'tonight' } | null {
+  const lower = raw.toLowerCase();
+
+  // Named range or single: "noon to 1:30", "11-1pm", "2:30 to 4", "14:00-15:30", "4-5:30pm"
+  const norm = raw
+    .replace(/\bnoon\b|\bmidday\b/gi, '12:00pm')
+    .replace(/\bmidnight\b/gi, '12:00am');
+
+  const rangeMatch = norm.match(
+    /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to|until|til)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i
+  );
+  if (rangeMatch && (rangeMatch[3] || rangeMatch[6] || rangeMatch[2] || rangeMatch[5] || /\b(from|between)\b/i.test(norm))) {
+    const sH = parseInt(rangeMatch[1], 10);
+    const sM = rangeMatch[2] ? parseInt(rangeMatch[2], 10) : 0;
+    const eH = parseInt(rangeMatch[4], 10);
+    const eM = rangeMatch[5] ? parseInt(rangeMatch[5], 10) : 0;
+    if (sH <= 23 && eH <= 23 && sM <= 59 && eM <= 59) {
+      const eMer = rangeMatch[6]?.toLowerCase();
+      const sMer = rangeMatch[3]?.toLowerCase() ?? eMer;
+      let startMin = smartMeridiem(sH, sMer, norm) + sM;
+      let endMin = smartMeridiem(eH, eMer ?? sMer, norm) + eM;
+      if (endMin <= startMin && !rangeMatch[3] && sMer === 'pm' && sH >= 7 && sH <= 11) {
+        startMin = sH * 60 + sM;
+      }
+      if (endMin <= startMin && sH < 12 && eH <= 12 && !rangeMatch[6]) {
+        endMin += 12 * 60;
+      }
+      if (endMin > startMin && endMin <= 1440) {
+        return { startMin, endMin, explicitTime: true };
+      }
+    }
+  }
+
+  // Single explicit time with am/pm OR preceded by "at" / "around" / "@"
+  const singleMer = norm.match(/\b(?:at|around|@|by|from)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+  const singleAt = !singleMer ? norm.match(/\b(?:at|around|@)\s*(\d{1,2})(?::(\d{2}))?\b/i) : null;
+  const single24 = !singleMer && !singleAt ? norm.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/) : null;
+  const hit = singleMer ?? singleAt ?? single24;
+
+  if (hit) {
+    const h = parseInt(hit[1], 10);
+    const m = hit[2] ? parseInt(hit[2], 10) : 0;
+    const mer = singleMer ? hit[3].toLowerCase() : undefined;
+    if (h <= 23 && m <= 59) {
+      const startMin = smartMeridiem(h, mer, norm) + m;
+      const dur = parseDurationMinutes(raw) ?? 60;
+      return { startMin, endMin: Math.min(1440, startMin + Math.max(15, dur)), explicitTime: true };
+    }
+  }
+
+  // Contextual meal / part-of-day anchors
+  const dur = parseDurationMinutes(raw) ?? 60;
+  if (/\bafter\s+lunch\b/.test(lower) && prefs) {
+    return { startMin: prefs.lunchEndMin, endMin: Math.min(1440, prefs.lunchEndMin + dur), explicitTime: true };
+  }
+  if (/\bafter\s+dinner\b/.test(lower) && prefs) {
+    return { startMin: prefs.dinnerEndMin, endMin: Math.min(1440, prefs.dinnerEndMin + dur), explicitTime: true };
+  }
+  if (/\b(?:for\s+)?lunch\b/.test(lower) && prefs) {
+    return { startMin: prefs.lunchStartMin, endMin: prefs.lunchEndMin, explicitTime: true };
+  }
+  if (/\b(?:for\s+)?dinner\b/.test(lower) && prefs) {
+    return { startMin: prefs.dinnerStartMin, endMin: prefs.dinnerEndMin, explicitTime: true };
+  }
+  if (/\bmorning\b/.test(lower)) return { startMin: 540, endMin: Math.min(1440, 540 + dur), explicitTime: false, partOfDay: 'morning' };
+  if (/\bafternoon\b/.test(lower)) return { startMin: 840, endMin: Math.min(1440, 840 + dur), explicitTime: false, partOfDay: 'afternoon' };
+  if (/\btonight\b/.test(lower)) return { startMin: 1140, endMin: Math.min(1440, 1140 + dur), explicitTime: false, partOfDay: 'tonight' };
+  if (/\bevening\b/.test(lower)) return { startMin: 1080, endMin: Math.min(1440, 1080 + dur), explicitTime: false, partOfDay: 'evening' };
+
+  return null;
+}
+
+function cleanEventTitle(raw: string): { title: string; location?: string } {
+  const locMatch = raw.match(/\b(?:in|at)\s+([A-Z][A-Za-z0-9]*(?:\s+[A-Za-z0-9-]+){0,3})(?=\s|$|,|\.)/);
+  const location =
+    locMatch &&
+    !/^\d/.test(locMatch[1]) &&
+    !/^(am|pm|noon|midnight|today|tomorrow|tmr|tmrw|tonight|morning|afternoon|evening|mon|tue|wed|thu|fri|sat|sun)/i.test(locMatch[1])
+      ? locMatch[1].trim()
+      : undefined;
+
+  let title = raw
+    .replace(/^(?:can you|could you|please|hey|yo|timekeeper[,:]?)?\s*/i, '')
+    .replace(/^(?:add|schedule|put|block(?:\s+off|\s+out)?|create|book|set up|log|remind me to|make time for|pencil in|fit in|i need to|i have)\s+/i, '')
+    .replace(/\b(?:on|to)\s+my\s+(?:calendar|schedule)\b/gi, '')
+    .replace(/\b(?:for\s+)?(?:half\s+an?\s+hour|an?\s+hour\s+and\s+a?\s*half|a\s+couple\s+(?:of\s+)?hours?|an?\s+hour)\b/gi, '')
+    .replace(/\b(?:for\s+)?\d+(?:\.\d+)?\s*(?:h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b/gi, '')
+    .replace(/\b(?:from|between|around|at|@|by)\s+(?:noon|midday|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s*(?:-|–|—|to|until|til)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\b/gi, '')
+    .replace(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*(?:-|–|—|to|until|til)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, '')
+    .replace(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, '')
+    .replace(/\b(?:noon|midday|midnight)\b/gi, '')
+    .replace(/\b(20\d{2}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/g, '')
+    .replace(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?\b/gi, '')
+    .replace(/\b(this|next|every|on|for|before|after)\s+(today|tonight|tomorrow|tmr|tmrw|morning|afternoon|evening|lunch|dinner|week|weekend|weekday|mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b/gi, ' ')
+    .replace(/\b(today|tonight|tomorrow|tmr|tmrw|weekdays?|weekends?|daily|mwf|tth|t\/th|morning|afternoon|evening|every|and|on|for)\b/gi, ' ')
+    .replace(/\b(mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b/gi, ' ')
+    .replace(location ? new RegExp(`\\b(at|in)\\s+${location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') : /$^/, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[,.\-–:;\s]+|[,.\-–:;\s]+$/g, '')
+    .trim();
+
+  if (!title) title = 'Scheduled Block';
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+  return { title, location };
+}
+
+function findBestGapForPartOfDay(
+  events: CalendarEvent[],
+  dateKey: string,
+  prefs: SchedulePreferences,
+  durMin: number,
+  part?: 'morning' | 'afternoon' | 'evening' | 'tonight'
+): TimeGap | null {
+  const gaps = findOpenGaps(events, dateKey, prefs, {
+    respectCurrentTime: dateKey === todayKey(),
+    minGapMin: Math.min(30, durMin),
+  });
+  if (gaps.length === 0) return null;
+
+  const fits = gaps.filter((g) => g.durationMin >= durMin);
+  const pool = fits.length > 0 ? fits : gaps;
+
+  if (part === 'morning') return pool.find((g) => g.startMin < 720) ?? pool[0];
+  if (part === 'afternoon') return pool.find((g) => g.endMin > 720 && g.startMin < 1020) ?? pool[0];
+  if (part === 'evening' || part === 'tonight') return [...pool].reverse().find((g) => g.endMin >= 1020) ?? pool[pool.length - 1];
+  return pool[0];
 }
 
 export function parseNaturalEvent(
   input: string,
   courses: Course[],
   events: CalendarEvent[],
-  anchorDate = todayKey()
+  anchorDate = todayKey(),
+  prefs?: SchedulePreferences,
+  tasks: TaskItem[] = []
 ): ProposedBlock[] {
   const raw = input.trim();
   if (!raw) return [];
 
-  // Extract time range: "4:00 to 5:30 pm", "4-5:30pm", "16:00-17:30", or single "at 7pm for 90m"
-  let startMin: number | null = null;
-  let endMin: number | null = null;
+  const { dates, explicitDate } = extractDates(raw, anchorDate);
+  const timeWin = extractTimeWindow(raw, prefs);
+  const hasSchedulingVerb = /\b(add|schedule|put|block|book|create|set up|log|remind|pencil|fit|do|need to|have)\b/i.test(raw);
 
-  const rangeMatch = raw.match(
-    /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i
-  );
-  if (rangeMatch) {
-    const sH = parseInt(rangeMatch[1], 10);
-    const sM = rangeMatch[2] ? parseInt(rangeMatch[2], 10) : 0;
-    const eH = parseInt(rangeMatch[4], 10);
-    const eM = rangeMatch[5] ? parseInt(rangeMatch[5], 10) : 0;
-    const eMer = rangeMatch[6].toLowerCase();
-    const sMer = (rangeMatch[3] || eMer).toLowerCase();
-    const toM = (h: number, m: number, mer: string) => (h % 12) * 60 + (mer === 'pm' ? 720 : 0) + m;
-    startMin = toM(sH, sM, sMer);
-    endMin = toM(eH, eM, eMer);
-    // handle e.g. "11 to 1pm" -> 11am to 1pm
-    if (endMin <= startMin && !rangeMatch[3] && sMer === 'pm') {
-      startMin = toM(sH, sM, 'am');
-    }
-  } else {
-    const single = raw.match(/\b(?:at|from)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
-    if (single) {
-      let hh = parseInt(single[1], 10) % 12;
-      const mm = single[2] ? parseInt(single[2], 10) : 0;
-      if (single[3].toLowerCase() === 'pm') hh += 12;
-      startMin = hh * 60 + mm;
-      const durMinMatch = raw.match(/\bfor\s+(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins)\b/i);
-      let dur = 60;
-      if (durMinMatch) {
-        const val = parseFloat(durMinMatch[1]);
-        dur = /^h/i.test(durMinMatch[2]) ? Math.round(val * 60) : Math.round(val);
-      }
-      endMin = Math.min(1440, startMin + dur);
-    }
-  }
+  // If neither time nor scheduling verb nor explicit date, don't force-parse a question
+  if (!timeWin && !hasSchedulingVerb) return [];
+  if (!timeWin && !explicitDate && /\?$/.test(raw)) return [];
 
-  if (startMin === null || endMin === null || endMin <= startMin) {
-    return [];
-  }
+  const { title: rawTitle, location } = cleanEventTitle(raw);
 
-  // Extract location ("at Eng Hall 104", "in Room 208")
-  const locMatch = raw.match(/\b(?:at|in)\s+([A-Z][A-Za-z0-9]*(?:\s+[A-Za-z0-9-]+){0,3})(?=\s|$|,|\.)/);
-  const location =
-    locMatch && !/^\d/.test(locMatch[1]) && !/^(am|pm|today|tomorrow|tonight|mon|tue|wed|thu|fri|sat|sun)/i.test(locMatch[1])
-      ? locMatch[1].trim()
-      : undefined;
+  // Match an existing pending task if the user says e.g. "schedule my problem set tomorrow"
+  const lowerTitle = rawTitle.toLowerCase();
+  const matchedTask = tasks.find((t) => {
+    if (t.status === 'done') return false;
+    const tl = t.title.toLowerCase();
+    return (lowerTitle.length >= 4 && tl.includes(lowerTitle)) || tl.split(/\s+/).filter((w) => w.length >= 4 && lowerTitle.includes(w)).length >= 2;
+  });
 
-  // Determine target date(s)
-  const matchedDays: number[] = [];
-  if (/\bmon(?:day)?s?\s*(?:-|–|through|to)\s*fri(?:day)?s?\b/i.test(raw) || /\bweekdays?\b/i.test(raw)) {
-    matchedDays.push(1, 2, 3, 4, 5);
-  } else if (/\bmon(?:day)?s?\s*(?:-|–|through|to)\s*thu(?:r|rs|rsday)?s?\b/i.test(raw)) {
-    matchedDays.push(1, 2, 3, 4);
-  } else {
-    for (const d of DAY_NAMES) {
-      if (d.regex.test(raw)) matchedDays.push(d.day);
-    }
-  }
-
-  const dates: string[] = [];
-  if (/\btoday\b|\btonight\b/i.test(raw)) {
-    dates.push(anchorDate);
-  } else if (/\btomorrow\b/i.test(raw)) {
-    dates.push(addDays(anchorDate, 1));
-  } else if (matchedDays.length > 0) {
-    const unique = [...new Set(matchedDays)].sort();
-    for (const wd of unique) {
-      dates.push(nextDateForDay(anchorDate, wd));
-    }
-  } else {
-    dates.push(anchorDate);
-  }
-
-  // Build clean title
-  let title = raw
-    .replace(/^(add|schedule|put|block|create|book|set up|log)\s+/i, '')
-    .replace(/\b(on|every|for|from|at|in)\s+(\d{1,2}(?::\d{2})?\s*(am|pm)?.*$)/i, '')
-    .replace(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/gi, '')
-    .replace(/\b(today|tonight|tomorrow|weekdays?|every|and)\b/gi, ' ')
-    .replace(/\b(mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b/gi, ' ')
-    .replace(/\bfor\s+\d+(?:\.\d+)?\s*(h|hr|hrs|hour|hours|m|min|mins)\b/gi, ' ')
-    .replace(location ? new RegExp(`\\b(at|in)\\s+${location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i') : /$^/, '')
-    .replace(/\s+/g, ' ')
-    .replace(/^[,.\-–\s]+|[,.\-–\s]+$/g, '')
-    .trim();
-
-  if (!title) title = 'Scheduled Block';
-  title = title.charAt(0).toUpperCase() + title.slice(1);
+  const title = rawTitle === 'Scheduled Block' && matchedTask ? matchedTask.title : rawTitle;
+  const duration = parseDurationMinutes(raw) ?? matchedTask?.estMinutes ?? 60;
 
   const course = courses.find((c) => {
     const code = c.code.toLowerCase();
     const dept = code.split(' ')[0];
     return raw.toLowerCase().includes(code) || new RegExp(`\\b${dept}\\b`, 'i').test(raw);
-  });
+  }) ?? (matchedTask?.courseId ? courses.find((c) => c.id === matchedTask.courseId) : undefined);
 
   const category = guessCategoryFromText(raw);
 
   return dates.map((d) => {
-    const conflicts = findConflicts(events, { date: d, startMin: startMin!, endMin: endMin! });
-    const reason =
-      conflicts.length > 0
-        ? `Overlaps with "${conflicts[0].title}" (${formatMin(conflicts[0].startMin)}–${formatMin(conflicts[0].endMin)}).`
-        : `${weekdayShort(dayOfWeekFromKey(d))} slot is clear.`;
+    let startMin: number;
+    let endMin: number;
+    let reason: string;
+
+    if (timeWin && timeWin.explicitTime) {
+      startMin = timeWin.startMin;
+      endMin = timeWin.endMin;
+      const conflicts = findConflicts(events, { date: d, startMin, endMin });
+      reason =
+        conflicts.length > 0
+          ? `Overlaps with "${conflicts[0].title}" (${formatMin(conflicts[0].startMin)}–${formatMin(conflicts[0].endMin)}).`
+          : `${weekdayShort(dayOfWeekFromKey(d))} slot is clear.`;
+    } else if (prefs) {
+      const gap = findBestGapForPartOfDay(events, d, prefs, duration, timeWin?.partOfDay);
+      if (gap) {
+        startMin = timeWin?.partOfDay === 'tonight' && gap.endMin - duration >= Math.max(gap.startMin, 1080)
+          ? gap.endMin - duration
+          : gap.startMin;
+        endMin = Math.min(gap.endMin, startMin + Math.min(duration, gap.durationMin));
+        reason = timeWin?.partOfDay
+          ? `Best open ${timeWin.partOfDay} slot on ${formatDateShort(d)}.`
+          : `No time specified — placed in first open ${formatDuration(endMin - startMin)} gap.`;
+      } else {
+        startMin = timeWin?.startMin ?? 960;
+        endMin = Math.min(1440, startMin + duration);
+        reason = `No open gap found — defaulted to ${formatMin(startMin)}.`;
+      }
+    } else {
+      startMin = timeWin?.startMin ?? 960;
+      endMin = Math.min(1440, startMin + duration);
+      reason = `Suggested ${formatMin(startMin)}–${formatMin(endMin)} slot.`;
+    }
+
     return {
       id: uid('prop'),
       title,
       date: d,
-      startMin: startMin!,
-      endMin: endMin!,
+      startMin,
+      endMin,
       category,
       courseId: course?.id,
       location,
       reason,
+      taskId: matchedTask?.id,
     };
   });
 }
@@ -309,7 +513,6 @@ export function planStudyAndFreeTime(
   const freeTarget = options?.reserveFreeMin ?? effectivePrefs.dailyFreeTargetMin;
   const maxBlocks = options?.maxStudyBlocks ?? 4;
 
-  // Optionally place explicit visible lunch/dinner markers when the user chose meal times
   if (options?.includeMealBlocks) {
     if (options.lunchWindow && options.lunchWindow.endMin > options.lunchWindow.startMin) {
       const lunchBlock: ProposedBlock = {
@@ -353,13 +556,11 @@ export function planStudyAndFreeTime(
     }
   }
 
-  // Candidate open gaps
   const gaps = findOpenGaps(tempEvents, targetDate, effectivePrefs, {
     respectCurrentTime: targetDate === todayKey(),
     minGapMin: 30,
   });
 
-  // 1) Reserve evening free time first if requested/configured and gap exists after 6:30 PM
   if (freeTarget > 0) {
     const eveningGap = [...gaps]
       .reverse()
@@ -389,7 +590,6 @@ export function planStudyAndFreeTime(
     }
   }
 
-  // 2) Rank pending tasks by urgency: overdue > due today/soon > high priority > course match
   const candidates = tasks
     .filter((t) => t.status !== 'done')
     .map((t) => {
@@ -490,11 +690,11 @@ export function answerCalendarQuery(
   anchorDate = todayKey()
 ): { text: string; proposedBlocks?: ProposedBlock[] } {
   const q = input.toLowerCase();
-  const isTomorrow = /\btomorrow\b/.test(q);
-  const targetDate = isTomorrow ? addDays(anchorDate, 1) : anchorDate;
+  const { dates } = extractDates(input, anchorDate);
+  const targetDate = dates[0] ?? anchorDate;
 
-  // 1) Check if asking about open/free slots
-  if (/(where|when|how much).*(free|open|time|gap)|free time tomorrow|open today/i.test(q) && !/protect|reserve|schedule|plan|fit|add/i.test(q)) {
+  // 1) Open/free gap questions
+  if (/(where|when|how much).*(free|open|time|gap)|what.*free|open today|free tomorrow/i.test(q) && !/add|put|block|book|protect|reserve|plan|fit|schedule/i.test(q)) {
     const gaps = findOpenGaps(state.events, targetDate, state.schedulePrefs, {
       respectCurrentTime: targetDate === todayKey(),
       minGapMin: 25,
@@ -513,24 +713,14 @@ export function answerCalendarQuery(
     };
   }
 
-  // 2) Check if user wants to schedule / add a specific event with time
-  const parsedEvents = parseNaturalEvent(input, state.courses, state.events, anchorDate);
-  if (parsedEvents.length > 0) {
-    const lines = parsedEvents.map(
-      (b) => `• ${formatDateShort(b.date)} · ${formatMin(b.startMin)}–${formatMin(b.endMin)} — ${b.title}${b.location ? ` (${b.location})` : ''}\n  ${b.reason}`
-    );
-    return {
-      text: `Ready to add ${parsedEvents.length} block${parsedEvents.length === 1 ? '' : 's'} to your calendar:\n\n${lines.join('\n')}`,
-      proposedBlocks: parsedEvents,
-    };
-  }
-
-  // 3) Check if user wants to plan homework + free time
-  if (/plan|fit|homework|study|rebalance|schedule my|work out time|free time|protect|downtime|evening/i.test(q)) {
+  // 2) Day-planning request ("plan my day", "fit my homework", "protect 2 hours free tonight")
+  const wantsFullPlan = /\b(plan\s+(my\s+)?(day|today|tomorrow|week|homework|evening)|rebalance|fit\s+all|protect\s+\d|reserve\s+\d)\b/i.test(q);
+  if (wantsFullPlan) {
     const hourMatch = q.match(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours)/);
-    const freeMin = hourMatch && /free|rest|downtime|break/i.test(q)
-      ? Math.round(parseFloat(hourMatch[1]) * 60)
-      : state.schedulePrefs.dailyFreeTargetMin;
+    const freeMin =
+      hourMatch && /free|rest|downtime|break/i.test(q)
+        ? Math.round(parseFloat(hourMatch[1]) * 60)
+        : state.schedulePrefs.dailyFreeTargetMin;
 
     const courseMatch = state.courses.find((c) => {
       const dept = c.code.toLowerCase().split(' ')[0];
@@ -557,8 +747,20 @@ export function answerCalendarQuery(
       (p) => `• ${formatMin(p.startMin)}–${formatMin(p.endMin)} — ${p.title}${p.category === 'free' ? ' [PROTECTED]' : ''}\n  ${p.reason}`
     );
     return {
-      text: `Before locking this in, when would you like lunch and dinner on ${formatDateShort(targetDate)}? (Using saved defaults: lunch ${lunchLbl}, dinner ${dinnerLbl}.)\n\nDraft plan:\n\n${summaryLines.join('\n')}`,
+      text: `Draft plan for ${formatDateShort(targetDate)} (lunch ${lunchLbl}, dinner ${dinnerLbl}):\n\n${summaryLines.join('\n')}`,
       proposedBlocks: proposals,
+    };
+  }
+
+  // 3) Natural-language event / task scheduling (handles missing time or missing am/pm gracefully!)
+  const parsedEvents = parseNaturalEvent(input, state.courses, state.events, anchorDate, state.schedulePrefs, state.tasks);
+  if (parsedEvents.length > 0) {
+    const lines = parsedEvents.map(
+      (b) => `• ${formatDateShort(b.date)} · ${formatMin(b.startMin)}–${formatMin(b.endMin)} — ${b.title}${b.location ? ` (${b.location})` : ''}\n  ${b.reason}`
+    );
+    return {
+      text: `Ready to add ${parsedEvents.length} block${parsedEvents.length === 1 ? '' : 's'} to your calendar:\n\n${lines.join('\n')}`,
+      proposedBlocks: parsedEvents,
     };
   }
 
@@ -566,6 +768,89 @@ export function answerCalendarQuery(
   const todays = eventsOnDate(state.events, targetDate);
   const open = totalOpenMinutes(state.events, targetDate, state.schedulePrefs, targetDate === todayKey());
   return {
-    text: `${formatDateShort(targetDate)} has ${todays.length} scheduled item${todays.length === 1 ? '' : 's'} and about ${formatDuration(open)} open.\n\nTry saying:\n• "Add robotics club Tue and Thu 4:00 to 5:30 PM at Eng Hall 104"\n• "Plan my homework today and protect 2 hours free tonight"\n• "Where am I free tomorrow?"`,
+    text: `${formatDateShort(targetDate)} has ${todays.length} scheduled item${todays.length === 1 ? '' : 's'} and about ${formatDuration(open)} open.\n\nTry anything natural, like:\n• "gym tomorrow at 5"\n• "add calc study for 2 hours tonight"\n• "dentist jan 5 at 2:30"\n• "plan my day"`,
   };
+}
+
+// Structured Gemini calendar scheduling when an API key is configured
+export async function optionalGeminiCalendarAction(
+  apiKey: string,
+  model: string,
+  userPrompt: string,
+  state: AlmanacState,
+  anchorDate = todayKey()
+): Promise<{ text: string; proposedBlocks?: ProposedBlock[] } | null> {
+  if (!apiKey?.trim()) return null;
+  const upcoming = state.events
+    .filter((e) => diffDays(anchorDate, e.date) >= 0 && diffDays(anchorDate, e.date) <= 7)
+    .slice(0, 30)
+    .map((e) => `${e.date} ${formatMin(e.startMin)}-${formatMin(e.endMin)} ${e.title}`)
+    .join('\n');
+  const openTasks = state.tasks
+    .filter((t) => t.status !== 'done')
+    .slice(0, 12)
+    .map((t) => `${t.title} (${t.estMinutes}m, due ${t.dueDate ?? 'none'})`)
+    .join('\n');
+
+  const systemPrompt = `You are Timekeeper, a calm student scheduling assistant. Today is ${anchorDate} (${weekdayShort(dayOfWeekFromKey(anchorDate))}).
+Return ONLY valid JSON with shape:
+{"reply":"concise message","blocks":[{"title":"string","date":"YYYY-MM-DD","startMin":540,"endMin":600,"category":"class|extracurricular|study|free|exam|personal","location":"","reason":"short reason"}]}
+Use minutes from midnight for startMin/endMin (e.g. 9:00 AM = 540, 2:30 PM = 870). If the user is only asking a question, return "blocks": [].`;
+
+  const prompt = `Upcoming events:\n${upcoming || '(none)'}\n\nOpen tasks:\n${openTasks || '(none)'}\n\nUser request: ${userPrompt}`;
+
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model || 'gemini-2.0-flash'
+    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 700,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (typeof rawText !== 'string' || !rawText.trim()) return null;
+    const parsed = JSON.parse(rawText) as {
+      reply?: string;
+      blocks?: Array<{
+        title?: string;
+        date?: string;
+        startMin?: number;
+        endMin?: number;
+        category?: EventCategory;
+        location?: string;
+        reason?: string;
+      }>;
+    };
+    const blocks: ProposedBlock[] = (parsed.blocks ?? [])
+      .filter((b) => b.title && b.date && typeof b.startMin === 'number' && typeof b.endMin === 'number' && b.endMin > b.startMin)
+      .map((b) => ({
+        id: uid('prop'),
+        title: b.title!,
+        date: b.date!,
+        startMin: Math.max(0, Math.min(1410, Math.round(b.startMin!))),
+        endMin: Math.max(15, Math.min(1440, Math.round(b.endMin!))),
+        category: (['class', 'extracurricular', 'study', 'free', 'exam', 'personal'] as EventCategory[]).includes(b.category!)
+          ? b.category!
+          : 'personal',
+        location: b.location || undefined,
+        reason: b.reason || 'Suggested by Timekeeper.',
+      }));
+    return {
+      text: parsed.reply?.trim() || (blocks.length > 0 ? `Ready to add ${blocks.length} block(s):` : 'Done.'),
+      proposedBlocks: blocks.length > 0 ? blocks : undefined,
+    };
+  } catch {
+    return null;
+  }
 }

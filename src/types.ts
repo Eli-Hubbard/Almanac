@@ -1,4 +1,4 @@
-export type ViewId = 'desk' | 'calendar' | 'inbox' | 'tasks' | 'notes' | 'files';
+export type ViewId = 'desk' | 'calendar' | 'inbox' | 'tasks' | 'notes' | 'files' | 'mindmap';
 
 export type AgentId = 'inbox' | 'calendar' | 'course';
 
@@ -115,6 +115,8 @@ export interface NoteItem {
   id: string;
   title: string;
   courseId?: string;
+  folderPath?: string; // nested Obsidian-style folder, e.g. "School/MATH 4065" ("" = root)
+  vaultPath?: string; // full relative path inside local vault, e.g. "School/MATH 4065/Notes.md"
   content: string;
   updatedAt: string;
   pinned?: boolean;
@@ -128,14 +130,30 @@ export interface ClassFile {
   id: string;
   name: string;
   courseId?: string;
+  folderPath?: string; // nested Obsidian-style folder ("" = root)
+  vaultPath?: string; // full relative path inside local vault
   kind: FileKind;
   mimeType: string;
   sizeBytes: number;
   uploadedAt: string;
   note?: string;
   pinned?: boolean;
-  hasBlob: boolean; // stored in IndexedDB under file id
+  hasBlob: boolean; // stored in IndexedDB under file id (or read on demand from local vault handle)
   generatedContent?: string; // fallback text for pre-seeded sample downloads
+}
+
+export type VaultMode = 'browser' | 'disk' | 'imported';
+
+export interface LocalVaultInfo {
+  supported: boolean;
+  connected: boolean;
+  mode: VaultMode;
+  name: string;
+  needsPermission: boolean;
+  lastSyncedAt?: string;
+  noteCount: number;
+  fileCount: number;
+  folderCount: number;
 }
 
 export interface SchedulePreferences {
@@ -152,6 +170,8 @@ export interface SchedulePreferences {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+export type ThemePackId = 'almanac' | 'oxford' | 'botanical' | 'plum' | 'amber' | 'mono';
+
 export interface AgentSettings {
   notificationsEnabled: boolean;
   aiApiKey: string; // Optional Gemini API key stored only in localStorage
@@ -160,6 +180,7 @@ export interface AgentSettings {
   termLabel: string;
   sprintLabel: string;
   theme?: ThemeMode;
+  themePack?: ThemePackId;
 }
 
 export interface ProposedBlock {
@@ -205,6 +226,7 @@ export interface AlmanacState {
   tasks: TaskItem[];
   notes: NoteItem[];
   files: ClassFile[];
+  vaultFolders?: string[];
   schedulePrefs: SchedulePreferences;
   agentSettings: AgentSettings;
   agentMessages: AgentMessage[];

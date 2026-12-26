@@ -34,9 +34,10 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
   },
   calendar: {
     label: 'Timekeeper',
-    desc: 'Schedules clubs & events, protects meals and quiet free time.',
+    desc: 'Schedules clubs, study blocks & events naturally — no strict wording required.',
     prompts: [
-      'Add debate club Wed 5:30 to 7:00 PM at Halloran 202',
+      'gym tomorrow at 5',
+      'calc review tonight for 90 min',
       'Where am I free tomorrow?',
     ],
   },
@@ -69,9 +70,15 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
 
   const thread = messages.filter((m) => m.agent === activeAgent);
 
+  const lastMsgId = thread[thread.length - 1]?.id;
+
   useEffect(() => {
-    if (open) endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [open, thread.length, activeAgent]);
+    if (!open) return;
+    const t = window.setTimeout(() => {
+      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [open, lastMsgId, activeAgent, busy]);
 
   if (!open) return null;
 

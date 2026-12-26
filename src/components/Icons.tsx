@@ -215,3 +215,90 @@ export const IconCheckAnimated = ({ size = 12 }: { size?: number }) => (
     <path d="M4.5 12.5l5 5 10-10" />
   </svg>
 );
+
+export const IconFolder = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M3 6h6l2 2h10v11H3z" />
+  </svg>
+);
+
+export const IconFolderOpen = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M3 6h6l2 2h10v3H6l-3 8V6z" />
+    <path d="M3 19l3-8h15l-3 8H3z" />
+  </svg>
+);
+
+export const IconFolderPlus = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M3 6h6l2 2h10v11H3z" />
+    <path d="M12 11v5M9.5 13.5h5" />
+  </svg>
+);
+
+export const IconGraph = ({ size = 15, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <circle cx="12" cy="5.5" r="2.2" />
+    <circle cx="5.5" cy="17.5" r="2.2" />
+    <circle cx="18.5" cy="17.5" r="2.2" />
+    <path d="M10.8 7.5L6.8 15.5M13.2 7.5l4 8M7.7 17.5h8.6" />
+  </svg>
+);
+
+export const IconBoard = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="3" y="4" width="5" height="16" />
+    <rect x="9.5" y="4" width="5" height="11" />
+    <rect x="16" y="4" width="5" height="14" />
+  </svg>
+);
+
+export const IconRefresh = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M20 11a8 8 0 10-2.3 5.7" />
+    <path d="M20 5v6h-6" />
+  </svg>
+);
+
+export const IconHardDrive = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M4 13l2.5-7h11L20 13" />
+    <rect x="4" y="13" width="16" height="6" />
+    <path d="M8 16h.01M11 16h.01" />
+  </svg>
+);
+
+export const IconEdit = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5l4 4L8 20H4v-4L16.5 3.5z" />
+  </svg>
+);
+
+export const IconDots = ({ size = 15, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconSidebar = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="3" y="4" width="18" height="16" />
+    <path d="M9 4v16" />
+  </svg>
+);
+
+export const IconMinimize = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M4 14h5v5M20 10h-5V5M15 9l5-5M9 15l-5 5" />
+  </svg>
+);
+
+export const IconBook = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M4 19.5A2.5 2.5 0 016.5 17H20" />
+    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z" />
+  </svg>
+);

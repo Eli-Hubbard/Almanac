@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import katex from 'katex';
+import { extractFrontmatter } from '../lib/vaultTree';
 
 interface MarkdownNoteProps {
   content: string;
   onToggleCheckbox: (lineIndex: number) => void;
+  onOpenWikilink?: (target: string) => void;
 }
 
 function renderLatex(tex: string, displayMode: boolean): string {
@@ -46,8 +48,12 @@ const MathBlock: React.FC<{ tex: string }> = ({ tex }) => {
   );
 };
 
-// Safely tokenize inline markdown + inline math ($...$ or \(...\))
-function renderInline(text: string, keyPrefix = 'il'): React.ReactNode[] {
+// Safely tokenize inline markdown + inline math ($...$ or \(...\)) + Obsidian [[wikilinks]] & @{date}
+function renderInline(
+  text: string,
+  keyPrefix = 'il',
+  onOpenWikilink?: (target: string) => void
+): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   let i = 0;
   let buf = '';
@@ -61,6 +67,45 @@ function renderInline(text: string, keyPrefix = 'il'): React.ReactNode[] {
   };
 
   while (i < text.length) {
+    // Obsidian wikilink [[Target]] or [[Target|Alias]]
+    if (text.startsWith('[[', i)) {
+      const end = text.indexOf(']]', i + 2);
+      if (end !== -1 && !text.slice(i + 2, end).includes('\n')) {
+        const inner = text.slice(i + 2, end).trim();
+        const [left, alias] = inner.split('|');
+        const [target] = left.split('#');
+        const display = alias?.trim() || target.trim();
+        flush();
+        out.push(
+          <button
+            key={`${keyPrefix}_wl${k++}`}
+            type="button"
+            className="wikilink-btn"
+            onClick={() => onOpenWikilink?.(target.trim())}
+          >
+            {display}
+          </button>
+        );
+        i = end + 2;
+        continue;
+      }
+    }
+
+    // Obsidian date token @{YYYY-MM-DD}
+    if (text.startsWith('@{', i)) {
+      const m = text.slice(i).match(/^@\{(\d{4}-\d{2}-\d{2})\}/);
+      if (m) {
+        flush();
+        out.push(
+          <span key={`${keyPrefix}_dt${k++}`} className="kanban-date-chip font-mono">
+            {m[1]}
+          </span>
+        );
+        i += m[0].length;
+        continue;
+      }
+    }
+
     // Escaped dollar or backslash punctuation
     if (text[i] === '\\' && i + 1 < text.length && text[i + 1] === '$') {
       buf += '$';
@@ -138,7 +183,7 @@ function renderInline(text: string, keyPrefix = 'il'): React.ReactNode[] {
         flush();
         out.push(
           <strong key={`${keyPrefix}_b${k++}`}>
-            {renderInline(text.slice(i + 2, end), `${keyPrefix}_bi${k}`)}
+            {renderInline(text.slice(i + 2, end), `${keyPrefix}_bi${k}`, onOpenWikilink)}
           </strong>
         );
         i = end + 2;
@@ -153,7 +198,7 @@ function renderInline(text: string, keyPrefix = 'il'): React.ReactNode[] {
         flush();
         out.push(
           <del key={`${keyPrefix}_s${k++}`} style={{ color: 'var(--ink-faint)' }}>
-            {renderInline(text.slice(i + 2, end), `${keyPrefix}_si${k}`)}
+            {renderInline(text.slice(i + 2, end), `${keyPrefix}_si${k}`, onOpenWikilink)}
           </del>
         );
         i = end + 2;
@@ -168,7 +213,7 @@ function renderInline(text: string, keyPrefix = 'il'): React.ReactNode[] {
         flush();
         out.push(
           <em key={`${keyPrefix}_e${k++}`}>
-            {renderInline(text.slice(i + 1, end), `${keyPrefix}_ei${k}`)}
+            {renderInline(text.slice(i + 1, end), `${keyPrefix}_ei${k}`, onOpenWikilink)}
           </em>
         );
         i = end + 1;
@@ -228,9 +273,29 @@ function isTableSeparator(line: string): boolean {
   return /^\|?[\s:-]+\|[\s|:-]+\|?$/.test(t);
 }
 
-export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleCheckbox }) => {
-  const lines = content.split('\n');
+export const MarkdownNote: React.FC<MarkdownNoteProps> = ({
+  content,
+  onToggleCheckbox,
+  onOpenWikilink,
+}) => {
+  const fm = extractFrontmatter(content);
+  const fmLineOffset = fm.raw ? fm.raw.split('\n').length - 1 : 0;
+  const lines = fm.body.split('\n');
   const nodes: React.ReactNode[] = [];
+
+  if (fm.isKanban || fm.tags.length > 0) {
+    nodes.push(
+      <div key="fm_strip" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+        {fm.isKanban && <span className="tag tag-accent">Obsidian Kanban</span>}
+        {fm.tags.map((t) => (
+          <span key={t} className="tag font-mono" style={{ fontSize: 10.5 }}>
+            #{t}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
   let i = 0;
 
   while (i < lines.length) {
@@ -330,7 +395,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleChe
             <thead>
               <tr>
                 {headers.map((h, hi) => (
-                  <th key={hi}>{renderInline(h, `th_${i}_${hi}`)}</th>
+                  <th key={hi}>{renderInline(h, `th_${i}_${hi}`, onOpenWikilink)}</th>
                 ))}
               </tr>
             </thead>
@@ -338,7 +403,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleChe
               {rows.map((r, ri) => (
                 <tr key={ri}>
                   {headers.map((_, ci) => (
-                    <td key={ci}>{renderInline(r[ci] ?? '', `td_${i}_${ri}_${ci}`)}</td>
+                    <td key={ci}>{renderInline(r[ci] ?? '', `td_${i}_${ri}_${ci}`, onOpenWikilink)}</td>
                   ))}
                 </tr>
               ))}
@@ -358,17 +423,17 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleChe
 
     // Headings
     if (/^###\s+/.test(line)) {
-      nodes.push(<h3 key={i}>{renderInline(line.replace(/^###\s+/, ''), `h3_${i}`)}</h3>);
+      nodes.push(<h3 key={i}>{renderInline(line.replace(/^###\s+/, ''), `h3_${i}`, onOpenWikilink)}</h3>);
     } else if (/^##\s+/.test(line)) {
-      nodes.push(<h2 key={i}>{renderInline(line.replace(/^##\s+/, ''), `h2_${i}`)}</h2>);
+      nodes.push(<h2 key={i}>{renderInline(line.replace(/^##\s+/, ''), `h2_${i}`, onOpenWikilink)}</h2>);
     } else if (/^#\s+/.test(line)) {
-      nodes.push(<h1 key={i}>{renderInline(line.replace(/^#\s+/, ''), `h1_${i}`)}</h1>);
+      nodes.push(<h1 key={i}>{renderInline(line.replace(/^#\s+/, ''), `h1_${i}`, onOpenWikilink)}</h1>);
     } else if (/^>\s?/.test(line)) {
-      nodes.push(<blockquote key={i}>{renderInline(line.replace(/^>\s?/, ''), `bq_${i}`)}</blockquote>);
+      nodes.push(<blockquote key={i}>{renderInline(line.replace(/^>\s?/, ''), `bq_${i}`, onOpenWikilink)}</blockquote>);
     } else if (/^[-*]\s+\[([ xX])\]\s+/.test(line)) {
       const checked = /^[-*]\s+\[[xX]\]/.test(line);
       const label = line.replace(/^[-*]\s+\[[ xX]\]\s+/, '');
-      const lineIndex = i;
+      const lineIndex = i + fmLineOffset;
       nodes.push(
         <div
           key={i}
@@ -398,7 +463,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleChe
             )}
           </button>
           <span className={`task-title-wrap ${checked ? 'done' : ''}`} style={{ lineHeight: 1.55 }}>
-            {renderInline(label, `chk_${i}`)}
+            {renderInline(label, `chk_${i}`, onOpenWikilink)}
           </span>
         </div>
       );
@@ -406,7 +471,7 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleChe
       nodes.push(
         <div key={i} style={{ display: 'flex', gap: 9, margin: '5px 0', paddingLeft: 4 }}>
           <span style={{ color: 'var(--accent)', flexShrink: 0 }}>—</span>
-          <span>{renderInline(line.replace(/^[-*]\s+/, ''), `ul_${i}`)}</span>
+          <span>{renderInline(line.replace(/^[-*]\s+/, ''), `ul_${i}`, onOpenWikilink)}</span>
         </div>
       );
     } else if (/^\d+\.\s+/.test(line)) {
@@ -416,13 +481,13 @@ export const MarkdownNote: React.FC<MarkdownNoteProps> = ({ content, onToggleChe
           <span className="font-mono tabular" style={{ fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2, minWidth: 20 }}>
             {m?.[1]}
           </span>
-          <span>{renderInline(m?.[2] ?? line, `ol_${i}`)}</span>
+          <span>{renderInline(m?.[2] ?? line, `ol_${i}`, onOpenWikilink)}</span>
         </div>
       );
     } else if (trimmed === '') {
       nodes.push(<div key={i} style={{ height: 10 }} />);
     } else {
-      nodes.push(<p key={i}>{renderInline(line, `p_${i}`)}</p>);
+      nodes.push(<p key={i}>{renderInline(line, `p_${i}`, onOpenWikilink)}</p>);
     }
 
     i++;

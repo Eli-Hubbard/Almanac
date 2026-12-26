@@ -347,6 +347,7 @@ export function buildSeedState(): AlmanacState {
       id: 'n_1',
       title: 'CALC 240 — Stokes’ Theorem Cheat Sheet',
       courseId: 'c_calc',
+      folderPath: 'School/CALC 240',
       pinned: true,
       tags: ['exam', 'formulas'],
       updatedAt: hoursAgo(4),
@@ -388,12 +389,15 @@ $$
 - [ ] Review Problem Set 8 #7 before Friday's quiz
 - Don't forget the Jacobian factor $r$ when switching $dA = r\\,dr\\,d\\theta$.
 - If $\\mathbf{F}$ is conservative ($\\nabla \\times \\mathbf{F} = \\mathbf{0}$), the closed integral is automatically $0$.
+
+Related: [[Assignments Master Sheet]]
 `,
     },
     {
       id: 'n_2',
       title: 'HIST 212 — Seminar Notes: 1919 Treaties',
       courseId: 'c_hist',
+      folderPath: 'School/HIST 212',
       pinned: true,
       tags: ['reading', 'essay'],
       updatedAt: hoursAgo(14),
@@ -415,12 +419,15 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
 
 - [ ] Pull two direct citations from packet pages 7–11
 - [ ] Need to finish thesis paragraph before Friday afternoon
+
+Tracked on [[Assignments Master Sheet]]
 `,
     },
     {
       id: 'n_3',
       title: 'BIO 180 — Fluorescence Staining Steps',
       courseId: 'c_bio',
+      folderPath: 'School/BIO 180/Labs',
       pinned: false,
       tags: ['lab'],
       updatedAt: hoursAgo(30),
@@ -432,6 +439,35 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
 
 - [ ] Print staining protocol sheet from Class Downloads
 - [ ] Bring goggles and lab notebook Thursday
+
+See [[Assignments Master Sheet]] for lab deadline.
+`,
+    },
+    {
+      id: 'n_4',
+      title: 'Assignments Master Sheet',
+      folderPath: 'Planning',
+      pinned: true,
+      tags: ['kanban'],
+      updatedAt: hoursAgo(2),
+      content: `---
+kanban-plugin: board
+---
+
+## Upcoming
+
+- [ ] Review [[CALC 240 — Stokes’ Theorem Cheat Sheet]] @{${plus2}}
+- [ ] Finish [[HIST 212 — Seminar Notes: 1919 Treaties]] outline @{${plus3}}
+- [ ] Prep [[BIO 180 — Fluorescence Staining Steps]] lab sheet @{${tomorrow}}
+
+## In Progress
+
+- [ ] Problem Set 8 (Stokes' Theorem) @{${plus2}}
+
+## Done
+
+**Complete**
+- [x] Submit BIO 180 pre-lab quiz @{${minus1}}
 `,
     },
   ];
@@ -441,6 +477,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       id: 'f_1',
       name: 'CALC240_Problem_Set_08.md',
       courseId: 'c_calc',
+      folderPath: 'School/CALC 240',
       kind: 'problem_set',
       mimeType: 'text/markdown',
       sizeBytes: 1840,
@@ -454,6 +491,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       id: 'f_2',
       name: 'HIST212_Paris_1919_Packet_Summary.md',
       courseId: 'c_hist',
+      folderPath: 'School/HIST 212',
       kind: 'reading',
       mimeType: 'text/markdown',
       sizeBytes: 2210,
@@ -467,6 +505,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       id: 'f_3',
       name: 'BIO180_Staining_Protocol_Lab06.txt',
       courseId: 'c_bio',
+      folderPath: 'School/BIO 180/Labs',
       kind: 'lab',
       mimeType: 'text/plain',
       sizeBytes: 1420,
@@ -480,6 +519,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       id: 'f_4',
       name: 'CS104_Binary_Heaps_Slides.md',
       courseId: 'c_cs',
+      folderPath: 'School/CS 104',
       kind: 'slides',
       mimeType: 'text/markdown',
       sizeBytes: 1680,
@@ -493,6 +533,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
       id: 'f_5',
       name: 'ENG155_Essay_Rubric_Fall.txt',
       courseId: 'c_eng',
+      folderPath: 'School/ENG 155',
       kind: 'syllabus',
       mimeType: 'text/plain',
       sizeBytes: 980,
@@ -514,6 +555,7 @@ Compare Article 231 rhetoric against Keynes' *Economic Consequences of the Peace
     tasks,
     notes,
     files,
+    vaultFolders: ['School', 'School/CALC 240', 'School/HIST 212', 'School/BIO 180', 'School/BIO 180/Labs', 'School/CS 104', 'School/ENG 155', 'Planning'],
     schedulePrefs: {
       dayStartMin: 450, // 7:30 AM
       dayEndMin: 1350, // 10:30 PM

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AgentSettings, AlmanacState, CalendarFeed, CalendarFeedKind, Course, SchedulePreferences, ThemeMode } from '../types';
+import { AgentSettings, AlmanacState, CalendarFeed, CalendarFeedKind, Course, SchedulePreferences, ThemeMode, ThemePackId } from '../types';
 import { formatTimestamp, minToTimeInput, timeInputToMin, uid } from '../lib/date';
 import {
   notificationPermission,
@@ -62,6 +62,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { schedulePrefs: p, agentSettings: a } = state;
   const feeds = state.calendarFeeds ?? [];
   const activeTheme: ThemeMode = a.theme ?? 'light';
+  const activePack: ThemePackId = a.themePack ?? 'almanac';
 
   const handleAddFeed = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,6 +227,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            <div>
+              <label className="field-label" style={{ marginBottom: 10 }}>
+                Color Pack
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {([
+                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
+                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
+                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
+                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
+                ]).map((pack) => {
+                  const selected = activePack === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
+                      style={{
+                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
+                        borderRadius: 'var(--radius)',
+                        padding: '10px 11px',
+                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
+                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                          {pack.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <label className="field-label">Your name</label>
@@ -249,6 +297,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'schedule' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <label className="field-label" style={{ marginBottom: 10 }}>
+                Color Pack
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {([
+                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
+                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
+                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
+                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
+                ]).map((pack) => {
+                  const selected = activePack === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
+                      style={{
+                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
+                        borderRadius: 'var(--radius)',
+                        padding: '10px 11px',
+                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
+                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                          {pack.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <label className="field-label">Day starts</label>
@@ -267,6 +362,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={minToTimeInput(p.dayEndMin)}
                   onChange={(e) => onUpdatePrefs({ ...p, dayEndMin: timeInputToMin(e.target.value) })}
                 />
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label" style={{ marginBottom: 10 }}>
+                Color Pack
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {([
+                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
+                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
+                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
+                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
+                ]).map((pack) => {
+                  const selected = activePack === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
+                      style={{
+                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
+                        borderRadius: 'var(--radius)',
+                        padding: '10px 11px',
+                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
+                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                          {pack.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

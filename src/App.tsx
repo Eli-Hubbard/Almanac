@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AgentId,
   AgentMessage,
@@ -8,10 +8,12 @@ import {
   ClassFile,
   EmailMessage,
   FileKind,
+  LocalVaultInfo,
   NoteItem,
   ProposedBlock,
   TaskItem,
   TaskPriority,
+  VaultMode,
   ViewId,
 } from './types';
 import { buildSeedState } from './data/seedData';
@@ -23,6 +25,29 @@ import {
   putFileBlob,
   saveState,
 } from './lib/storage';
+import {
+  clearVaultHandle,
+  createVaultFolder,
+  deleteVaultEntry,
+  importFolderFromFileList,
+  isFileSystemAccessSupported,
+  loadVaultHandle,
+  pickLocalVaultFolder,
+  readVaultFileHandle,
+  scanVaultDirectory,
+  verifyHandlePermission,
+  writeVaultBinaryFile,
+  writeVaultTextFile,
+} from './lib/vault';
+import {
+  expandAncestorFolders,
+  getBaseName,
+  getFileVaultPath,
+  getNoteVaultPath,
+  joinPath,
+  normalizeFolderPath,
+  stripMdExt,
+} from './lib/vaultTree';
 import { formatDuration, formatMin, todayKey, uid } from './lib/date';
 import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
@@ -34,6 +59,7 @@ import {
 } from './agents/inboxAgent';
 import {
   answerCalendarQuery,
+  optionalGeminiCalendarAction,
   planSingleTask,
   totalOpenMinutes,
 } from './agents/calendarAgent';
@@ -50,6 +76,7 @@ import { InboxView } from './components/InboxView';
 import { TasksView } from './components/TasksView';
 import { NotesView } from './components/NotesView';
 import { FilesView } from './components/FilesView';
+import { MindMapView } from './components/MindMapView';
 import { AgentDrawer } from './components/AgentDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { EventModal } from './components/EventModal';
@@ -73,6 +100,8 @@ export const App: React.FC = () => {
   const [view, setView] = useState<ViewId>('desk');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [notesFocusMode, setNotesFocusMode] = useState(false);
+  const [notePreferredMode, setNotePreferredMode] = useState<'board' | 'read' | 'split' | 'edit' | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
   const [activeAgent, setActiveAgent] = useState<AgentId>('inbox');
   const [agentBusy, setAgentBusy] = useState(false);
@@ -84,6 +113,78 @@ export const App: React.FC = () => {
   const [completingIds, setCompletingIds] = useState<Set<string>>(() => new Set());
   const [eventModal, setEventModal] = useState<Partial<CalendarEvent> | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+
+  // Local Obsidian-compatible Vault state
+  const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const fileHandlesRef = useRef<Map<string, FileSystemFileHandle>>(new Map());
+  const writeTimersRef = useRef<Map<string, number>>(new Map());
+  const [vaultMode, setVaultMode] = useState<VaultMode>('browser');
+  const [vaultName, setVaultName] = useState('');
+  const [vaultNeedsPermission, setVaultNeedsPermission] = useState(false);
+  const [vaultLastSyncedAt, setVaultLastSyncedAt] = useState<string | undefined>(undefined);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [mindMapFolder, setMindMapFolder] = useState('');
+
+  // Check for previously linked local vault handle on launch
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!isFileSystemAccessSupported()) return;
+      const savedHandle = await loadVaultHandle();
+      if (!savedHandle || !active) return;
+      vaultHandleRef.current = savedHandle;
+      setVaultMode('disk');
+      setVaultName(savedHandle.name);
+      const granted = await verifyHandlePermission(savedHandle, false);
+      if (!active) return;
+      setVaultNeedsPermission(!granted);
+      if (granted) {
+        setVaultBusy(true);
+        try {
+          const scanned = await scanVaultDirectory(savedHandle, state.courses, state.notes, state.files);
+          if (!active) return;
+          fileHandlesRef.current = scanned.fileHandles;
+          setState((s) => ({
+            ...s,
+            vaultFolders: scanned.folders,
+            notes: scanned.notes,
+            files: scanned.files,
+          }));
+          setVaultLastSyncedAt(new Date().toISOString());
+        } finally {
+          if (active) setVaultBusy(false);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const vaultFolders = useMemo(
+    () => state.vaultFolders ?? [],
+    [state.vaultFolders]
+  );
+
+  const vaultInfo: LocalVaultInfo = useMemo(
+    () => ({
+      supported: isFileSystemAccessSupported(),
+      connected: vaultMode === 'disk' || vaultMode === 'imported',
+      mode: vaultMode,
+      name: vaultName || 'Browser Vault',
+      needsPermission: vaultNeedsPermission,
+      lastSyncedAt: vaultLastSyncedAt,
+      noteCount: state.notes.length,
+      fileCount: state.files.length,
+      folderCount: expandAncestorFolders([
+        ...vaultFolders,
+        ...state.notes.map((n) => n.folderPath ?? ''),
+        ...state.files.map((f) => f.folderPath ?? ''),
+      ]).length,
+    }),
+    [vaultMode, vaultName, vaultNeedsPermission, vaultLastSyncedAt, state.notes, state.files, vaultFolders]
+  );
 
   // Resolve and apply light / dark theme
   const themePref = state.agentSettings.theme ?? 'light';
@@ -101,12 +202,14 @@ export const App: React.FC = () => {
 
   const resolvedTheme: 'light' | 'dark' =
     themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref;
+  const activeThemePack = state.agentSettings.themePack ?? 'almanac';
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
+    document.documentElement.dataset.palette = activeThemePack;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', resolvedTheme === 'dark' ? '#131210' : '#F9F8F6');
-  }, [resolvedTheme]);
+  }, [resolvedTheme, activeThemePack]);
 
   const handleToggleTheme = () => {
     const next = resolvedTheme === 'dark' ? 'light' : 'dark';
@@ -132,6 +235,12 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Scroll to top when switching views and exit Notes focus mode when leaving Notes
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (view !== 'notes') setNotesFocusMode(false);
+  }, [view]);
+
   // Auto-dismiss toast
   useEffect(() => {
     if (!toast) return;
@@ -155,7 +264,9 @@ export const App: React.FC = () => {
   const showAlertStrip =
     replyEmails.length > 0 &&
     !state.dismissedAlerts.includes(urgentAlertKey) &&
-    view !== 'inbox';
+    view !== 'inbox' &&
+    view !== 'mindmap' &&
+    !(view === 'notes' && notesFocusMode);
 
   // --- Email Handlers ---
   const handleMarkEmailDone = (id: string) => {
@@ -527,15 +638,255 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // --- Local Vault (Obsidian-style nested folders) Handlers ---
+  const applyScannedVault = (scanned: Awaited<ReturnType<typeof scanVaultDirectory>>) => {
+    fileHandlesRef.current = scanned.fileHandles;
+    setState((s) => ({
+      ...s,
+      vaultFolders: scanned.folders,
+      notes: scanned.notes,
+      files: scanned.files,
+    }));
+    setVaultName(scanned.name);
+    setVaultMode('disk');
+    setVaultNeedsPermission(false);
+    setVaultLastSyncedAt(new Date().toISOString());
+    setSelectedNoteId(null);
+  };
+
+  const handleConnectVault = async () => {
+    if (!isFileSystemAccessSupported()) {
+      showToast('This browser does not support direct folder access — use Import instead.');
+      return;
+    }
+    try {
+      const handle = await pickLocalVaultFolder();
+      if (!handle) return;
+      vaultHandleRef.current = handle;
+      setVaultBusy(true);
+      const scanned = await scanVaultDirectory(handle, state.courses, state.notes, state.files);
+      applyScannedVault(scanned);
+      showToast(`Connected "${scanned.name}" (${scanned.notes.length} notes, ${scanned.files.length} files).`);
+    } catch (err) {
+      if ((err as DOMException)?.name !== 'AbortError') {
+        showToast('Could not open that local folder.');
+      }
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleReconnectVault = async () => {
+    const handle = vaultHandleRef.current;
+    if (!handle) {
+      await handleConnectVault();
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const ok = await verifyHandlePermission(handle, true);
+      if (!ok) {
+        showToast('Folder permission was declined.');
+        return;
+      }
+      const scanned = await scanVaultDirectory(handle, state.courses, state.notes, state.files);
+      applyScannedVault(scanned);
+      showToast(`Synced "${scanned.name}" (${scanned.notes.length} notes, ${scanned.files.length} files).`);
+    } catch {
+      showToast('Could not re-open that folder.');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleSyncVault = async () => {
+    const handle = vaultHandleRef.current;
+    if (!handle) return;
+    setVaultBusy(true);
+    try {
+      const ok = await verifyHandlePermission(handle, true);
+      if (!ok) {
+        setVaultNeedsPermission(true);
+        showToast('Folder permission needed to sync.');
+        return;
+      }
+      const scanned = await scanVaultDirectory(handle, state.courses, state.notes, state.files);
+      applyScannedVault(scanned);
+      showToast(`Synced "${scanned.name}" (${scanned.notes.length} notes, ${scanned.files.length} files).`);
+    } catch {
+      showToast('Sync failed for local folder.');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleImportFolder = async (fileList: FileList) => {
+    setVaultBusy(true);
+    try {
+      const imported = await importFolderFromFileList(fileList, state.courses);
+      vaultHandleRef.current = null;
+      fileHandlesRef.current = new Map();
+      await clearVaultHandle();
+      setState((s) => ({
+        ...s,
+        vaultFolders: imported.folders,
+        notes: imported.notes,
+        files: imported.files,
+      }));
+      setVaultMode('imported');
+      setVaultName(imported.name);
+      setVaultNeedsPermission(false);
+      setVaultLastSyncedAt(new Date().toISOString());
+      setSelectedNoteId(null);
+      showToast(`Imported "${imported.name}" (${imported.notes.length} notes, ${imported.files.length} files).`);
+    } catch {
+      showToast('Could not import that folder.');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleDisconnectVault = async () => {
+    vaultHandleRef.current = null;
+    fileHandlesRef.current = new Map();
+    await clearVaultHandle();
+    setVaultMode('browser');
+    setVaultName('');
+    setVaultNeedsPermission(false);
+    setVaultLastSyncedAt(undefined);
+    showToast('Unlinked local folder. Current notes stay saved in browser.');
+  };
+
+  const handleCreateFolder = async (rawPath: string) => {
+    const clean = normalizeFolderPath(rawPath);
+    if (!clean) return;
+    setState((s) => ({
+      ...s,
+      vaultFolders: expandAncestorFolders([...(s.vaultFolders ?? []), clean]),
+    }));
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        await createVaultFolder(vaultHandleRef.current, clean);
+      } catch {
+        showToast(`Created "${clean}" locally, but disk write failed.`);
+        return;
+      }
+    }
+    showToast(`Created folder "/${clean}".`);
+  };
+
+  const handleDeleteFolder = async (rawPath: string) => {
+    const clean = normalizeFolderPath(rawPath);
+    if (!clean) return;
+    const isUnder = (fp?: string) => {
+      const norm = normalizeFolderPath(fp);
+      return norm === clean || norm.startsWith(`${clean}/`);
+    };
+    const removedFiles = state.files.filter((f) => isUnder(f.folderPath));
+    for (const f of removedFiles) {
+      fileHandlesRef.current.delete(f.id);
+      if (vaultMode !== 'disk') await deleteFileBlob(f.id);
+    }
+    setState((s) => ({
+      ...s,
+      vaultFolders: (s.vaultFolders ?? []).filter((f) => !isUnder(f)),
+      notes: s.notes.filter((n) => !isUnder(n.folderPath)),
+      files: s.files.filter((f) => !isUnder(f.folderPath)),
+    }));
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        await deleteVaultEntry(vaultHandleRef.current, clean, true);
+      } catch {
+        // Ignore if directory already removed on disk
+      }
+    }
+    showToast(`Deleted folder "/${clean}".`);
+  };
+
   // --- Notes & Files Handlers ---
   const handleSaveNote = (note: NoteItem) => {
+    const folderPath = normalizeFolderPath(note.folderPath);
+    const vaultPath = note.vaultPath ? normalizeFolderPath(note.vaultPath) : getNoteVaultPath({ ...note, folderPath });
+    const normalizedNote: NoteItem = { ...note, folderPath, vaultPath };
+
     setState((s) => {
-      const exists = s.notes.some((n) => n.id === note.id);
+      const exists = s.notes.some((n) => n.id === normalizedNote.id);
       return {
         ...s,
-        notes: exists ? s.notes.map((n) => (n.id === note.id ? note : n)) : [note, ...s.notes],
+        vaultFolders: folderPath
+          ? expandAncestorFolders([...(s.vaultFolders ?? []), folderPath])
+          : s.vaultFolders,
+        notes: exists
+          ? s.notes.map((n) => (n.id === normalizedNote.id ? normalizedNote : n))
+          : [normalizedNote, ...s.notes],
       };
     });
+
+    // Debounced write-through to disk when connected to local vault
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      const handle = vaultHandleRef.current;
+      const prevTimer = writeTimersRef.current.get(normalizedNote.id);
+      if (prevTimer) window.clearTimeout(prevTimer);
+      const timer = window.setTimeout(() => {
+        writeTimersRef.current.delete(normalizedNote.id);
+        void writeVaultTextFile(handle, vaultPath, normalizedNote.content).catch(() => {
+          showToast(`Could not save "${vaultPath}" to disk.`);
+        });
+      }, 280);
+      writeTimersRef.current.set(normalizedNote.id, timer);
+    }
+  };
+
+  const handleMoveNote = async (noteId: string, rawTargetFolder: string) => {
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    const targetFolder = normalizeFolderPath(rawTargetFolder);
+    if (normalizeFolderPath(note.folderPath) === targetFolder) return;
+
+    const oldPath = getNoteVaultPath(note);
+    const filename = getBaseName(oldPath);
+    const newPath = joinPath(targetFolder, filename);
+
+    setState((s) => ({
+      ...s,
+      vaultFolders: targetFolder
+        ? expandAncestorFolders([...(s.vaultFolders ?? []), targetFolder])
+        : s.vaultFolders,
+      notes: s.notes.map((n) =>
+        n.id === noteId ? { ...n, folderPath: targetFolder, vaultPath: newPath, updatedAt: new Date().toISOString() } : n
+      ),
+    }));
+
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        await writeVaultTextFile(vaultHandleRef.current, newPath, note.content);
+        if (oldPath !== newPath) await deleteVaultEntry(vaultHandleRef.current, oldPath);
+      } catch {
+        showToast('Could not move file on disk.');
+        return;
+      }
+    }
+    showToast(`Moved "${note.title}" to ${targetFolder ? `/${targetFolder}` : '/ (root)'}.`);
+  };
+
+  const handleDeleteNote = async (id: string) => {
+    const note = state.notes.find((n) => n.id === id);
+    const timer = writeTimersRef.current.get(id);
+    if (timer) {
+      window.clearTimeout(timer);
+      writeTimersRef.current.delete(id);
+    }
+    setState((s) => ({ ...s, notes: s.notes.filter((n) => n.id !== id) }));
+    if (selectedNoteId === id) setSelectedNoteId(null);
+
+    if (note && vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        await deleteVaultEntry(vaultHandleRef.current, getNoteVaultPath(note));
+      } catch {
+        // Ignore if file already missing on disk
+      }
+    }
+    showToast('Note deleted.');
   };
 
   const handleExtractNoteTasks = (items: ReturnType<typeof extractTasksFromNote>) => {
@@ -552,26 +903,148 @@ export const App: React.FC = () => {
     showToast(`Pulled ${created.length} task${created.length === 1 ? '' : 's'} into Tasks.`);
   };
 
-  const handleUploadFile = async (file: File, courseId?: string, kind: FileKind = 'handout') => {
+  const handleReadFileBlob = async (file: ClassFile): Promise<Blob | null> => {
+    const fh = fileHandlesRef.current.get(file.id);
+    if (fh) {
+      const diskBlob = await readVaultFileHandle(fh);
+      if (diskBlob) return diskBlob;
+    }
+    return getFileBlob(file.id);
+  };
+
+  const handleUploadFile = async (file: File, courseId?: string, kind: FileKind = 'handout', rawFolder = '') => {
     const id = uid('file');
-    await putFileBlob(id, file);
+    const folderPath = normalizeFolderPath(rawFolder);
+    const vaultPath = joinPath(folderPath, file.name);
+
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        const fh = await writeVaultBinaryFile(vaultHandleRef.current, vaultPath, file);
+        fileHandlesRef.current.set(id, fh);
+      } catch {
+        await putFileBlob(id, file);
+      }
+    } else {
+      await putFileBlob(id, file);
+    }
+
     const meta: ClassFile = {
       id,
       name: file.name,
       courseId,
+      folderPath,
+      vaultPath,
       kind,
       mimeType: file.type || 'application/octet-stream',
       sizeBytes: file.size,
       uploadedAt: new Date().toISOString(),
       hasBlob: true,
     };
-    setState((s) => ({ ...s, files: [meta, ...s.files] }));
-    showToast(`Saved "${file.name}" offline.`);
+    setState((s) => ({
+      ...s,
+      vaultFolders: folderPath
+        ? expandAncestorFolders([...(s.vaultFolders ?? []), folderPath])
+        : s.vaultFolders,
+      files: [meta, ...s.files],
+    }));
+    showToast(`Saved "${file.name}"${folderPath ? ` in /${folderPath}` : ''}.`);
+  };
+
+  const handleUploadFiles = async (list: FileList, targetFolder: string) => {
+    for (const f of Array.from(list)) {
+      if (/\.(md|markdown)$/i.test(f.name)) {
+        const content = await f.text();
+        const folderPath = normalizeFolderPath(targetFolder);
+        const vaultPath = joinPath(folderPath, f.name);
+        const newNote: NoteItem = {
+          id: uid('note'),
+          title: stripMdExt(f.name),
+          folderPath,
+          vaultPath,
+          content,
+          tags: [],
+          updatedAt: new Date().toISOString(),
+        };
+        handleSaveNote(newNote);
+        showToast(`Imported note "${newNote.title}"${folderPath ? ` in /${folderPath}` : ''}.`);
+      } else {
+        await handleUploadFile(f, undefined, 'handout', targetFolder);
+      }
+    }
+  };
+
+  const handleEditFileInNotes = async (file: ClassFile) => {
+    const fileVp = normalizeFolderPath(getFileVaultPath(file));
+    const existing = state.notes.find(
+      (n) =>
+        normalizeFolderPath(getNoteVaultPath(n)) === fileVp ||
+        (normalizeFolderPath(n.folderPath) === normalizeFolderPath(file.folderPath) &&
+          n.title.toLowerCase() === stripMdExt(file.name).toLowerCase())
+    );
+    if (existing) {
+      setSelectedNoteId(existing.id);
+      setNotePreferredMode('edit');
+      setView('notes');
+      return;
+    }
+    let content = file.generatedContent ?? '';
+    if (file.hasBlob) {
+      const blob = await handleReadFileBlob(file);
+      if (blob) content = await blob.text();
+    }
+    const created: NoteItem = {
+      id: uid('note'),
+      title: stripMdExt(file.name),
+      courseId: file.courseId,
+      folderPath: normalizeFolderPath(file.folderPath),
+      vaultPath: fileVp,
+      content,
+      tags: [],
+      updatedAt: new Date().toISOString(),
+    };
+    handleSaveNote(created);
+    setSelectedNoteId(created.id);
+    setNotePreferredMode('edit');
+    setView('notes');
+    showToast(`Opened "${created.title}" for editing in Notes.`);
+  };
+
+  const handleMoveFile = async (fileId: string, rawTargetFolder: string) => {
+    const file = state.files.find((f) => f.id === fileId);
+    if (!file) return;
+    const targetFolder = normalizeFolderPath(rawTargetFolder);
+    if (normalizeFolderPath(file.folderPath) === targetFolder) return;
+
+    const oldPath = getFileVaultPath(file);
+    const newPath = joinPath(targetFolder, file.name);
+
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        const blob = await handleReadFileBlob(file);
+        if (blob) {
+          const fh = await writeVaultBinaryFile(vaultHandleRef.current, newPath, blob);
+          fileHandlesRef.current.set(fileId, fh);
+          if (oldPath !== newPath) await deleteVaultEntry(vaultHandleRef.current, oldPath);
+        }
+      } catch {
+        showToast('Could not move file on disk.');
+        return;
+      }
+    }
+
+    setState((s) => ({
+      ...s,
+      vaultFolders: targetFolder
+        ? expandAncestorFolders([...(s.vaultFolders ?? []), targetFolder])
+        : s.vaultFolders,
+      files: s.files.map((f) => (f.id === fileId ? { ...f, folderPath: targetFolder, vaultPath: newPath } : f)),
+    }));
+    showToast(`Moved "${file.name}" to ${targetFolder ? `/${targetFolder}` : '/ (root)'}.`);
   };
 
   const handleDownloadFile = async (file: ClassFile) => {
     if (file.hasBlob) {
-      const blob = await getFileBlob(file.id);
+      const blob = await handleReadFileBlob(file);
       if (blob) {
         triggerBlobDownload(file.name, blob);
         return;
@@ -581,8 +1054,17 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteFile = async (id: string) => {
+    const file = state.files.find((f) => f.id === id);
+    fileHandlesRef.current.delete(id);
     await deleteFileBlob(id);
     setState((s) => ({ ...s, files: s.files.filter((f) => f.id !== id) }));
+    if (file && vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      try {
+        await deleteVaultEntry(vaultHandleRef.current, getFileVaultPath(file));
+      } catch {
+        // ignore missing
+      }
+    }
     showToast('Removed file.');
   };
 
@@ -627,28 +1109,26 @@ export const App: React.FC = () => {
         emailAction: local.emailAction,
       };
     } else if (agent === 'calendar') {
-      const local = answerCalendarQuery(userText, state, today);
-      let text = local.text;
-      if (apiKey.trim() && (!local.proposedBlocks || local.proposedBlocks.length === 0)) {
-        const agenda = state.events
-          .filter((e) => e.date === today)
-          .map((e) => `${formatMin(e.startMin)}-${formatMin(e.endMin)} ${e.title}`)
-          .join('\n');
-        const live = await optionalGeminiText(
+      let result: { text: string; proposedBlocks?: ProposedBlock[] } | null = null;
+      if (apiKey.trim()) {
+        result = await optionalGeminiCalendarAction(
           apiKey,
           state.agentSettings.aiModel,
-          'You are Timekeeper, a calm school scheduling assistant. Be concise and concrete.',
-          `Today (${today}) events:\n${agenda}\nOpen minutes: ${openFreeMin}\n\nRequest: ${userText}`
+          userText,
+          state,
+          today
         );
-        if (live) text = live;
+      }
+      if (!result) {
+        result = answerCalendarQuery(userText, state, today);
       }
       replyMsg = {
         id: uid('msg'),
         agent: 'calendar',
         role: 'agent',
-        text,
+        text: result.text,
         timestamp: new Date().toISOString(),
-        proposedBlocks: local.proposedBlocks,
+        proposedBlocks: result.proposedBlocks,
       };
     } else {
       const extracted = extractTasksFromText(userText, state.courses);
@@ -709,6 +1189,7 @@ export const App: React.FC = () => {
       events={state.events}
       theme={themePref}
       resolvedTheme={resolvedTheme}
+      focusMode={view === 'notes' && notesFocusMode}
       onToggleTheme={handleToggleTheme}
       onOpenAgent={(agent) => openAgentWithPrompt(agent)}
       onOpenPalette={() => setPaletteOpen(true)}
@@ -854,15 +1335,32 @@ export const App: React.FC = () => {
         <NotesView
           courses={state.courses}
           notes={state.notes}
+          vaultFolders={vaultFolders}
+          vaultInfo={vaultInfo}
+          vaultBusy={vaultBusy}
           selectedNoteId={selectedNoteId}
+          focusMode={notesFocusMode}
+          preferredMode={notePreferredMode}
+          onClearPreferredMode={() => setNotePreferredMode(null)}
+          onToggleFocusMode={() => setNotesFocusMode((v) => !v)}
           onSelectNote={setSelectedNoteId}
           onSaveNote={handleSaveNote}
-          onDeleteNote={(id) => {
-            setState((s) => ({ ...s, notes: s.notes.filter((n) => n.id !== id) }));
-            setSelectedNoteId(null);
-            showToast('Note deleted.');
-          }}
+          onMoveNote={(id, folder) => void handleMoveNote(id, folder)}
+          onDeleteNote={(id) => void handleDeleteNote(id)}
+          onCreateFolder={(fp) => void handleCreateFolder(fp)}
+          onDeleteFolder={(fp) => void handleDeleteFolder(fp)}
+          onUploadFiles={(fl, folder) => void handleUploadFiles(fl, folder)}
+          onConnectVault={() => void handleConnectVault()}
+          onReconnectVault={() => void handleReconnectVault()}
+          onSyncVault={() => void handleSyncVault()}
+          onImportFolder={(fl) => void handleImportFolder(fl)}
+          onDisconnectVault={() => void handleDisconnectVault()}
           onExtractTasks={handleExtractNoteTasks}
+          onOpenMindMap={(folderFilter) => {
+            setMindMapFolder(folderFilter ?? '');
+            setView('mindmap');
+          }}
+          onShowToast={showToast}
         />
       )}
 
@@ -870,7 +1368,14 @@ export const App: React.FC = () => {
         <FilesView
           courses={state.courses}
           files={state.files}
+          vaultFolders={vaultFolders}
+          vaultInfo={vaultInfo}
+          vaultBusy={vaultBusy}
           onUploadFile={handleUploadFile}
+          onUploadFiles={(fl, folder) => void handleUploadFiles(fl, folder)}
+          onReadFileBlob={handleReadFileBlob}
+          onEditFileInNotes={(f) => void handleEditFileInNotes(f)}
+          onMoveFile={(id, folder) => void handleMoveFile(id, folder)}
           onDownloadFile={handleDownloadFile}
           onTogglePin={(id) =>
             setState((s) => ({
@@ -878,7 +1383,38 @@ export const App: React.FC = () => {
               files: s.files.map((f) => (f.id === id ? { ...f, pinned: !f.pinned } : f)),
             }))
           }
-          onDeleteFile={handleDeleteFile}
+          onDeleteFile={(id) => void handleDeleteFile(id)}
+          onCreateFolder={(fp) => void handleCreateFolder(fp)}
+          onDeleteFolder={(fp) => void handleDeleteFolder(fp)}
+          onConnectVault={() => void handleConnectVault()}
+          onReconnectVault={() => void handleReconnectVault()}
+          onSyncVault={() => void handleSyncVault()}
+          onImportFolder={(fl) => void handleImportFolder(fl)}
+          onDisconnectVault={() => void handleDisconnectVault()}
+          onOpenMindMap={(folderFilter) => {
+            setMindMapFolder(folderFilter ?? '');
+            setView('mindmap');
+          }}
+        />
+      )}
+
+      {view === 'mindmap' && (
+        <MindMapView
+          notes={state.notes}
+          files={state.files}
+          courses={state.courses}
+          vaultFolders={vaultFolders}
+          vaultInfo={vaultInfo}
+          resolvedTheme={resolvedTheme}
+          themePack={activeThemePack}
+          initialFolderFilter={mindMapFolder}
+          onOpenNote={(id, editMode) => {
+            setSelectedNoteId(id);
+            setNotePreferredMode(editMode ? 'edit' : 'read');
+            setView('notes');
+          }}
+          onOpenFiles={() => setView('files')}
+          onConnectVault={() => void handleConnectVault()}
         />
       )}
 
