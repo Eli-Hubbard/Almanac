@@ -151,10 +151,10 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
             </h2>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 3 }}>
               {step === 'ritual'
-                ? 'Clear overdue work, pick realistic tasks against today’s actual open hours.'
+                ? 'Clear overdue work and pick tasks for today’s open hours.'
                 : step === 'meals'
-                ? 'Anchor lunch, dinner, and protected downtime before placing study blocks.'
-                : 'Review every block before adding it to your calendar.'}
+                ? 'Set lunch, dinner, and downtime before study blocks.'
+                : 'Review blocks before adding them to your calendar.'}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" style={{ padding: 4 }}>

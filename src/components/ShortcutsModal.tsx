@@ -82,6 +82,8 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, showAssist
       items: [
         { keys: ['Click shelf'], label: 'Walk smoothly up to that bookcase' },
         { keys: ['Click spine'], label: 'Pull volume out & inspect' },
+        { keys: ['Click desk'], label: 'Start Pomodoro study timer' },
+        { keys: ['Click PC'], label: 'Return to Desk & mail' },
         { keys: ['R'], label: 'Walk back to full room view' },
         { keys: ['Esc'], label: 'Step back / close inspector' },
       ],
@@ -144,7 +146,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, showAssist
         </div>
 
         <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginTop: 16 }}>
-          Single-key shortcuts pause automatically while you’re typing in inputs, notes, or forms.
+          Single-key shortcuts pause while typing.
         </div>
       </div>
     </div>

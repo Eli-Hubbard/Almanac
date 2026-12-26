@@ -289,7 +289,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       >
         <input
           className="field-input"
-          placeholder='Quick add — try "Draft lab abstract for BIO by thu 60m !high"'
+          placeholder='Add task (e.g. "Lab abstract BIO thu 60m !high")'
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />

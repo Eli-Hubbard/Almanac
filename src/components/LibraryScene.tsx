@@ -41,6 +41,9 @@ interface LibrarySceneProps {
   onSelectItem: (item: LibraryItemRef | null) => void;
   onFocusBayChange?: (bayName: string | null) => void;
   onSelectReserveBay?: (suggestedName: string) => void;
+  onSelectDesk?: () => void;
+  onSelectComputer?: () => void;
+  onHoverPropChange?: (label: string | null) => void;
   onItemsBuilt: (items: LibraryItemRef[], bayNames: string[]) => void;
   resetSignal: number;
 }
@@ -1022,6 +1025,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   onSelectItem,
   onFocusBayChange,
   onSelectReserveBay,
+  onSelectDesk,
+  onSelectComputer,
+  onHoverPropChange,
   onItemsBuilt,
   resetSignal,
 }) => {
@@ -1031,9 +1037,13 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   const selectedIdRef = useRef<string | null>(selectedId);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredBayRef = useRef<string | null>(null);
+  const lastHoverPropRef = useRef<string | null>(null);
   const onSelectItemRef = useRef(onSelectItem);
   const onFocusBayChangeRef = useRef(onFocusBayChange);
   const onSelectReserveBayRef = useRef(onSelectReserveBay);
+  const onSelectDeskRef = useRef(onSelectDesk);
+  const onSelectComputerRef = useRef(onSelectComputer);
+  const onHoverPropChangeRef = useRef(onHoverPropChange);
   const onItemsBuiltRef = useRef(onItemsBuilt);
 
   const defaultCamRef = useRef<{ pos: THREE.Vector3; yaw: number; pitch: number }>({
@@ -1062,6 +1072,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   onSelectItemRef.current = onSelectItem;
   onFocusBayChangeRef.current = onFocusBayChange;
   onSelectReserveBayRef.current = onSelectReserveBay;
+  onSelectDeskRef.current = onSelectDesk;
+  onSelectComputerRef.current = onSelectComputer;
+  onHoverPropChangeRef.current = onHoverPropChange;
   onItemsBuiltRef.current = onItemsBuilt;
 
   const triggerWalk = (
@@ -1248,7 +1261,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     renderer.setSize(width, height);
     renderer.setClearColor(bgHex, 1);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = isDark ? 1.18 : 1.05;
     container.innerHTML = '';
@@ -1968,6 +1981,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       parent.add(g);
     };
 
+    // Interactive furniture hit registries (study desks -> Pomodoro, computers -> Desk tab)
+    const deskMeshesList: THREE.Object3D[] = [];
+    const computerMeshesList: THREE.Object3D[] = [];
+
     // 1. Two Grand Long Oak Reading Tables flanking the central runner rug
     const buildReadingTable = (cx: number, cz: number, seed: number) => {
       const g = new THREE.Group();
@@ -2039,6 +2056,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         b.castShadow = true;
         g.add(b);
       }
+
+      g.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          deskMeshesList.push(obj);
+        }
+      });
 
       scene.add(g);
       // Generous collider encompassing table + tucked chairs so camera slides smoothly around
@@ -2194,6 +2217,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         ch.add(pad);
       });
       g.add(ch);
+
+      g.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          computerMeshesList.push(obj);
+        }
+      });
 
       scene.add(g);
 
@@ -2693,27 +2722,30 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       railBar.position.set(0, bayHeight - 0.62, bayDepth / 2 + 0.42);
       bayGroup.add(railBar);
 
-      // Wooden Rolling Library Ladder leaning on bay 0 when multiple bays exist
+      // Wooden Rolling Library Ladder resting cleanly near right rail so left-aligned books stay visible
       if (bayIdx === 0 && bayCount >= 2) {
         const ladH = bayHeight - 0.3;
+        const ladLeft = bayWidth / 2 - 1.85;
+        const ladRight = bayWidth / 2 - 0.6;
+        const ladCenter = (ladLeft + ladRight) / 2;
         const lGeo = track(new THREE.BoxGeometry(0.18, ladH, 0.26));
-        [-bayWidth / 2 + 1.05, -bayWidth / 2 + 2.45].forEach((lx) => {
+        [ladLeft, ladRight].forEach((lx) => {
           const rail = new THREE.Mesh(lGeo, shelfMat);
           rail.position.set(lx, ladH / 2, bayDepth / 2 + 1.18);
           rail.rotation.x = -0.14;
           rail.castShadow = true;
           bayGroup.add(rail);
         });
-        const rungGeo = track(new THREE.BoxGeometry(1.4, 0.11, 0.2));
+        const rungGeo = track(new THREE.BoxGeometry(ladRight - ladLeft, 0.11, 0.2));
         for (let ry = 1.5; ry < ladH - 1.1; ry += 1.55) {
           const rung = new THREE.Mesh(rungGeo, shelfMat);
           const frac = ry / ladH;
-          rung.position.set(-bayWidth / 2 + 1.75, ry, bayDepth / 2 + 1.18 - (frac - 0.5) * 0.14 * ladH);
+          rung.position.set(ladCenter, ry, bayDepth / 2 + 1.18 - (frac - 0.5) * 0.14 * ladH);
           rung.castShadow = true;
           bayGroup.add(rung);
         }
         // Top brass hooks
-        [-bayWidth / 2 + 1.05, -bayWidth / 2 + 2.45].forEach((lx) => {
+        [ladLeft, ladRight].forEach((lx) => {
           const hook = new THREE.Mesh(track(new THREE.TorusGeometry(0.16, 0.04, 8, 12)), brassMat);
           hook.rotation.y = Math.PI / 2;
           hook.position.set(lx, bayHeight - 0.62, bayDepth / 2 + 0.42);
@@ -3013,6 +3045,13 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       renderer.domElement.style.cursor = 'grabbing';
     };
 
+    const emitHoverProp = (label: string | null) => {
+      if (lastHoverPropRef.current !== label) {
+        lastHoverPropRef.current = label;
+        onHoverPropChangeRef.current?.(label);
+      }
+    };
+
     const onPointerMove = (ev: PointerEvent) => {
       if (isDragging && ev.pointerId === activePointerId) {
         const dx = ev.clientX - lastDragX;
@@ -3032,6 +3071,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (!isDragging && ev.target !== renderer.domElement) {
         hoveredIdRef.current = null;
         hoveredBayRef.current = null;
+        emitHoverProp(null);
         return;
       }
 
@@ -3042,6 +3082,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const id = meshToId.get(bookHits[0].object) ?? null;
         hoveredIdRef.current = id;
         hoveredBayRef.current = id ? recordById.get(id)?.item.bayName ?? null : null;
+        emitHoverProp(null);
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
@@ -3049,16 +3090,30 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       const bayHits = raycaster.intersectObjects(bayMeshesList, false);
       if (bayHits.length > 0) {
         hoveredBayRef.current = bayHitMeshes.get(bayHits[0].object) ?? null;
+        emitHoverProp(null);
         renderer.domElement.style.cursor = 'zoom-in';
         return;
       }
       const resHits = raycaster.intersectObjects(reserveMeshesList, false);
       if (resHits.length > 0) {
-        hoveredBayRef.current = reserveHitMeshes.get(resHits[0].object)?.bayName ?? null;
+        const info = reserveHitMeshes.get(resHits[0].object);
+        hoveredBayRef.current = info?.bayName ?? null;
+        emitHoverProp(info ? `${info.bayName} · Create folder` : null);
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
       hoveredBayRef.current = null;
+      if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
+        emitHoverProp('Computer · Open Desk');
+        renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
+      if (raycaster.intersectObjects(deskMeshesList, false).length > 0) {
+        emitHoverProp('Study desk · Start timer');
+        renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
+      emitHoverProp(null);
       renderer.domElement.style.cursor = 'grab';
     };
 
@@ -3118,7 +3173,22 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         }
       }
 
-      // 4) Floor / rug click -> smooth animated walk straight to that spot with subtle target ring!
+      // 4) Computer workstation click -> return straight to main Desk & mail tab
+      if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
+        emitHoverProp(null);
+        onSelectItemRef.current(null);
+        onSelectComputerRef.current?.();
+        return;
+      }
+
+      // 5) Reading desk / table click -> offer Pomodoro study period
+      if (raycaster.intersectObjects(deskMeshesList, false).length > 0) {
+        onSelectItemRef.current(null);
+        onSelectDeskRef.current?.();
+        return;
+      }
+
+      // 6) Floor / rug click -> smooth animated walk straight to that spot with subtle target ring!
       const floorHits = raycaster.intersectObjects(walkableFloors, false);
       if (floorHits.length > 0) {
         const pt = floorHits[0].point;
@@ -3166,7 +3236,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (
         raycaster.intersectObjects(bookMeshes, false).length === 0 &&
         raycaster.intersectObjects(bayMeshesList, false).length === 0 &&
-        raycaster.intersectObjects(reserveMeshesList, false).length === 0
+        raycaster.intersectObjects(reserveMeshesList, false).length === 0 &&
+        raycaster.intersectObjects(computerMeshesList, false).length === 0 &&
+        raycaster.intersectObjects(deskMeshesList, false).length === 0
       ) {
         onSelectItemRef.current(null);
         onFocusBayChangeRef.current?.(null);
@@ -3349,6 +3421,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       window.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('dblclick', onDblClick);
+      emitHoverProp(null);
       disposables.forEach((d) => d.dispose());
       renderer.dispose();
       cameraRef.current = null;

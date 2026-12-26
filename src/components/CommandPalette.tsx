@@ -221,7 +221,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               background: 'transparent',
               fontSize: 15,
             }}
-            placeholder='Search anything or type "grocery shopping tomorrow 1:30 to 3:30"...'
+            placeholder='Search, jump, or type an event…'
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
