@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarEvent,
   Course,
@@ -20,7 +20,16 @@ import {
 } from '../lib/date';
 import { eventsOnDate, findOpenGaps } from '../agents/calendarAgent';
 import { exportEventsToIcs, triggerTextDownload } from '../lib/ics';
-import { IconChevronLeft, IconChevronRight, IconDownload, IconPlus, IconUpload } from './Icons';
+import {
+  IconChevronLeft,
+  IconChevronRight,
+  IconDots,
+  IconDownload,
+  IconPlus,
+  IconRefresh,
+  IconSliders,
+  IconUpload,
+} from './Icons';
 
 type CalMode = 'week' | 'day' | 'agenda';
 
@@ -36,6 +45,10 @@ interface CalendarViewProps {
   onImportIcs: (text: string) => void;
   onRunCalendarAgent: (prompt: string) => void;
   onOpenPlanDay: (dateKey: string) => void;
+  onOpenCalendarSettings: () => void;
+  feedCount: number;
+  isSyncingFeeds: boolean;
+  onSyncAllFeeds: () => void;
 }
 
 const START_HOUR = 7;
@@ -98,6 +111,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onImportIcs,
   onRunCalendarAgent,
   onOpenPlanDay,
+  onOpenCalendarSettings,
+  feedCount,
+  isSyncingFeeds,
+  onSyncAllFeeds,
 }) => {
   const [mode, setMode] = useState<CalMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
@@ -106,7 +123,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [agentPrompt, setAgentPrompt] = useState('');
   const [dragEventId, setDragEventId] = useState<string | null>(null);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [calMenuOpen, setCalMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const calMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!calMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (calMenuRef.current && !calMenuRef.current.contains(e.target as Node)) {
+        setCalMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCalMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [calMenuOpen]);
 
   const today = todayKey();
   const weekKeys = getWeekKeys(anchorDate);
@@ -229,26 +266,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             onChange={handleIcsUpload}
             style={{ display: 'none' }}
           />
-          <button
-            type="button"
-            className="btn btn-sm btn-soft hide-mobile"
-            style={{ gap: 7, padding: '0 12px' }}
-            onClick={() => fileRef.current?.click()}
-            title="Import .ics calendar"
-          >
-            <IconUpload size={13} />
-            <span>Import .ics</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-soft hide-mobile"
-            style={{ gap: 7, padding: '0 12px' }}
-            onClick={handleIcsExport}
-            title="Export to Apple or Google Calendar"
-          >
-            <IconDownload size={13} />
-            <span>Export .ics</span>
-          </button>
 
           <button
             type="button"
@@ -258,6 +275,77 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <IconPlus size={13} />
             Event
           </button>
+
+          <div ref={calMenuRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ width: 32, padding: 0, justifyContent: 'center' }}
+              aria-label="Calendar options"
+              aria-expanded={calMenuOpen}
+              onClick={() => setCalMenuOpen((v) => !v)}
+              title="Sync, import, or export calendar"
+            >
+              <IconDots size={16} />
+            </button>
+            {calMenuOpen && (
+              <div className="notes-snippet-popover" style={{ left: 'auto', right: 0, width: 220 }}>
+                <div className="notes-menu-section">Calendar feeds</div>
+                {feedCount > 0 && (
+                  <button
+                    type="button"
+                    className="notes-snippet-item"
+                    disabled={isSyncingFeeds}
+                    onClick={() => {
+                      onSyncAllFeeds();
+                      setCalMenuOpen(false);
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <IconRefresh size={13} /> {isSyncingFeeds ? 'Syncing…' : `Sync feeds (${feedCount})`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="notes-snippet-item"
+                  onClick={() => {
+                    onOpenCalendarSettings();
+                    setCalMenuOpen(false);
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <IconSliders size={13} /> {feedCount > 0 ? 'Manage feeds' : 'Link calendar feed'}
+                  </span>
+                </button>
+                <div className="notes-menu-section">Files (.ics)</div>
+                <button
+                  type="button"
+                  className="notes-snippet-item"
+                  onClick={() => {
+                    fileRef.current?.click();
+                    setCalMenuOpen(false);
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <IconUpload size={13} /> Import .ics file
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="notes-snippet-item"
+                  onClick={() => {
+                    handleIcsExport();
+                    setCalMenuOpen(false);
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <IconDownload size={13} /> Export .ics backup
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -690,24 +778,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             ))}
           </div>
 
-          <div style={{ marginTop: 22, paddingTop: 12, borderTop: '1px solid var(--rule-soft)' }}>
-            <button
-              type="button"
-              className="btn btn-xs btn-soft"
-              style={{ width: '100%' }}
-              onClick={() => fileRef.current?.click()}
-            >
-              <IconUpload size={12} /> Import .ics file
-            </button>
-            <button
-              type="button"
-              className="btn btn-xs btn-soft"
-              style={{ width: '100%', marginTop: 6 }}
-              onClick={handleIcsExport}
-            >
-              <IconDownload size={12} /> Export .ics to phone
-            </button>
-          </div>
         </aside>
       </div>
     </div>

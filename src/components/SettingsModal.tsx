@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { AgentSettings, AlmanacState, Course, SchedulePreferences, ThemeMode } from '../types';
-import { minToTimeInput, timeInputToMin, uid } from '../lib/date';
+import { AgentSettings, AlmanacState, CalendarFeed, CalendarFeedKind, Course, SchedulePreferences, ThemeMode, ThemePackId } from '../types';
+import { formatTimestamp, minToTimeInput, timeInputToMin, uid } from '../lib/date';
 import {
   notificationPermission,
   requestNotificationPermission,
@@ -11,37 +11,85 @@ import { IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
 
 interface SettingsModalProps {
   open: boolean;
+  initialTab?: 'appearance' | 'calendars';
   state: AlmanacState;
   onClose: () => void;
   onUpdatePrefs: (prefs: SchedulePreferences) => void;
   onUpdateAgentSettings: (settings: AgentSettings) => void;
   onSaveCourses: (courses: Course[]) => void;
+  onAddFeed: (feed: Omit<CalendarFeed, 'id'>) => Promise<void>;
+  onSyncFeed: (feedId: string) => Promise<void>;
+  onSyncAllFeeds: () => Promise<void>;
+  onToggleFeed: (feedId: string) => void;
+  onDeleteFeed: (feedId: string) => void;
+  syncingFeedIds: Set<string>;
   onImportBackup: (state: AlmanacState) => void;
   onResetDemo: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  initialTab = 'appearance',
   state,
   onClose,
   onUpdatePrefs,
   onUpdateAgentSettings,
   onSaveCourses,
+  onAddFeed,
+  onSyncFeed,
+  onSyncAllFeeds,
+  onToggleFeed,
+  onDeleteFeed,
+  syncingFeedIds,
   onImportBackup,
   onResetDemo,
 }) => {
-  const [tab, setTab] = useState<'appearance' | 'schedule' | 'courses' | 'agents' | 'data'>('appearance');
+  const [tab, setTab] = useState<'appearance' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data'>(initialTab);
   const [perm, setPerm] = useState(notificationPermission());
   const [newCode, setNewCode] = useState('');
   const [newName, setNewName] = useState('');
   const [newInstructor, setNewInstructor] = useState('');
   const [newRoom, setNewRoom] = useState('');
+  const [feedLabel, setFeedLabel] = useState('');
+  const [feedUrl, setFeedUrl] = useState('');
+  const [feedKind, setFeedKind] = useState<CalendarFeedKind>('canvas');
+  const [feedImportTasks, setFeedImportTasks] = useState(true);
+  const [feedBusy, setFeedBusy] = useState(false);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
   const { schedulePrefs: p, agentSettings: a } = state;
+  const feeds = state.calendarFeeds ?? [];
   const activeTheme: ThemeMode = a.theme ?? 'light';
+  const activePack: ThemePackId = a.themePack ?? 'almanac';
+
+  const handleAddFeed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feedUrl.trim() || feedBusy) return;
+    setFeedBusy(true);
+    try {
+      await onAddFeed({
+        label:
+          feedLabel.trim() ||
+          (feedKind === 'canvas'
+            ? 'Canvas Calendar'
+            : feedKind === 'google'
+            ? 'Google Calendar'
+            : feedKind === 'apple'
+            ? 'Apple Calendar'
+            : 'External Calendar'),
+        url: feedUrl.trim(),
+        kind: feedKind,
+        enabled: true,
+        importAssignmentsAsTasks: feedKind === 'canvas' ? feedImportTasks : false,
+      });
+      setFeedLabel('');
+      setFeedUrl('');
+    } finally {
+      setFeedBusy(false);
+    }
+  };
 
   const handleRequestNotif = async () => {
     const res = await requestNotificationPermission();
@@ -102,6 +150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {([
             ['appearance', 'Display'],
             ['schedule', 'Schedule'],
+            ['calendars', 'Calendars'],
             ['courses', 'Courses'],
             ['agents', 'Assistants'],
             ['data', 'Backup'],
@@ -178,6 +227,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            <div>
+              <label className="field-label" style={{ marginBottom: 10 }}>
+                Color Pack
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {([
+                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
+                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
+                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
+                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
+                ]).map((pack) => {
+                  const selected = activePack === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
+                      style={{
+                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
+                        borderRadius: 'var(--radius)',
+                        padding: '10px 11px',
+                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
+                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                          {pack.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <label className="field-label">Your name</label>
@@ -201,6 +297,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'schedule' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <label className="field-label" style={{ marginBottom: 10 }}>
+                Color Pack
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {([
+                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
+                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
+                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
+                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
+                ]).map((pack) => {
+                  const selected = activePack === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
+                      style={{
+                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
+                        borderRadius: 'var(--radius)',
+                        padding: '10px 11px',
+                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
+                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                          {pack.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <label className="field-label">Day starts</label>
@@ -219,6 +362,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={minToTimeInput(p.dayEndMin)}
                   onChange={(e) => onUpdatePrefs({ ...p, dayEndMin: timeInputToMin(e.target.value) })}
                 />
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label" style={{ marginBottom: 10 }}>
+                Color Pack
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {([
+                  { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
+                  { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
+                  { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
+                  { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
+                ]).map((pack) => {
+                  const selected = activePack === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => onUpdateAgentSettings({ ...a, themePack: pack.id })}
+                      style={{
+                        border: `1.5px solid ${selected ? 'var(--accent)' : 'var(--rule-soft)'}`,
+                        borderRadius: 'var(--radius)',
+                        padding: '10px 11px',
+                        background: selected ? 'var(--accent-wash)' : 'var(--paper-elevated)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        transition: 'border-color 180ms var(--ease), background-color 180ms var(--ease)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <span style={{ width: 16, height: 16, borderRadius: 999, background: pack.swatch, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.12)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.paper, border: '1px solid var(--rule)' }} />
+                        <span style={{ width: 12, height: 12, borderRadius: 999, background: pack.dark, border: '1px solid var(--rule)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{pack.label}</div>
+                        <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-muted)' }}>
+                          {pack.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -288,6 +478,157 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => onUpdatePrefs({ ...p, dailyFreeTargetMin: Number(e.target.value) || 0 })}
                 />
               </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'calendars' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                  Link Canvas, Google, or Apple Feed
+                </span>
+                {feeds.length > 0 && (
+                  <button type="button" className="btn btn-xs" onClick={onSyncAllFeeds}>
+                    Sync all
+                  </button>
+                )}
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
+                Paste any private <code>.ics</code> or <code>webcal://</code> link. Almanac refreshes automatically when opened and deduplicates events cleanly.
+              </p>
+
+              <form onSubmit={handleAddFeed} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 8 }}>
+                  <select
+                    className="field-select"
+                    value={feedKind}
+                    onChange={(e) => setFeedKind(e.target.value as CalendarFeedKind)}
+                  >
+                    <option value="canvas">Canvas</option>
+                    <option value="google">Google Calendar</option>
+                    <option value="apple">Apple iCloud</option>
+                    <option value="outlook">Outlook</option>
+                    <option value="other">Other .ics</option>
+                  </select>
+                  <input
+                    className="field-input"
+                    placeholder="Label (e.g. Fall Canvas)"
+                    value={feedLabel}
+                    onChange={(e) => setFeedLabel(e.target.value)}
+                  />
+                </div>
+
+                <input
+                  className="field-input font-mono"
+                  style={{ fontSize: 12 }}
+                  placeholder="https://... .ics or webcal://..."
+                  value={feedUrl}
+                  onChange={(e) => setFeedUrl(e.target.value)}
+                  required
+                />
+
+                {feedKind === 'canvas' && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={feedImportTasks}
+                      onChange={(e) => setFeedImportTasks(e.target.checked)}
+                    />
+                    Also pull upcoming Canvas deadlines into Tasks
+                  </label>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-faint)' }}>
+                    {feedKind === 'canvas' && 'Canvas → Calendar → Calendar Feed (bottom right)'}
+                    {feedKind === 'google' && 'Google Calendar → Settings → Secret address in iCal format'}
+                    {feedKind === 'apple' && 'iCloud Calendar → Share icon → Public Calendar URL'}
+                    {feedKind === 'outlook' && 'Outlook → Settings → Shared calendars → Publish ICS'}
+                    {feedKind === 'other' && 'Any public or secret RFC 5545 .ics URL'}
+                  </span>
+                  <button type="submit" className="btn btn-sm btn-primary" disabled={!feedUrl.trim() || feedBusy}>
+                    {feedBusy ? 'Syncing…' : 'Add & sync'}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {feeds.length > 0 && (
+              <div>
+                <div className="eyebrow" style={{ marginBottom: 8 }}>
+                  Connected feeds ({feeds.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {feeds.map((f) => {
+                    const isSyncing = syncingFeedIds.has(f.id);
+                    return (
+                      <div
+                        key={f.id}
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: 'var(--radius)',
+                          background: 'var(--paper-tint)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 12,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 13.5 }}>{f.label}</strong>
+                            <span className="tag" style={{ textTransform: 'capitalize' }}>
+                              {f.kind}
+                            </span>
+                            {f.kind === 'canvas' && f.importAssignmentsAsTasks && (
+                              <span className="tag tag-accent">→ Tasks</span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: f.lastError ? 'var(--accent-ink)' : 'var(--ink-faint)', marginTop: 3 }}>
+                            {f.lastError
+                              ? f.lastError
+                              : f.lastSyncedAt
+                              ? `Synced ${formatTimestamp(f.lastSyncedAt)} · ${f.lastEventCount ?? 0} events`
+                              : 'Not synced yet'}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button type="button" className="btn btn-xs btn-soft" onClick={() => onToggleFeed(f.id)}>
+                            {f.enabled ? 'On' : 'Paused'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs"
+                            disabled={isSyncing}
+                            onClick={() => onSyncFeed(f.id)}
+                          >
+                            {isSyncing ? 'Syncing…' : 'Sync'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-soft"
+                            onClick={() => onDeleteFeed(f.id)}
+                            aria-label={`Remove ${f.label}`}
+                          >
+                            <IconTrash size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div style={{ borderRadius: 'var(--radius)', padding: '14px 16px', background: 'var(--accent-wash)', fontSize: 12.5, lineHeight: 1.55 }}>
+              <strong style={{ display: 'block', marginBottom: 4, color: 'var(--accent-ink)' }}>
+                Two-way Google Calendar sync (next step)
+              </strong>
+              Live <code>.ics</code> feeds above pull changes in automatically (read-only). When you’re ready for Almanac edits to write back to Google Calendar too, we’ll pair <strong>Supabase login</strong> with <strong>Google OAuth</strong> (documented in <code>docs/two-way-sync.md</code>).
             </div>
           </div>
         )}

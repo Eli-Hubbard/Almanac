@@ -101,8 +101,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         { id: 'go_cal', group: 'Jump', title: 'Calendar', sub: 'Day, week & time blocking', run: () => { onNavigate('calendar'); onClose(); } },
         { id: 'go_inbox', group: 'Jump', title: 'Inbox', sub: 'Split triage & replies', run: () => { onNavigate('inbox'); onClose(); } },
         { id: 'go_tasks', group: 'Jump', title: 'Tasks', sub: 'List & Kanban board', run: () => { onNavigate('tasks'); onClose(); } },
-        { id: 'go_notes', group: 'Jump', title: 'Notes', sub: 'Course notebook', run: () => { onNavigate('notes'); onClose(); } },
-        { id: 'go_files', group: 'Jump', title: 'Class Downloads', sub: 'Expandable offline files', run: () => { onNavigate('files'); onClose(); } },
+        { id: 'go_notes', group: 'Jump', title: 'Notes', sub: 'Nested vault, Markdown & Kanban', run: () => { onNavigate('notes'); onClose(); } },
+        { id: 'go_files', group: 'Jump', title: 'Files', sub: 'Nested local folders & previews', run: () => { onNavigate('files'); onClose(); } },
+        { id: 'go_map', group: 'Jump', title: '3D Library', sub: 'Bookshelf & constellation graph', run: () => { onNavigate('mindmap'); onClose(); } },
         { id: 'act_plan', group: 'Timekeeper', title: 'Plan my day (lunch, dinner & study)', sub: 'Choose meal windows first', run: () => { onOpenPlanDay(); onClose(); } },
         { id: 'act_theme', group: 'Display', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`, sub: 'Toggle appearance', run: () => { onToggleTheme(); onClose(); } },
       ];
