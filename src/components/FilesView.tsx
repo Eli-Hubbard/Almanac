@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ClassFile, Course, FileKind, LocalVaultInfo } from '../types';
-import { formatBytes, formatTimestamp } from '../lib/date';
-import { expandAncestorFolders, normalizeFolderPath } from '../lib/vaultTree';
-import { FolderTree } from './FolderTree';
+import { expandAncestorFolders } from '../lib/vaultTree';
 import { MarkdownNote } from './MarkdownNote';
 import {
   IconChevronLeft,
@@ -10,9 +8,10 @@ import {
   IconCopy,
   IconDownload,
   IconEdit,
-  IconExpand,
   IconFolder,
+  IconPin,
   IconTrash,
+  IconUpload,
   IconX,
 } from './Icons';
 
@@ -27,7 +26,7 @@ interface FilesViewProps {
   onUploadFile: (file: File, courseId?: string, kind?: FileKind, folderPath?: string) => Promise<void>;
   onUploadFiles: (files: FileList, targetFolder: string) => void;
   onReadFileBlob: (file: ClassFile) => Promise<Blob | null>;
-  onEditFileInNotes: (file: ClassFile) => void;
+  onOpenFileInNotes: (file: ClassFile, editMode: boolean) => void;
   onMoveFile: (fileId: string, targetFolder: string) => void;
   onDownloadFile: (file: ClassFile) => void;
   onTogglePin: (id: string) => void;
@@ -42,17 +41,6 @@ interface FilesViewProps {
   onOpenMindMap: (folderFilter?: string) => void;
 }
 
-const FILE_DRAG_MIME = 'application/x-almanac-file';
-
-const KIND_LABELS: Record<FileKind, string> = {
-  syllabus: 'Syllabus',
-  slides: 'Slides',
-  reading: 'Reading',
-  problem_set: 'Problem Set',
-  lab: 'Lab Sheet',
-  handout: 'Handout',
-};
-
 interface PreviewData {
   file: ClassFile;
   text?: string;
@@ -61,44 +49,91 @@ interface PreviewData {
 
 type ScopeFilter = 'all' | 'media' | 'text';
 
+type VisualType = 'PDF' | 'Slides' | 'Image' | 'Lab' | 'Reading' | 'Doc';
+
+const VISUAL_TONES: Record<VisualType, { fg: string; tint: string; badge: string }> = {
+  PDF: {
+    fg: '#b84222',
+    tint: 'color-mix(in srgb, #c94a22 11%, var(--paper-elevated))',
+    badge: 'color-mix(in srgb, #c94a22 14%, var(--paper-card))',
+  },
+  Slides: {
+    fg: '#9e6616',
+    tint: 'color-mix(in srgb, #c48520 12%, var(--paper-elevated))',
+    badge: 'color-mix(in srgb, #c48520 15%, var(--paper-card))',
+  },
+  Image: {
+    fg: '#2e6f52',
+    tint: 'color-mix(in srgb, #388060 12%, var(--paper-elevated))',
+    badge: 'color-mix(in srgb, #388060 14%, var(--paper-card))',
+  },
+  Lab: {
+    fg: '#266173',
+    tint: 'color-mix(in srgb, #2e768c 12%, var(--paper-elevated))',
+    badge: 'color-mix(in srgb, #2e768c 14%, var(--paper-card))',
+  },
+  Reading: {
+    fg: '#7a3752',
+    tint: 'color-mix(in srgb, #914061 11%, var(--paper-elevated))',
+    badge: 'color-mix(in srgb, #914061 14%, var(--paper-card))',
+  },
+  Doc: {
+    fg: 'var(--ink-muted)',
+    tint: 'var(--paper-tint)',
+    badge: 'var(--paper-deep)',
+  },
+};
+
+const isImageFile = (f: ClassFile) =>
+  f.mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|heic)$/i.test(f.name);
+
+const isPdfFile = (f: ClassFile) =>
+  f.mimeType === 'application/pdf' || /\.pdf$/i.test(f.name);
+
+const isEditableText = (f: ClassFile) =>
+  /\.(md|markdown|txt)$/i.test(f.name) || f.mimeType === 'text/markdown';
+
+const isMarkdownFile = (f: ClassFile) =>
+  /\.(md|markdown)$/i.test(f.name) || f.mimeType === 'text/markdown';
+
+const isTextDoc = (f: ClassFile) =>
+  /\.(md|markdown|txt|csv|r|py|json)$/i.test(f.name) || f.mimeType.startsWith('text/');
+
+function getVisualType(f: ClassFile): VisualType {
+  if (isImageFile(f)) return 'Image';
+  if (isPdfFile(f)) return 'PDF';
+  if (f.kind === 'slides' || /\.(pptx?|key|odp)$/i.test(f.name)) return 'Slides';
+  if (f.kind === 'lab') return 'Lab';
+  if (f.kind === 'reading') return 'Reading';
+  return 'Doc';
+}
+
+function getFriendlyTitle(name: string): string {
+  const withoutExt = name.replace(/\.(pdf|md|markdown|txt|pptx?|key|docx?|xlsx?|csv|png|jpe?g|webp|gif|svg|json|py|r)$/i, '');
+  const cleaned = withoutExt.replace(/[_]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return cleaned || name;
+}
+
 export const FilesView: React.FC<FilesViewProps> = ({
-  courses,
   files,
   vaultFolders,
-  vaultInfo,
-  vaultBusy,
   embedded = false,
-  externalSelectedFolder,
   onUploadFiles,
   onReadFileBlob,
-  onEditFileInNotes,
+  onOpenFileInNotes,
   onMoveFile,
   onDownloadFile,
   onTogglePin,
   onDeleteFile,
-  onCreateFolder,
-  onDeleteFolder,
-  onConnectVault,
-  onReconnectVault,
-  onSyncVault,
-  onImportFolder,
-  onDisconnectVault,
 }) => {
   const [scope, setScope] = useState<ScopeFilter>('all');
-  const [courseFilter, setCourseFilter] = useState('all');
-  const [localFolder, setLocalFolder] = useState<string | null>(null);
-  const selectedFolder = embedded ? (externalSelectedFolder ?? null) : localFolder;
-  const setSelectedFolder = setLocalFolder;
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
   const previewReqRef = useRef(0);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const [fullView, setFullView] = useState<PreviewData | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const courseCode = (id?: string) => courses.find((c) => c.id === id)?.code;
-  const isEditableText = (f: ClassFile) => /\.(md|markdown|txt)$/i.test(f.name) || f.mimeType === 'text/markdown';
-  const isMarkdownFile = (f: ClassFile) => /\.(md|markdown)$/i.test(f.name) || f.mimeType === 'text/markdown';
-  const isTextDoc = (f: ClassFile) => /\.(md|markdown|txt|csv|r|py|json)$/i.test(f.name) || f.mimeType.startsWith('text/');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Revoke object URL whenever preview changes or unmounts
   useEffect(() => {
@@ -121,15 +156,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
           if (scope === 'text') return isTextDoc(f);
           return true;
         })
-        .filter((f) => {
-          if (selectedFolder === null) return true;
-          const fp = normalizeFolderPath(f.folderPath);
-          if (selectedFolder === '') return fp === '';
-          return fp === selectedFolder || fp.startsWith(`${selectedFolder}/`);
-        })
-        .filter((f) => courseFilter === 'all' || f.courseId === courseFilter)
         .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.uploadedAt.localeCompare(a.uploadedAt)),
-    [files, scope, selectedFolder, courseFilter]
+    [files, scope]
   );
 
   const loadFilePreview = async (f: ClassFile): Promise<{ text?: string; url?: string }> => {
@@ -143,13 +171,14 @@ export const FilesView: React.FC<FilesViewProps> = ({
       }
     }
     return {
-      text: f.generatedContent ?? 'File metadata saved locally. Connect the local folder or upload a document to view its contents.',
+      text: f.generatedContent ?? 'Preview is not available yet. Click Download to open this file.',
     };
   };
 
   const openPreview = async (f: ClassFile) => {
     const reqId = ++previewReqRef.current;
     setCopied(false);
+    setConfirmDeleteId(null);
     const data = await loadFilePreview(f);
     if (reqId !== previewReqRef.current) {
       if (data.url) URL.revokeObjectURL(data.url);
@@ -168,29 +197,28 @@ export const FilesView: React.FC<FilesViewProps> = ({
   useEffect(() => {
     if (!fullView) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullView(null);
-      else if (e.key === 'ArrowRight') stepFullView(1);
-      else if (e.key === 'ArrowLeft') stepFullView(-1);
+      if (e.key === 'Escape') {
+        setConfirmDeleteId(null);
+        setFullView(null);
+      } else if (e.key === 'ArrowRight') {
+        stepFullView(1);
+      } else if (e.key === 'ArrowLeft') {
+        stepFullView(-1);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [fullView, filtered]);
 
+  // Keep modal file state fresh if pinned/moved externally
+  const activeModalFile = useMemo(() => {
+    if (!fullView) return null;
+    return files.find((x) => x.id === fullView.file.id) ?? fullView.file;
+  }, [fullView, files]);
+
   const mediaCount = files.filter((f) => !isTextDoc(f)).length;
   const textCount = files.filter((f) => isTextDoc(f)).length;
   const fullIdx = fullView ? filtered.findIndex((x) => x.id === fullView.file.id) : -1;
-
-  // Group files cleanly by folder location for a crisp directory index
-  const grouped = useMemo(() => {
-    const map = new Map<string, ClassFile[]>();
-    for (const f of filtered) {
-      const key = normalizeFolderPath(f.folderPath);
-      const list = map.get(key) ?? [];
-      list.push(f);
-      map.set(key, list);
-    }
-    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  }, [filtered]);
 
   return (
     <div
@@ -215,8 +243,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
         setDragActive(false);
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           e.preventDefault();
-          const targetFolder = selectedFolder && selectedFolder.length > 0 ? selectedFolder : '';
-          onUploadFiles(e.dataTransfer.files, targetFolder);
+          onUploadFiles(e.dataTransfer.files, '');
         }
       }}
       style={{ position: 'relative' }}
@@ -227,238 +254,314 @@ export const FilesView: React.FC<FilesViewProps> = ({
             padding: '22px clamp(16px, 3vw, 36px) 16px',
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'flex-end',
+            alignItems: 'center',
             flexWrap: 'wrap',
             gap: 12,
           }}
         >
-          <div>
-            <div className="eyebrow" style={{ marginBottom: 4 }}>
-              Vault index &amp; attachments · PDFs, slides &amp; handouts
-            </div>
-            <h1 className="display-md">Attachments</h1>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div className="seg-group">
-              <button type="button" className={`seg-btn ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
-                All ({files.length})
-              </button>
-              <button type="button" className={`seg-btn ${scope === 'media' ? 'active' : ''}`} onClick={() => setScope('media')}>
-                PDFs &amp; Media ({mediaCount})
-              </button>
-              <button type="button" className={`seg-btn ${scope === 'text' ? 'active' : ''}`} onClick={() => setScope('text')}>
-                Docs &amp; Text ({textCount})
-              </button>
-            </div>
+          <h1 className="display-md">Attachments</h1>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input
+              ref={uploadInputRef}
+              type="file"
+              multiple
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  onUploadFiles(e.target.files, '');
+                }
+                e.target.value = '';
+              }}
+            />
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => uploadInputRef.current?.click()}>
+              <IconUpload size={13} /> Upload files
+            </button>
           </div>
         </header>
       )}
 
-      <div className={`${embedded ? '' : 'files-vault-layout'} ${dragActive ? 'files-drop-active' : ''}`}>
-        {!embedded && (
-          <aside className="vault-sidebar">
-            <FolderTree
-              label="files"
-              folders={vaultFolders}
-              itemFolders={files.map((f) => f.folderPath)}
-              selectedFolder={selectedFolder}
-              onSelectFolder={setSelectedFolder}
-              onCreateFolder={onCreateFolder}
-              onDeleteFolder={onDeleteFolder}
-              onDropItemOnFolder={(fileId, targetFolder) => onMoveFile(fileId, targetFolder)}
-              dragMimeType={FILE_DRAG_MIME}
-              vaultInfo={vaultInfo}
-              onConnectVault={onConnectVault}
-              onReconnectVault={onReconnectVault}
-              onSyncVault={onSyncVault}
-              onImportFolder={onImportFolder}
-              onUploadFiles={onUploadFiles}
-              onDisconnectVault={onDisconnectVault}
-              vaultBusy={vaultBusy}
-            />
-          </aside>
-        )}
-
-        {/* Clean Directory Index */}
-        <div className="files-vault-main">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingBottom: 14, borderBottom: '1px solid var(--rule-soft)' }}>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              {embedded && (
-                <div className="seg-group" style={{ marginRight: 6 }}>
-                  <button type="button" className={`seg-btn ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
-                    All ({files.length})
-                  </button>
-                  <button type="button" className={`seg-btn ${scope === 'media' ? 'active' : ''}`} onClick={() => setScope('media')}>
-                    PDFs &amp; Media ({mediaCount})
-                  </button>
-                  <button type="button" className={`seg-btn ${scope === 'text' ? 'active' : ''}`} onClick={() => setScope('text')}>
-                    Docs &amp; Text ({textCount})
-                  </button>
-                </div>
-              )}
-              <button type="button" className={`chip-btn ${courseFilter === 'all' ? 'active' : ''}`} onClick={() => setCourseFilter('all')}>
-                All courses
-              </button>
-              {courses.map((c) => (
-                <button key={c.id} type="button" className={`chip-btn ${courseFilter === c.id ? 'active' : ''}`} onClick={() => setCourseFilter(c.id)}>
-                  {c.code}
-                </button>
-              ))}
-            </div>
-            <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>
-              Drop files anywhere here to upload into {selectedFolder ? `/${selectedFolder}` : '/ (root)'}
-            </span>
+      <div
+        className={`files-vault-main ${dragActive ? 'files-drop-active' : ''}`}
+        style={{
+          padding: '20px clamp(16px, 3vw, 36px) 64px',
+          minHeight: 'calc(100vh - 160px)',
+          borderRadius: dragActive ? 'var(--radius-lg)' : undefined,
+          background: dragActive ? 'var(--accent-wash)' : undefined,
+          outline: dragActive ? '2px dashed var(--accent)' : undefined,
+          outlineOffset: dragActive ? -10 : undefined,
+          transition: 'background-color 220ms var(--ease-lux)',
+        }}
+      >
+        {/* Calm filter bar */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
+            marginBottom: 20,
+          }}
+        >
+          <div className="seg-group">
+            <button type="button" className={`seg-btn ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
+              All ({files.length})
+            </button>
+            <button type="button" className={`seg-btn ${scope === 'media' ? 'active' : ''}`} onClick={() => setScope('media')}>
+              PDFs &amp; Images ({mediaCount})
+            </button>
+            <button type="button" className={`seg-btn ${scope === 'text' ? 'active' : ''}`} onClick={() => setScope('text')}>
+              Docs ({textCount})
+            </button>
           </div>
 
-          {grouped.length === 0 ? (
-            <div style={{ padding: '48px 0', color: 'var(--ink-muted)', fontSize: 14 }}>
-              Nothing here yet. Drag files onto this page, or use <strong>Upload files</strong> in the sidebar.
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 22, marginTop: 18 }}>
-              {grouped.map(([folderPath, items]) => (
-                <section key={folderPath || '__root__'}>
-                  <div
-                    className="font-mono"
+          <span style={{ fontSize: 12.5, color: 'var(--ink-faint)' }}>
+            {dragActive ? 'Release to add files' : 'Drag files anywhere to add them'}
+          </span>
+        </div>
+
+        {/* Calm Visual Card Grid — zero folder paths, zero inline controls */}
+        {filtered.length === 0 ? (
+          <div
+            style={{
+              padding: '64px 20px',
+              textAlign: 'center',
+              color: 'var(--ink-muted)',
+              fontSize: 14.5,
+              borderRadius: 'var(--radius-lg)',
+              background: 'var(--paper-elevated)',
+              border: '1px dashed var(--rule)',
+            }}
+          >
+            No files here yet. Drag files onto this page or click <strong>Upload files</strong>.
+          </div>
+        ) : (
+          <div
+            className="attachments-grid"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+              gap: 14,
+            }}
+          >
+            {filtered.map((f) => {
+              const editable = isEditableText(f);
+              const vType = getVisualType(f);
+              const tone = VISUAL_TONES[vType];
+              const title = getFriendlyTitle(f.name);
+
+              return (
+                <div
+                  key={f.id}
+                  className="attachment-card"
+                  style={{
+                    position: 'relative',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    borderRadius: 'var(--radius-lg)',
+                    background: 'var(--paper-card)',
+                    border: '1px solid var(--rule-soft)',
+                    overflow: 'hidden',
+                    boxShadow: 'var(--shadow-soft)',
+                  }}
+                >
+                  {/* Visual Pushpin Badge when pinned */}
+                  {f.pinned && (
+                    <span
+                      className="attachment-pin-badge"
+                      title="Pinned"
+                      aria-label="Pinned"
+                      style={{
+                        position: 'absolute',
+                        top: 10,
+                        right: 10,
+                        zIndex: 3,
+                        width: 26,
+                        height: 26,
+                        borderRadius: '999px',
+                        background: 'var(--accent)',
+                        color: '#fff',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: '0 4px 12px rgba(24, 22, 20, 0.22)',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <IconPin size={13} filled />
+                    </span>
+                  )}
+
+                  {/* Clickable Card Body */}
+                  <button
+                    type="button"
+                    onClick={() => (editable ? onOpenFileInNotes(f, false) : void openPreview(f))}
+                    title={editable ? `Open "${title}"` : `View "${title}"`}
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: 7,
-                      fontSize: 11,
-                      color: 'var(--ink-faint)',
-                      paddingBottom: 6,
-                      borderBottom: '1px solid var(--rule-soft)',
-                      marginBottom: 4,
+                      flexDirection: 'column',
+                      width: '100%',
+                      flex: 1,
+                      textAlign: 'left',
                     }}
                   >
-                    <IconFolder size={12} />
-                    <span>{folderPath ? `/${folderPath}` : '/ (root)'}</span>
-                    <span style={{ opacity: 0.7 }}>· {items.length}</span>
-                  </div>
-
-                  {items.map((f) => {
-                    const editable = isEditableText(f);
-                    return (
+                    {/* Big Visual File-Type Tile */}
+                    <div
+                      className="attachment-tile"
+                      style={{
+                        height: 112,
+                        width: '100%',
+                        background: tone.tint,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        borderBottom: '1px solid var(--rule-soft)',
+                      }}
+                    >
                       <div
-                        key={f.id}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData(FILE_DRAG_MIME, f.id);
-                          e.dataTransfer.effectAllowed = 'move';
+                        style={{
+                          padding: '10px 18px',
+                          borderRadius: 'var(--radius)',
+                          background: 'var(--paper-card)',
+                          border: '1px solid var(--rule-soft)',
+                          boxShadow: '0 4px 14px rgba(24, 22, 20, 0.06)',
+                          color: tone.fg,
+                          fontFamily: 'var(--font-display)',
+                          fontSize: 22,
+                          fontWeight: 500,
+                          letterSpacing: '-0.02em',
+                          lineHeight: 1,
                         }}
-                        className="files-dir-row"
                       >
-                        <button
-                          type="button"
-                          className="files-dir-main"
-                          onClick={() => (editable ? onEditFileInNotes(f) : void openPreview(f))}
-                          title={editable ? 'Open and edit in Notes' : 'Preview file'}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                            <span style={{ fontWeight: 500, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {f.name}
-                            </span>
-                            {courseCode(f.courseId) && (
-                              <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)', flexShrink: 0 }}>
-                                {courseCode(f.courseId)}
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
-                            <span className="tag" style={{ fontSize: 10 }}>
-                              {KIND_LABELS[f.kind]}
-                            </span>
-                            <span className="font-mono tabular" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>
-                              {formatBytes(f.sizeBytes)} · {formatTimestamp(f.uploadedAt)}
-                            </span>
-                            {f.note && (
-                              <span style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 320 }}>
-                                {f.note}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-
-                        <div className="files-dir-actions">
-                          {editable ? (
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-primary"
-                              onClick={() => onEditFileInNotes(f)}
-                              title="Open directly in Notes editor"
-                            >
-                              <IconEdit size={12} /> Edit in Notes
-                            </button>
-                          ) : (
-                            <button type="button" className="btn btn-xs btn-soft" onClick={() => void openPreview(f)}>
-                              <IconExpand size={12} /> Open
-                            </button>
-                          )}
-
-                          <select
-                            className="field-select hide-mobile"
-                            style={{ width: 'auto', maxWidth: 130, padding: '3px 7px', fontSize: 10.5, fontFamily: 'var(--font-mono)' }}
-                            value={f.folderPath ?? ''}
-                            onChange={(e) => onMoveFile(f.id, e.target.value)}
-                            title="Move to folder"
-                          >
-                            <option value="">/</option>
-                            {allFolderOptions.map((fp) => (
-                              <option key={fp} value={fp}>
-                                /{fp}
-                              </option>
-                            ))}
-                          </select>
-
-                          <button
-                            type="button"
-                            className={`btn btn-xs ${f.pinned ? 'btn-accent' : 'btn-ghost'}`}
-                            onClick={() => onTogglePin(f.id)}
-                            title={f.pinned ? 'Unpin' : 'Pin'}
-                          >
-                            {f.pinned ? 'Pinned' : 'Pin'}
-                          </button>
-                          <button type="button" className="btn btn-xs btn-ghost" onClick={() => onDownloadFile(f)} title="Download">
-                            <IconDownload size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-ghost"
-                            style={{ color: 'var(--ink-faint)' }}
-                            onClick={() => onDeleteFile(f.id)}
-                            title="Remove file"
-                          >
-                            <IconTrash size={12} />
-                          </button>
-                        </div>
+                        {vType}
                       </div>
-                    );
-                  })}
-                </section>
-              ))}
-            </div>
-          )}
-        </div>
+                    </div>
+
+                    {/* Minimal Friendly Caption */}
+                    <div
+                      style={{
+                        padding: '14px 15px 15px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 9,
+                        flex: 1,
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontWeight: 500,
+                          fontSize: 14.5,
+                          lineHeight: 1.32,
+                          color: 'var(--ink)',
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {title}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 'auto' }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '2px 9px',
+                            borderRadius: 'var(--radius-pill)',
+                            background: tone.badge,
+                            color: tone.fg,
+                            fontSize: 11,
+                            fontWeight: 500,
+                            lineHeight: 1.35,
+                          }}
+                        >
+                          {vType}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Quiet Edit Button ONLY for editable text/markdown cards */}
+                  {editable && (
+                    <button
+                      type="button"
+                      className="attachment-edit-btn btn btn-xs btn-soft"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenFileInNotes(f, true);
+                      }}
+                      title={`Edit "${title}" in Notes`}
+                      aria-label={`Edit ${title}`}
+                      style={{
+                        position: 'absolute',
+                        bottom: 12,
+                        right: 12,
+                        zIndex: 2,
+                      }}
+                    >
+                      <IconEdit size={11} /> Edit
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Full Expanded Reader Modal */}
-      {fullView && (
-        <div className="backdrop" onClick={() => setFullView(null)}>
-          <div className="modal-panel modal-expanded" role="dialog" aria-modal="true" aria-label={fullView.file.name} onClick={(e) => e.stopPropagation()}>
-            <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--rule-soft)', background: 'var(--paper-elevated)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-              <div style={{ minWidth: 0 }}>
-                <div className="eyebrow">
-                  {fullView.file.folderPath ? `/${fullView.file.folderPath} · ` : ''}
-                  {KIND_LABELS[fullView.file.kind]} · {formatBytes(fullView.file.sizeBytes)}
-                </div>
-                <h2 className="display-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2 }}>
-                  {fullView.file.name}
+      {/* Expanded Viewer Modal — ALL management controls live cleanly inside here */}
+      {fullView && activeModalFile && (
+        <div
+          className="backdrop"
+          onClick={() => {
+            setConfirmDeleteId(null);
+            setFullView(null);
+          }}
+        >
+          <div
+            className="modal-panel modal-expanded"
+            role="dialog"
+            aria-modal="true"
+            aria-label={getFriendlyTitle(activeModalFile.name)}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                padding: '16px 22px',
+                borderBottom: '1px solid var(--rule-soft)',
+                background: 'var(--paper-elevated)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 14,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 'var(--radius-pill)',
+                    background: VISUAL_TONES[getVisualType(activeModalFile)].badge,
+                    color: VISUAL_TONES[getVisualType(activeModalFile)].fg,
+                    fontSize: 11,
+                    fontWeight: 500,
+                    flexShrink: 0,
+                  }}
+                >
+                  {getVisualType(activeModalFile)}
+                </span>
+                <h2
+                  className="display-sm"
+                  style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {getFriendlyTitle(activeModalFile.name)}
                 </h2>
               </div>
 
               <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
                 {filtered.length > 1 && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 4 }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 2 }}>
                     <button type="button" className="btn btn-xs btn-soft" onClick={() => stepFullView(-1)} aria-label="Previous file">
                       <IconChevronLeft size={13} />
                     </button>
@@ -471,14 +574,44 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   </div>
                 )}
 
-                {isEditableText(fullView.file) && (
+                <button
+                  type="button"
+                  className={`btn btn-xs ${activeModalFile.pinned ? 'btn-accent' : 'btn-soft'}`}
+                  onClick={() => onTogglePin(activeModalFile.id)}
+                >
+                  <IconPin size={12} filled={!!activeModalFile.pinned} />
+                  {activeModalFile.pinned ? 'Pinned' : 'Pin'}
+                </button>
+
+                <label
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--ink-muted)' }}
+                  title="Move file to folder"
+                >
+                  <IconFolder size={13} />
+                  <select
+                    className="field-select"
+                    style={{ width: 'auto', maxWidth: 155, padding: '4px 8px', fontSize: 11.5, fontFamily: 'var(--font-mono)' }}
+                    value={activeModalFile.folderPath ?? ''}
+                    onChange={(e) => onMoveFile(activeModalFile.id, e.target.value)}
+                    aria-label="Folder"
+                  >
+                    <option value="">Root folder</option>
+                    {allFolderOptions.map((fp) => (
+                      <option key={fp} value={fp}>
+                        /{fp}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {isEditableText(activeModalFile) && (
                   <button
                     type="button"
                     className="btn btn-xs btn-primary"
                     onClick={() => {
-                      const f = fullView.file;
+                      const f = activeModalFile;
                       setFullView(null);
-                      onEditFileInNotes(f);
+                      onOpenFileInNotes(f, true);
                     }}
                   >
                     <IconEdit size={12} /> Edit in Notes
@@ -495,17 +628,56 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   </button>
                 )}
 
-                <button type="button" className="btn btn-xs btn-soft" onClick={() => onDownloadFile(fullView.file)}>
+                <button type="button" className="btn btn-xs btn-soft" onClick={() => onDownloadFile(activeModalFile)}>
                   <IconDownload size={12} /> Download
                 </button>
-                <button type="button" onClick={() => setFullView(null)} aria-label="Close expanded view" style={{ padding: 6 }}>
+
+                {confirmDeleteId === activeModalFile.id ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-accent"
+                      onClick={() => {
+                        const id = activeModalFile.id;
+                        setConfirmDeleteId(null);
+                        setFullView(null);
+                        onDeleteFile(id);
+                      }}
+                    >
+                      Confirm remove
+                    </button>
+                    <button type="button" className="btn btn-xs btn-ghost" onClick={() => setConfirmDeleteId(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    style={{ color: 'var(--ink-muted)' }}
+                    onClick={() => setConfirmDeleteId(activeModalFile.id)}
+                    title="Remove file"
+                  >
+                    <IconTrash size={12} /> Remove
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    setFullView(null);
+                  }}
+                  aria-label="Close preview"
+                  style={{ padding: 6 }}
+                >
                   <IconX size={18} />
                 </button>
               </div>
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', padding: '22px clamp(16px, 4vw, 44px)', background: 'var(--paper)' }}>
-              {fullView.text !== undefined && isMarkdownFile(fullView.file) ? (
+              {fullView.text !== undefined && isMarkdownFile(activeModalFile) ? (
                 <div style={{ maxWidth: '76ch', margin: '0 auto', fontSize: 15.5 }}>
                   <MarkdownNote content={fullView.text} onToggleCheckbox={() => undefined} />
                 </div>
@@ -513,15 +685,23 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 <pre className="font-mono" style={{ whiteSpace: 'pre-wrap', fontSize: 13.5, lineHeight: 1.72, maxWidth: '82ch', margin: '0 auto' }}>
                   {fullView.text}
                 </pre>
-              ) : fullView.url && fullView.file.mimeType.startsWith('image/') ? (
+              ) : fullView.url && isImageFile(activeModalFile) ? (
                 <div style={{ textAlign: 'center' }}>
-                  <img src={fullView.url} alt={fullView.file.name} style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: 'var(--radius)', border: '1px solid var(--rule-soft)' }} />
+                  <img
+                    src={fullView.url}
+                    alt={getFriendlyTitle(activeModalFile.name)}
+                    style={{ maxWidth: '100%', maxHeight: '72vh', borderRadius: 'var(--radius)', border: '1px solid var(--rule-soft)' }}
+                  />
                 </div>
-              ) : fullView.url && fullView.file.mimeType === 'application/pdf' ? (
-                <iframe src={fullView.url} title={fullView.file.name} style={{ width: '100%', height: '100%', minHeight: 520, border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)' }} />
+              ) : fullView.url && isPdfFile(activeModalFile) ? (
+                <iframe
+                  src={fullView.url}
+                  title={getFriendlyTitle(activeModalFile.name)}
+                  style={{ width: '100%', height: '100%', minHeight: 520, border: '1px solid var(--rule-soft)', borderRadius: 'var(--radius)' }}
+                />
               ) : (
                 <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
-                  Inline preview isn’t available for this file format. Click <strong>Download</strong> to open it.
+                  Preview isn’t available for this file type. Click <strong>Download</strong> to open it.
                 </div>
               )}
             </div>

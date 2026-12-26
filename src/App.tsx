@@ -83,6 +83,7 @@ import { PlanDayModal } from './components/PlanDayModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PeekTarget, SidePeekDrawer } from './components/SidePeekDrawer';
 import { FocusTimerBar } from './components/FocusTimerBar';
+import { ShortcutsModal } from './components/ShortcutsModal';
 
 const MindMapView = lazy(() =>
   import('./components/MindMapView').then((m) => ({ default: m.MindMapView }))
@@ -121,6 +122,7 @@ export const App: React.FC = () => {
   const [activeAgent, setActiveAgent] = useState<AgentId>('inbox');
   const [agentBusy, setAgentBusy] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars'>('appearance');
   const [syncingFeedIds, setSyncingFeedIds] = useState<Set<string>>(() => new Set());
@@ -309,10 +311,16 @@ export const App: React.FC = () => {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+
+      if (mod && key === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !inEditable) {
+      } else if (mod && e.key === '/') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      } else if (mod && !e.shiftKey && key === 'z' && !inEditable) {
         const entry = undoStackRef.current.pop();
         if (entry) {
           e.preventDefault();
@@ -321,16 +329,49 @@ export const App: React.FC = () => {
         }
       } else if (e.key === 'Escape') {
         if (paletteOpen) setPaletteOpen(false);
+        else if (shortcutsOpen) setShortcutsOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (agentOpen) setAgentOpen(false);
         else if (eventModal) setEventModal(null);
         else if (planDayDate !== null) setPlanDayDate(null);
         else if (peekTarget) setPeekTarget(null);
+      } else if (!inEditable && !mod && !e.altKey) {
+        const anyOverlay =
+          paletteOpen || shortcutsOpen || settingsOpen || agentOpen || eventModal !== null || planDayDate !== null || peekTarget !== null;
+        if (e.key === '?') {
+          e.preventDefault();
+          setShortcutsOpen((v) => !v);
+        } else if (!anyOverlay) {
+          if (e.key === '1') { e.preventDefault(); setView('desk'); }
+          else if (e.key === '2') { e.preventDefault(); setView('calendar'); }
+          else if (e.key === '3') { e.preventDefault(); setView('inbox'); }
+          else if (e.key === '4') { e.preventDefault(); setView('tasks'); }
+          else if (e.key === '5') { e.preventDefault(); setView('notes'); }
+          else if (e.key === '6') { e.preventDefault(); setView('mindmap'); }
+          else if (e.shiftKey && key === 'v') {
+            e.preventDefault();
+            setView('notes');
+            setVaultTab((t) => (t === 'notes' ? 'attachments' : 'notes'));
+          } else if (e.shiftKey && key === 'd') {
+            e.preventDefault();
+            const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+            setState((s) => ({ ...s, agentSettings: { ...s.agentSettings, theme: next } }));
+          } else if (key === 'p' && !e.shiftKey) {
+            e.preventDefault();
+            setPlanDayDate(todayKey());
+          } else if (key === 'c' && !e.shiftKey) {
+            e.preventDefault();
+            setEventModal({ date: todayKey(), startMin: 600, endMin: 660 });
+          } else if (key === 'a' && !e.shiftKey && view !== 'mindmap' && state.agentSettings.showAssistants !== false) {
+            e.preventDefault();
+            setAgentOpen((v) => !v);
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [paletteOpen, settingsOpen, agentOpen, eventModal, planDayDate, peekTarget]);
+  }, [paletteOpen, shortcutsOpen, settingsOpen, agentOpen, eventModal, planDayDate, peekTarget, resolvedTheme, view, state.agentSettings.showAssistants]);
 
   // Scroll to top when switching views and exit Notes focus mode when leaving Notes
   useEffect(() => {
@@ -1241,7 +1282,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleEditFileInNotes = async (file: ClassFile) => {
+  const handleOpenFileInNotes = async (file: ClassFile, editMode: boolean) => {
     const fileVp = normalizeFolderPath(getFileVaultPath(file));
     const existing = state.notes.find(
       (n) =>
@@ -1251,7 +1292,7 @@ export const App: React.FC = () => {
     );
     if (existing) {
       setSelectedNoteId(existing.id);
-      setNotePreferredMode('edit');
+      setNotePreferredMode(editMode ? 'edit' : 'read');
       setView('notes');
       return;
     }
@@ -1272,9 +1313,9 @@ export const App: React.FC = () => {
     };
     handleSaveNote(created);
     setSelectedNoteId(created.id);
-    setNotePreferredMode('edit');
+    setNotePreferredMode(editMode ? 'edit' : 'read');
     setView('notes');
-    showToast(`Opened "${created.title}" for editing in Notes.`);
+    showToast(editMode ? `Opened "${created.title}" for editing.` : `Opened "${created.title}" in Read mode.`);
   };
 
   const handleMoveFile = async (fileId: string, rawTargetFolder: string) => {
@@ -1475,11 +1516,12 @@ export const App: React.FC = () => {
       events={state.events}
       theme={themePref}
       resolvedTheme={resolvedTheme}
-      focusMode={view === 'notes' && notesFocusMode}
+      focusMode={(view === 'notes' && notesFocusMode) || view === 'mindmap'}
       showAssistants={showAssistants}
       onToggleTheme={handleToggleTheme}
       onOpenAgent={(agent) => openAgentWithPrompt(agent)}
       onOpenPalette={() => setPaletteOpen(true)}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
       onOpenSettings={() => {
         setSettingsInitialTab('appearance');
         setSettingsOpen(true);
@@ -1591,7 +1633,7 @@ export const App: React.FC = () => {
           autoOpenComposer={autoOpenComposer}
           onClearAutoComposer={() => setAutoOpenComposer(false)}
           showAssistants={showAssistants}
-          modalsOpen={agentOpen || paletteOpen || settingsOpen || planDayDate !== null || eventModal !== null || peekTarget !== null}
+          modalsOpen={agentOpen || paletteOpen || shortcutsOpen || settingsOpen || planDayDate !== null || eventModal !== null || peekTarget !== null}
           onSelectEmail={handleSelectEmail}
           onMarkDone={handleMarkEmailDone}
           onSnooze={handleSnoozeEmail}
@@ -1655,7 +1697,7 @@ export const App: React.FC = () => {
           onUploadFile={handleUploadFile}
           onUploadFiles={(fl, folder) => void handleUploadFiles(fl, folder)}
           onReadFileBlob={handleReadFileBlob}
-          onEditFileInNotes={(f) => void handleEditFileInNotes(f)}
+          onOpenFileInNotes={(f, editMode) => void handleOpenFileInNotes(f, editMode)}
           onMoveFile={(id, folder) => void handleMoveFile(id, folder)}
           onDownloadFile={handleDownloadFile}
           onTogglePinFile={(id) =>
@@ -1710,6 +1752,8 @@ export const App: React.FC = () => {
               setView('notes');
             }}
             onConnectVault={() => void handleConnectVault()}
+            onExitLibrary={() => setView('desk')}
+            onCreateFolder={(fp) => void handleCreateFolder(fp)}
           />
         </Suspense>
       )}
@@ -1812,8 +1856,15 @@ export const App: React.FC = () => {
         onQuickAddTask={(text) => handleQuickAddTask(text)}
         onRunAgent={openAgentWithPrompt}
         onOpenPlanDay={() => setPlanDayDate(today)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleTheme={handleToggleTheme}
         resolvedTheme={resolvedTheme}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        showAssistants={showAssistants}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       <PlanDayModal

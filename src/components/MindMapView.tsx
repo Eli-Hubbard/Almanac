@@ -11,6 +11,7 @@ import {
 import { formatBytes } from '../lib/date';
 import { LibraryItemRef, LibraryScene } from './LibraryScene';
 import {
+  IconArrowLeft,
   IconBook,
   IconEdit,
   IconFolder,
@@ -35,6 +36,36 @@ interface MindMapViewProps {
   onPeekNote: (noteId: string) => void;
   onOpenFiles: () => void;
   onConnectVault: () => void;
+  onExitLibrary?: () => void;
+  onCreateFolder?: (fullPath: string) => void;
+}
+
+const ROMAN_NUMERALS = new Set(['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']);
+
+function cleanFolderSuggestion(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/{2,}/g, '/')
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return 'New Shelf';
+  const isAllCaps = cleaned === cleaned.toUpperCase() && /[A-Z]/.test(cleaned);
+  if (!isAllCaps) return cleaned;
+  return cleaned
+    .split('/')
+    .map((seg) =>
+      seg
+        .trim()
+        .split(' ')
+        .map((word) => {
+          const upper = word.toUpperCase();
+          if (ROMAN_NUMERALS.has(upper)) return upper;
+          return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+        })
+        .join(' ')
+    )
+    .filter(Boolean)
+    .join('/');
 }
 
 interface PositionedNode {
@@ -142,6 +173,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   onPeekNote,
   onOpenFiles,
   onConnectVault,
+  onExitLibrary,
+  onCreateFolder,
 }) => {
   // Default to the signature 3D Almanac Library & Bookshelf!
   const [sceneMode, setSceneMode] = useState<'library' | 'graph'>('library');
@@ -159,8 +192,76 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   // Library selection state
   const [libItems, setLibItems] = useState<LibraryItemRef[]>([]);
   const [allBayNames, setAllBayNames] = useState<string[]>([]);
+  const [focusedBay, setFocusedBay] = useState<string | null>(null);
   const [selectedLibItem, setSelectedLibItem] = useState<LibraryItemRef | null>(null);
   const [searchTargetLibId, setSearchTargetLibId] = useState<string | null>(null);
+  const [reservePrompt, setReservePrompt] = useState<string | null>(null);
+  const [reserveFolderName, setReserveFolderName] = useState('');
+  const reserveInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (reservePrompt !== null) {
+      const id = requestAnimationFrame(() => {
+        reserveInputRef.current?.focus();
+        reserveInputRef.current?.select();
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [reservePrompt]);
+
+  const handleSelectReserveBay = useCallback((name: string) => {
+    setSelectedLibItem(null);
+    setReservePrompt(name);
+    setReserveFolderName(cleanFolderSuggestion(name));
+  }, []);
+
+  const handleCreateReserveFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = reserveFolderName
+      .trim()
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/\/{2,}/g, '/');
+    if (!cleanName) return;
+    onCreateFolder?.(cleanName);
+    setReservePrompt(null);
+    setReserveFolderName('');
+  };
+
+  // Escape clears reserve card / selected item / focused shelf and walks back; R resets entrance vista
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const isTyping =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (reservePrompt !== null || selectedLibItem || focusedBay) {
+          setReservePrompt(null);
+          setReserveFolderName('');
+          setSelectedLibItem(null);
+          setFocusedBay(null);
+          setResetSignal((s) => s + 1);
+          if (isTyping && target instanceof HTMLElement) target.blur();
+        }
+        return;
+      }
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'r' && sceneMode === 'library') {
+        setReservePrompt(null);
+        setReserveFolderName('');
+        setSelectedLibItem(null);
+        setFocusedBay(null);
+        setResetSignal((s) => s + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sceneMode, selectedLibItem, focusedBay, reservePrompt]);
 
   // Graph selection state
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
@@ -483,6 +584,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         const sy = (-proj.y * 0.5 + 0.5) * stageH;
         el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
         el.style.opacity = item.node.id === focusId ? '1' : item.node.kind === 'note' ? '0.78' : '0.88';
+        el.dataset.active = item.node.id === focusId ? '1' : '0';
       }
     };
     tick();
@@ -502,117 +604,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   }, [sceneMode, graph, resolvedTheme, seedSalt, neighborMap]);
 
   const wikilinkCount = graph.edges.filter((e) => e.kind === 'wikilink').length;
+  const cleanReservePreview = reserveFolderName
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/{2,}/g, '/');
 
   return (
-    <div className="mindmap-shell view-enter">
-      {/* Top Floating Controls Bar */}
-      <header className="mindmap-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <h1 className="display-sm" style={{ fontSize: 21 }}>
-            {sceneMode === 'library' ? 'Almanac Library' : 'Constellation'}
-          </h1>
-          <div className="seg-group">
-            <button
-              type="button"
-              className={`seg-btn ${sceneMode === 'library' ? 'active' : ''}`}
-              onClick={() => {
-                setSceneMode('library');
-                setSelectedGraphId(null);
-              }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            >
-              <IconBook size={12} /> Library
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${sceneMode === 'graph' ? 'active' : ''}`}
-              onClick={() => {
-                setSceneMode('graph');
-                setSelectedLibItem(null);
-              }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            >
-              <IconGraph size={12} /> Graph
-            </button>
-          </div>
-          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>
-            {notes.length} volumes · {files.length} folios · {wikilinkCount} links
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-          <form onSubmit={handleSearchSubmit} style={{ display: 'flex', alignItems: 'center', position: 'relative' }}>
-            <IconSearch size={13} className="mindmap-search-icon" />
-            <input
-              className="field-input"
-              style={{ width: 165, padding: '6px 10px 6px 28px', fontSize: 12 }}
-              placeholder={sceneMode === 'library' ? 'Find volume…' : 'Find node…'}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </form>
-
-          <select
-            className="field-select"
-            style={{ width: 'auto', padding: '5px 8px', fontSize: 12 }}
-            value={folderFilter}
-            onChange={(e) => setFolderFilter(e.target.value)}
-          >
-            <option value="">All shelves</option>
-            {shelfOptions.map((fp) => (
-              <option key={fp} value={fp}>
-                {fp}
-              </option>
-            ))}
-          </select>
-
-          <button type="button" className={`chip-btn ${includeFiles ? 'active' : ''}`} onClick={() => setIncludeFiles((v) => !v)}>
-            Folios
-          </button>
-          <button type="button" className={`chip-btn ${includeWikilinks ? 'active-accent' : ''}`} onClick={() => setIncludeWikilinks((v) => !v)}>
-            Threads
-          </button>
-          {sceneMode === 'graph' && (
-            <>
-              <button type="button" className={`chip-btn ${includeFolders ? 'active' : ''}`} onClick={() => setIncludeFolders((v) => !v)}>
-                Folders
-              </button>
-              <button type="button" className={`chip-btn ${includeTags ? 'active' : ''}`} onClick={() => setIncludeTags((v) => !v)}>
-                Tags
-              </button>
-              <button type="button" className={`chip-btn ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels((v) => !v)}>
-                Labels
-              </button>
-              <button type="button" className="btn btn-xs btn-soft" onClick={() => setSeedSalt((s) => s + 1)}>
-                <IconRefresh size={12} /> Relayout
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            className="btn btn-xs btn-soft"
-            onClick={() => {
-              if (sceneMode === 'library') {
-                setResetSignal((s) => s + 1);
-                setSelectedLibItem(null);
-              } else {
-                cameraGoalRef.current = { pos: new THREE.Vector3(0, 125, 310), target: new THREE.Vector3(0, 0, 0) };
-              }
-            }}
-          >
-            Reset view
-          </button>
-
-          {!vaultInfo.connected && vaultInfo.supported && (
-            <button type="button" className="btn btn-xs btn-primary" onClick={onConnectVault}>
-              <IconHardDrive size={12} /> Open folder
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* 3D Stage */}
+    <div className="library-immersive view-enter">
+      {/* Full-Bleed 3D Stage */}
       <div className="mindmap-stage-wrap">
         {sceneMode === 'library' ? (
           <LibraryScene
@@ -630,7 +629,10 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onSelectItem={(it) => {
               setSelectedLibItem(it);
               setSearchTargetLibId(null);
+              if (it) setReservePrompt(null);
             }}
+            onFocusBayChange={setFocusedBay}
+            onSelectReserveBay={handleSelectReserveBay}
             onItemsBuilt={handleLibraryItemsBuilt}
             resetSignal={resetSignal}
           />
@@ -662,159 +664,425 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             </div>
           </>
         )}
+      </div>
 
-        {/* Quiet Corner Hint */}
-        <div className="mindmap-legend font-mono">
-          {sceneMode === 'library' ? (
-            <>
-              <span>Drag to glide around stacks · Scroll to zoom · Click any spine to pull it out</span>
-              <div style={{ display: 'flex', gap: 12, marginTop: 4, flexWrap: 'wrap' }}>
-                <span>Hardcover = Note</span>
-                <span>Ribbon = Kanban Board</span>
-                <span>Slate Folio = File</span>
-                <span style={{ color: 'var(--accent-ink)' }}>⌒ Silk thread = [[Wikilink]]</span>
-              </div>
-            </>
-          ) : (
-            <span>Drag to orbit · Scroll to zoom · Click a node to inspect</span>
-          )}
+      {/* Whisper-Thin Floating Translucent Glass HUD */}
+      <header className="library-hud-top">
+        <div className="library-hud-pill">
+          <button
+            type="button"
+            className="library-hud-btn library-hud-exit"
+            onClick={() => onExitLibrary?.()}
+            title="Return to Desk"
+          >
+            <IconArrowLeft size={13} /> Desk
+          </button>
+          <span className="library-hud-divider" aria-hidden="true" />
+          <div className="library-hud-seg" role="tablist" aria-label="Library view mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sceneMode === 'library'}
+              className={`library-hud-seg-btn ${sceneMode === 'library' ? 'active' : ''}`}
+              onClick={() => {
+                setSceneMode('library');
+                setSelectedGraphId(null);
+              }}
+            >
+              <IconBook size={11} /> Library
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sceneMode === 'graph'}
+              className={`library-hud-seg-btn ${sceneMode === 'graph' ? 'active' : ''}`}
+              onClick={() => {
+                setSceneMode('graph');
+                setSelectedLibItem(null);
+                setFocusedBay(null);
+                setReservePrompt(null);
+                setReserveFolderName('');
+              }}
+            >
+              <IconGraph size={11} /> Graph
+            </button>
+          </div>
+          <span className="library-hud-divider hide-hud-narrow" aria-hidden="true" />
+          <span
+            className="library-hud-count font-mono hide-hud-narrow"
+            title={`${notes.length} volumes · ${files.length} folios · ${wikilinkCount} links`}
+          >
+            {notes.length} vol · {files.length} folios
+          </span>
         </div>
 
-        {/* Selected Library Volume Inspector */}
-        {sceneMode === 'library' && selectedLibItem && (
-          <aside className="mindmap-inspector pane-enter">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-              <div style={{ minWidth: 0 }}>
-                <div className="eyebrow" style={{ fontSize: 10 }}>
-                  {selectedLibItem.isKanban ? 'Kanban Board Volume' : selectedLibItem.kind === 'note' ? `Shelf · ${selectedLibItem.bayName}` : `Archival Folio · ${selectedLibItem.bayName}`}
-                </div>
-                <h2 className="font-display" style={{ fontSize: 20, lineHeight: 1.2, marginTop: 2, wordBreak: 'break-word' }}>
-                  {selectedLibItem.label}
-                </h2>
+        <div className="library-hud-pill library-hud-controls">
+          <form onSubmit={handleSearchSubmit} className="library-hud-search">
+            <IconSearch size={12} className="mindmap-search-icon" />
+            <input
+              className="library-hud-input"
+              aria-label={sceneMode === 'library' ? 'Find volume' : 'Find node'}
+              placeholder={sceneMode === 'library' ? 'Find volume…' : 'Find node…'}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </form>
+
+          <select
+            className="library-hud-select"
+            aria-label="Filter by shelf"
+            value={folderFilter}
+            onChange={(e) => {
+              setFolderFilter(e.target.value);
+              setSelectedLibItem(null);
+              setReservePrompt(null);
+              setSelectedGraphId(null);
+            }}
+          >
+            <option value="">All shelves</option>
+            {shelfOptions.map((fp) => (
+              <option key={fp} value={fp}>
+                {fp}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className={`library-hud-chip ${includeFiles ? 'active' : ''}`}
+            onClick={() => setIncludeFiles((v) => !v)}
+          >
+            Folios
+          </button>
+          <button
+            type="button"
+            className={`library-hud-chip ${includeWikilinks ? 'active-accent' : ''}`}
+            onClick={() => setIncludeWikilinks((v) => !v)}
+          >
+            Threads
+          </button>
+          {sceneMode === 'graph' && (
+            <>
+              <button
+                type="button"
+                className={`library-hud-chip ${includeFolders ? 'active' : ''}`}
+                onClick={() => setIncludeFolders((v) => !v)}
+              >
+                Folders
+              </button>
+              <button
+                type="button"
+                className={`library-hud-chip ${includeTags ? 'active' : ''}`}
+                onClick={() => setIncludeTags((v) => !v)}
+              >
+                Tags
+              </button>
+              <button
+                type="button"
+                className={`library-hud-chip ${showLabels ? 'active' : ''}`}
+                onClick={() => setShowLabels((v) => !v)}
+              >
+                Labels
+              </button>
+              <button
+                type="button"
+                className="library-hud-btn"
+                onClick={() => setSeedSalt((s) => s + 1)}
+                title="Recompute graph layout"
+              >
+                <IconRefresh size={11} /> Relayout
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            className="library-hud-btn"
+            onClick={() => {
+              if (sceneMode === 'library') {
+                setReservePrompt(null);
+                setReserveFolderName('');
+                setSelectedLibItem(null);
+                setFocusedBay(null);
+                setResetSignal((s) => s + 1);
+              } else {
+                cameraGoalRef.current = { pos: new THREE.Vector3(0, 125, 310), target: new THREE.Vector3(0, 0, 0) };
+              }
+            }}
+            title={sceneMode === 'library' ? 'Reset to entrance vista (R)' : 'Reset camera'}
+          >
+            Reset
+            {sceneMode === 'library' && <kbd className="library-hud-kbd">R</kbd>}
+          </button>
+
+          {!vaultInfo.connected && vaultInfo.supported && (
+            <button type="button" className="library-hud-btn primary" onClick={onConnectVault}>
+              <IconHardDrive size={11} /> Open folder
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* VR Walk-Up Shelf Pill */}
+      {sceneMode === 'library' && focusedBay && reservePrompt === null && (
+        <div className="library-walk-chip">
+          <span className="font-mono" style={{ fontSize: 11 }}>
+            Shelf: <strong>{focusedBay}</strong>
+          </span>
+          <button
+            type="button"
+            className="library-hud-btn primary"
+            style={{ height: 24, fontSize: 11 }}
+            onClick={() => {
+              setSelectedLibItem(null);
+              setFocusedBay(null);
+              setResetSignal((s) => s + 1);
+            }}
+          >
+            ← Step back
+          </button>
+        </div>
+      )}
+
+      {/* Reserve Bookshelf -> Create Vault Folder Card */}
+      {sceneMode === 'library' && reservePrompt !== null && (
+        <div
+          className="library-reserve-card"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="reserve-shelf-title"
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+            <div>
+              <div className="eyebrow" style={{ fontSize: 9.5, color: 'var(--accent-ink)' }}>
+                Reserve bookshelf
               </div>
-              <button type="button" onClick={() => setSelectedLibItem(null)} aria-label="Close inspector">
-                <IconX size={15} />
+              <h2
+                id="reserve-shelf-title"
+                className="font-display"
+                style={{ fontSize: 20, lineHeight: 1.2, marginTop: 3 }}
+              >
+                Turn this into a Vault folder?
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setReservePrompt(null);
+                setReserveFolderName('');
+              }}
+              aria-label="Cancel"
+              style={{ color: 'var(--ink-faint)', padding: 2 }}
+            >
+              <IconX size={15} />
+            </button>
+          </div>
+
+          <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6, lineHeight: 1.45 }}>
+            Claim <strong>{reservePrompt}</strong> as a real folder in your Vault.
+          </p>
+
+          <form onSubmit={handleCreateReserveFolder} style={{ marginTop: 14 }}>
+            <label className="field-label" htmlFor="reserve-folder-input">
+              Folder name
+            </label>
+            <input
+              id="reserve-folder-input"
+              ref={reserveInputRef}
+              className="field-input"
+              style={{ padding: '8px 11px', fontSize: 13 }}
+              placeholder="e.g. Archive I or School/Reading"
+              value={reserveFolderName}
+              onChange={(e) => setReserveFolderName(e.target.value)}
+            />
+            {cleanReservePreview && (
+              <div
+                className="font-mono"
+                style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginTop: 6 }}
+              >
+                /{cleanReservePreview}
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={() => {
+                  setReservePrompt(null);
+                  setReserveFolderName('');
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-xs btn-primary"
+                disabled={!cleanReservePreview}
+              >
+                Create shelf
               </button>
             </div>
+          </form>
+        </div>
+      )}
 
-            {selectedLibItem.folderPath && (
-              <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
-                <IconFolder size={12} /> /{selectedLibItem.folderPath}
+      {/* Selected Library Volume Inspector */}
+      {sceneMode === 'library' && selectedLibItem && (
+        <aside className="mindmap-inspector pane-enter">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <div className="eyebrow" style={{ fontSize: 10 }}>
+                {selectedLibItem.isKanban ? 'Kanban Board Volume' : selectedLibItem.kind === 'note' ? `Shelf · ${selectedLibItem.bayName}` : `Archival Folio · ${selectedLibItem.bayName}`}
               </div>
-            )}
-
-            {selectedLibItem.sizeBytes !== undefined && (
-              <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 4 }}>
-                {formatBytes(selectedLibItem.sizeBytes)}
-              </div>
-            )}
-
-            {selectedLibItem.preview && (
-              <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 10, lineHeight: 1.55 }}>
-                {selectedLibItem.preview}
-              </p>
-            )}
-
-            {selectedLibItem.tags && selectedLibItem.tags.length > 0 && (
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 10 }}>
-                {selectedLibItem.tags.map((t) => (
-                  <span key={t} className="tag font-mono" style={{ fontSize: 10 }}>
-                    #{t}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 14 }}>
-              {selectedLibItem.noteId && (
-                <>
-                  <button type="button" className="btn btn-xs btn-primary" onClick={() => onPeekNote(selectedLibItem.noteId!)}>
-                    <IconNote size={12} /> Peek
-                  </button>
-                  <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedLibItem.noteId!, true)}>
-                    <IconEdit size={12} /> Edit in Vault
-                  </button>
-                </>
-              )}
-              {selectedLibItem.fileId && (
-                <button type="button" className="btn btn-xs btn-primary" onClick={onOpenFiles}>
-                  <IconFolder size={12} /> Open in Attachments
-                </button>
-              )}
+              <h2 className="font-display" style={{ fontSize: 20, lineHeight: 1.2, marginTop: 2, wordBreak: 'break-word' }}>
+                {selectedLibItem.label}
+              </h2>
             </div>
+            <button type="button" onClick={() => setSelectedLibItem(null)} aria-label="Close inspector">
+              <IconX size={15} />
+            </button>
+          </div>
 
-            {selectedLibItem.connectedIds.length > 0 && (
-              <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--rule-soft)' }}>
-                <div className="eyebrow" style={{ fontSize: 10, marginBottom: 6 }}>
-                  Linked volumes ({selectedLibItem.connectedIds.length})
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 180, overflowY: 'auto' }}>
-                  {selectedLibItem.connectedIds.map((cid) => {
-                    const target = libItems.find((it) => it.id === cid);
-                    if (!target) return null;
-                    return (
-                      <button
-                        key={cid}
-                        type="button"
-                        className="notes-snippet-item"
-                        style={{ padding: '5px 8px', fontSize: 12.5 }}
-                        onClick={() => {
-                          setSelectedLibItem(target);
-                          setSearchTargetLibId(target.id);
-                        }}
-                      >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{target.label}</span>
-                        <span className="font-mono" style={{ fontSize: 9.5, color: 'var(--accent-ink)' }}>
-                          thread
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          {selectedLibItem.folderPath && (
+            <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
+              <IconFolder size={12} /> /{selectedLibItem.folderPath}
+            </div>
+          )}
+
+          {selectedLibItem.sizeBytes !== undefined && (
+            <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 4 }}>
+              {formatBytes(selectedLibItem.sizeBytes)}
+            </div>
+          )}
+
+          {selectedLibItem.preview && (
+            <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 10, lineHeight: 1.55 }}>
+              {selectedLibItem.preview}
+            </p>
+          )}
+
+          {selectedLibItem.tags && selectedLibItem.tags.length > 0 && (
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 10 }}>
+              {selectedLibItem.tags.map((t) => (
+                <span key={t} className="tag font-mono" style={{ fontSize: 10 }}>
+                  #{t}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 14 }}>
+            {selectedLibItem.noteId && (
+              <>
+                <button type="button" className="btn btn-xs btn-primary" onClick={() => onPeekNote(selectedLibItem.noteId!)}>
+                  <IconNote size={12} /> Peek
+                </button>
+                <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedLibItem.noteId!, true)}>
+                  <IconEdit size={12} /> Edit in Vault
+                </button>
+              </>
             )}
-          </aside>
-        )}
-
-        {/* Selected Constellation Graph Node Inspector */}
-        {sceneMode === 'graph' && selectedGraphNode && (
-          <aside className="mindmap-inspector pane-enter">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-              <div style={{ minWidth: 0 }}>
-                <div className="eyebrow" style={{ fontSize: 10 }}>
-                  {selectedGraphNode.kind}
-                </div>
-                <h2 className="font-display" style={{ fontSize: 20, lineHeight: 1.2, marginTop: 2 }}>
-                  {selectedGraphNode.label}
-                </h2>
-              </div>
-              <button type="button" onClick={() => setSelectedGraphId(null)} aria-label="Close inspector">
-                <IconX size={15} />
+            {selectedLibItem.fileId && (
+              <button type="button" className="btn btn-xs btn-primary" onClick={onOpenFiles}>
+                <IconFolder size={12} /> Open in Attachments
               </button>
-            </div>
-            {selectedGraphNode.preview && (
-              <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 10, lineHeight: 1.55 }}>
-                {selectedGraphNode.preview}
-              </p>
             )}
-            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 14 }}>
-              {selectedGraphNode.noteId && (
-                <>
-                  <button type="button" className="btn btn-xs btn-primary" onClick={() => onPeekNote(selectedGraphNode.noteId!)}>
-                    <IconNote size={12} /> Peek
-                  </button>
-                  <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedGraphNode.noteId!, true)}>
-                    <IconEdit size={12} /> Edit
-                  </button>
-                </>
-              )}
-              {selectedGraphNode.fileId && (
-                <button type="button" className="btn btn-xs btn-primary" onClick={onOpenFiles}>
-                  <IconFolder size={12} /> View in Attachments
-                </button>
-              )}
+          </div>
+
+          {selectedLibItem.connectedIds.length > 0 && (
+            <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--rule-soft)' }}>
+              <div className="eyebrow" style={{ fontSize: 10, marginBottom: 6 }}>
+                Linked volumes ({selectedLibItem.connectedIds.length})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 180, overflowY: 'auto' }}>
+                {selectedLibItem.connectedIds.map((cid) => {
+                  const target = libItems.find((it) => it.id === cid);
+                  if (!target) return null;
+                  return (
+                    <button
+                      key={cid}
+                      type="button"
+                      className="notes-snippet-item"
+                      style={{ padding: '5px 8px', fontSize: 12.5 }}
+                      onClick={() => {
+                        setSelectedLibItem(target);
+                        setSearchTargetLibId(target.id);
+                      }}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{target.label}</span>
+                      <span className="font-mono" style={{ fontSize: 9.5, color: 'var(--accent-ink)' }}>
+                        thread
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </aside>
+          )}
+        </aside>
+      )}
+
+      {/* Selected Constellation Graph Node Inspector */}
+      {sceneMode === 'graph' && selectedGraphNode && (
+        <aside className="mindmap-inspector pane-enter">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <div className="eyebrow" style={{ fontSize: 10 }}>
+                {selectedGraphNode.kind}
+              </div>
+              <h2 className="font-display" style={{ fontSize: 20, lineHeight: 1.2, marginTop: 2 }}>
+                {selectedGraphNode.label}
+              </h2>
+            </div>
+            <button type="button" onClick={() => setSelectedGraphId(null)} aria-label="Close inspector">
+              <IconX size={15} />
+            </button>
+          </div>
+          {selectedGraphNode.preview && (
+            <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 10, lineHeight: 1.55 }}>
+              {selectedGraphNode.preview}
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 14 }}>
+            {selectedGraphNode.noteId && (
+              <>
+                <button type="button" className="btn btn-xs btn-primary" onClick={() => onPeekNote(selectedGraphNode.noteId!)}>
+                  <IconNote size={12} /> Peek
+                </button>
+                <button type="button" className="btn btn-xs btn-soft" onClick={() => onOpenNote(selectedGraphNode.noteId!, true)}>
+                  <IconEdit size={12} /> Edit
+                </button>
+              </>
+            )}
+            {selectedGraphNode.fileId && (
+              <button type="button" className="btn btn-xs btn-primary" onClick={onOpenFiles}>
+                <IconFolder size={12} /> View in Attachments
+              </button>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Ultra-Clean Bottom-Center Control Strip */}
+      <div className="library-hud-bottom font-mono" aria-hidden="true">
+        {sceneMode === 'library' ? (
+          <span>
+            <kbd className="library-hud-kbd">WASD / Arrows</kbd> walk
+            <span className="library-hud-sep">·</span>
+            <kbd className="library-hud-kbd">Drag</kbd> look
+            <span className="library-hud-sep">·</span>
+            <kbd className="library-hud-kbd">Click</kbd> floor, shelf, or book
+            <span className="library-hud-sep">·</span>
+            <kbd className="library-hud-kbd">R</kbd> reset
+          </span>
+        ) : (
+          <span>
+            <kbd className="library-hud-kbd">Drag</kbd> orbit
+            <span className="library-hud-sep">·</span>
+            <kbd className="library-hud-kbd">Scroll</kbd> zoom
+            <span className="library-hud-sep">·</span>
+            <kbd className="library-hud-kbd">Click</kbd> node
+          </span>
         )}
       </div>
     </div>
