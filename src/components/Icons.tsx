@@ -302,3 +302,16 @@ export const IconBook = ({ size = 14, className }: IconProps) => (
     <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z" />
   </svg>
 );
+
+interface IconPinProps extends IconProps {
+  filled?: boolean;
+}
+
+export const IconPin = ({ size = 14, filled = false, className }: IconPinProps) => (
+  <svg {...base(size)} className={className} strokeLinecap="round" strokeLinejoin="round">
+    <path
+      d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+      fill={filled ? 'currentColor' : 'none'}
+    />
+  </svg>
+);

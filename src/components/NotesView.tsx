@@ -25,10 +25,12 @@ import {
   IconExpand,
   IconFolder,
   IconMinimize,
+  IconPin,
   IconPlus,
   IconPrint,
   IconSidebar,
   IconTrash,
+  IconUpload,
 } from './Icons';
 
 interface NotesViewProps {
@@ -52,7 +54,7 @@ interface NotesViewProps {
   onUploadFile: (file: File, courseId?: string, kind?: FileKind, folderPath?: string) => Promise<void>;
   onUploadFiles: (files: FileList, targetFolder: string) => void;
   onReadFileBlob: (file: ClassFile) => Promise<Blob | null>;
-  onEditFileInNotes: (file: ClassFile) => void;
+  onOpenFileInNotes: (file: ClassFile, editMode: boolean) => void;
   onMoveFile: (fileId: string, targetFolder: string) => void;
   onDownloadFile: (file: ClassFile) => void;
   onTogglePinFile: (id: string) => void;
@@ -158,7 +160,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onUploadFile,
   onUploadFiles,
   onReadFileBlob,
-  onEditFileInNotes,
+  onOpenFileInNotes,
   onMoveFile,
   onDownloadFile,
   onTogglePinFile,
@@ -176,6 +178,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [newTagInput, setNewTagInput] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [mode, setMode] = useState<NoteMode>('read');
   const [showFolders, setShowFolders] = useState(true);
@@ -187,6 +191,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const selected = notes.find((n) => n.id === selectedNoteId) ?? null;
   const selectedIsKanban = selected ? isKanbanNote(selected.content) : false;
@@ -268,6 +273,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [vaultFolders, notes]
   );
 
+  const tagsForNote = (n: NoteItem): string[] => {
+    const fm = extractFrontmatter(n.content);
+    return Array.from(new Set([...(n.tags ?? []), ...fm.tags, ...extractInlineTags(n.content)].map((t) => t.replace(/^#/, '').trim().toLowerCase()).filter(Boolean)));
+  };
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of notes) {
+      for (const tag of tagsForNote(n)) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [notes]);
+
   const filtered = [...notes]
     .filter((n) => {
       if (selectedFolder === null) return true;
@@ -276,14 +296,30 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return fp === selectedFolder || fp.startsWith(`${selectedFolder}/`);
     })
     .filter((n) => courseFilter === 'all' || n.courseId === courseFilter)
-    .filter(
-      (n) =>
-        !search.trim() ||
-        `${n.title} ${n.content} ${n.tags.join(' ')} ${n.folderPath ?? ''}`
-          .toLowerCase()
-          .includes(search.toLowerCase())
-    )
+    .filter((n) => !selectedTag || tagsForNote(n).includes(selectedTag))
+    .filter((n) => {
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      const cleanQ = q.replace(/^#/, '');
+      const noteTags = tagsForNote(n).join(' ');
+      return `${n.title} ${n.content} ${noteTags} ${n.folderPath ?? ''}`.toLowerCase().includes(cleanQ);
+    })
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+
+  const addTagToSelected = (raw: string) => {
+    if (!selected) return;
+    const clean = raw.trim().replace(/^#+/, '').toLowerCase().replace(/\s+/g, '-');
+    if (!clean) return;
+    const nextTags = Array.from(new Set([...(selected.tags ?? []), clean]));
+    onSaveNote({ ...selected, tags: nextTags, updatedAt: new Date().toISOString() });
+    setNewTagInput('');
+  };
+
+  const removeTagFromSelected = (tag: string) => {
+    if (!selected) return;
+    const nextTags = (selected.tags ?? []).filter((t) => t.toLowerCase() !== tag.toLowerCase());
+    onSaveNote({ ...selected, tags: nextTags, updatedAt: new Date().toISOString() });
+  };
 
   const courseCode = (id?: string) => courses.find((c) => c.id === id)?.code;
 
@@ -537,7 +573,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const showEditor = mode === 'edit' || mode === 'split';
   const showPreview = mode === 'read' || mode === 'split';
-  const effectiveFolders = !focusMode && showFolders;
+  const effectiveFolders = !focusMode && showFolders && vaultTab === 'notes';
   const effectiveList = !focusMode && showList && vaultTab === 'notes';
   const layoutCls = `notes-vault-layout ${selected && vaultTab === 'notes' ? 'has-selected' : ''} ${focusMode ? 'is-focus' : ''} ${vaultTab === 'attachments' ? 'is-attachments' : ''} ${!effectiveFolders ? 'no-folders' : ''} ${!effectiveList ? 'no-list' : ''}`;
 
@@ -548,21 +584,70 @@ export const NotesView: React.FC<NotesViewProps> = ({
           style={{
             padding: '20px clamp(16px, 3vw, 36px) 14px',
             display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-end',
-            flexWrap: 'wrap',
+            flexDirection: 'column',
             gap: 12,
           }}
           className="no-print"
         >
-          <div>
+          {/* Row 1: Title on left, contextual actions on right (fixed min-height so nothing jumps vertically) */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, minHeight: 38 }}>
             <h1 className="display-md">Vault</h1>
-            <div className="eyebrow" style={{ marginTop: 4 }}>
-              Local-first Markdown, boards &amp; attachments
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+              {vaultTab === 'notes' && (
+                <>
+                  <button
+                    type="button"
+                    className={`btn btn-xs hide-mobile ${showFolders ? 'btn-soft' : 'btn-ghost'}`}
+                    onClick={() => setShowFolders((v) => !v)}
+                    title="Toggle folders sidebar"
+                  >
+                    <IconSidebar size={13} /> Folders
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-xs hide-mobile ${showList ? 'btn-soft' : 'btn-ghost'}`}
+                    onClick={() => setShowList((v) => !v)}
+                    title="Toggle notes list"
+                  >
+                    List
+                  </button>
+                  <button type="button" className="btn btn-sm btn-soft" onClick={() => createNote(true)}>
+                    <IconBoard size={13} /> New board
+                  </button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => createNote(false)}>
+                    <IconPlus size={13} /> New note
+                  </button>
+                </>
+              )}
+              {vaultTab === 'attachments' && (
+                <>
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        onUploadFiles(e.target.files, '');
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => uploadInputRef.current?.click()}
+                  >
+                    <IconUpload size={13} /> Upload files
+                  </button>
+                </>
+              )}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div className="seg-group">
+
+          {/* Row 2: Fixed-position left-aligned switcher (NEVER shifts horizontally!) + clear Note vs Attachment explainer */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <div className="seg-group" style={{ flexShrink: 0 }}>
               <button
                 type="button"
                 className={`seg-btn ${vaultTab === 'notes' ? 'active' : ''}`}
@@ -578,32 +663,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 Attachments ({files.length})
               </button>
             </div>
-            <button
-              type="button"
-              className={`btn btn-xs hide-mobile ${showFolders ? 'btn-soft' : 'btn-ghost'}`}
-              onClick={() => setShowFolders((v) => !v)}
-              title="Toggle folders sidebar"
-            >
-              <IconSidebar size={13} /> Folders
-            </button>
-            {vaultTab === 'notes' && (
-              <>
-                <button
-                  type="button"
-                  className={`btn btn-xs hide-mobile ${showList ? 'btn-soft' : 'btn-ghost'}`}
-                  onClick={() => setShowList((v) => !v)}
-                  title="Toggle notes list"
-                >
-                  List
-                </button>
-                <button type="button" className="btn btn-sm btn-soft" onClick={() => createNote(true)}>
-                  <IconBoard size={13} /> New board
-                </button>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => createNote(false)}>
-                  <IconPlus size={13} /> New note
-                </button>
-              </>
-            )}
+            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              {vaultTab === 'notes'
+                ? 'Editable Markdown notes, equations & Kanban boards you write and link together.'
+                : 'Stored PDFs, slide decks, images & handouts for viewing — click any file to read.'}
+            </span>
           </div>
         </div>
       )}
@@ -641,7 +705,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               <input
                 className="field-input"
                 style={{ padding: '7px 10px', fontSize: 13 }}
-                placeholder="Search notes..."
+                placeholder="Search notes or #tags..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -658,6 +722,35 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   </option>
                 ))}
               </select>
+              {allTags.length > 0 && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', paddingTop: 2 }}>
+                  {selectedTag && (
+                    <button
+                      type="button"
+                      className="chip-btn active-accent"
+                      style={{ padding: '2px 8px', fontSize: 10.5 }}
+                      onClick={() => setSelectedTag(null)}
+                      title="Clear tag filter"
+                    >
+                      #{selectedTag} ×
+                    </button>
+                  )}
+                  {allTags
+                    .filter(([tag]) => tag !== selectedTag)
+                    .slice(0, 8)
+                    .map(([tag, count]) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        className="chip-btn font-mono"
+                        style={{ padding: '2px 7px', fontSize: 10 }}
+                        onClick={() => setSelectedTag(tag)}
+                      >
+                        #{tag} <span style={{ opacity: 0.6 }}>{count}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
               {selectedFolder !== null && (
                 <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)', display: 'flex', alignItems: 'center', gap: 5 }}>
                   <IconFolder size={11} />
@@ -686,9 +779,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => onSelectNote(n.id)}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span className="font-mono" style={{ fontSize: 10, color: n.pinned ? 'var(--accent-ink)' : 'var(--ink-faint)' }}>
+                      <span
+                        className="font-mono"
+                        style={{
+                          fontSize: 10,
+                          color: n.pinned ? 'var(--accent-ink)' : 'var(--ink-faint)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        {n.pinned && <IconPin size={10} filled />}
                         {kb ? 'BOARD' : courseCode(n.courseId) || 'NOTE'}
-                        {n.pinned ? ' · PINNED' : ''}
                       </span>
                       <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)' }}>
                         {formatTimestamp(n.updatedAt)}
@@ -700,6 +802,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     {n.folderPath && (
                       <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-faint)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {n.folderPath}
+                      </div>
+                    )}
+                    {tagsForNote(n).length > 0 && (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 5 }}>
+                        {tagsForNote(n).slice(0, 3).map((t) => (
+                          <span key={t} className="font-mono" style={{ fontSize: 9.5, color: selectedTag === t ? 'var(--accent-ink)' : 'var(--ink-faint)', background: 'var(--paper-deep)', padding: '1px 5px', borderRadius: 999 }}>
+                            #{t}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </button>
@@ -714,7 +825,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           <div style={{ minWidth: 0 }}>
             <FilesView
               embedded
-              externalSelectedFolder={selectedFolder}
+              externalSelectedFolder={null}
               courses={courses}
               files={files}
               vaultFolders={vaultFolders}
@@ -723,9 +834,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onUploadFile={onUploadFile}
               onUploadFiles={onUploadFiles}
               onReadFileBlob={onReadFileBlob}
-              onEditFileInNotes={(f) => {
+              onOpenFileInNotes={(f, editMode) => {
                 onChangeVaultTab('notes');
-                onEditFileInNotes(f);
+                onOpenFileInNotes(f, editMode);
               }}
               onMoveFile={onMoveFile}
               onDownloadFile={onDownloadFile}
@@ -921,10 +1032,52 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   type="button"
                   className={`tag ${selected.pinned ? 'tag-accent' : ''}`}
                   onClick={() => onSaveNote({ ...selected, pinned: !selected.pinned })}
+                  title={selected.pinned ? 'Unpin note' : 'Pin note'}
                 >
+                  <IconPin size={11} filled={!!selected.pinned} />
                   {selected.pinned ? 'Pinned' : 'Pin note'}
                 </button>
                 {selectedIsKanban && <span className="tag tag-accent">Obsidian Kanban</span>}
+                {tagsForNote(selected).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`tag font-mono ${selectedTag === t ? 'tag-accent' : ''}`}
+                    style={{ fontSize: 10.5 }}
+                    onClick={() => setSelectedTag((cur) => (cur === t ? null : t))}
+                    title="Click to filter by tag"
+                  >
+                    #{t}
+                    {(selected.tags ?? []).includes(t) && (
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeTagFromSelected(t);
+                        }}
+                        style={{ marginLeft: 4, opacity: 0.65 }}
+                        aria-label={`Remove tag ${t}`}
+                      >
+                        ×
+                      </span>
+                    )}
+                  </button>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addTagToSelected(newTagInput);
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center' }}
+                >
+                  <input
+                    className="field-input font-mono"
+                    style={{ width: 92, padding: '2px 7px', fontSize: 10.5, borderRadius: 999 }}
+                    placeholder="+ tag"
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    aria-label="Add tag"
+                  />
+                </form>
                 <span className="font-mono hide-mobile" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginLeft: 'auto' }}>
                   {mode === 'read' ? 'Double-click text to edit · ⌘E edit · ⌘⇧F full screen' : '⌘B · ⌘I · ⌘⇧M math · ⌘E preview · type [[ to link'}
                 </span>

@@ -37,17 +37,18 @@ interface ShellProps {
   onToggleTheme: () => void;
   onOpenAgent: (agent: AgentId) => void;
   onOpenPalette: () => void;
+  onOpenShortcuts: () => void;
   onOpenSettings: () => void;
   children: React.ReactNode;
 }
 
-const NAV_ITEMS: Array<{ id: ViewId; idx: string; label: string }> = [
-  { id: 'desk', idx: '01', label: 'Desk' },
-  { id: 'calendar', idx: '02', label: 'Calendar' },
-  { id: 'inbox', idx: '03', label: 'Inbox' },
-  { id: 'tasks', idx: '04', label: 'Tasks' },
-  { id: 'notes', idx: '05', label: 'Vault' },
-  { id: 'mindmap', idx: '06', label: 'Library' },
+const NAV_ITEMS: Array<{ id: ViewId; idx: string; label: string; keyHint: string }> = [
+  { id: 'desk', idx: '01', label: 'Desk', keyHint: '1' },
+  { id: 'calendar', idx: '02', label: 'Calendar', keyHint: '2' },
+  { id: 'inbox', idx: '03', label: 'Inbox', keyHint: '3' },
+  { id: 'tasks', idx: '04', label: 'Tasks', keyHint: '4' },
+  { id: 'notes', idx: '05', label: 'Vault', keyHint: '5' },
+  { id: 'mindmap', idx: '06', label: 'Library', keyHint: '6' },
 ];
 
 export const Shell: React.FC<ShellProps> = ({
@@ -56,8 +57,6 @@ export const Shell: React.FC<ShellProps> = ({
   onSelectCalendarDate,
   termLabel,
   replyNeededCount,
-  openTasksCount,
-  todayEventsCount,
   filesCount,
   notesCount,
   openFreeLabel,
@@ -68,6 +67,7 @@ export const Shell: React.FC<ShellProps> = ({
   onToggleTheme,
   onOpenAgent,
   onOpenPalette,
+  onOpenShortcuts,
   onOpenSettings,
   children,
 }) => {
@@ -89,14 +89,6 @@ export const Shell: React.FC<ShellProps> = ({
   const nextEvent = events
     .filter((e) => e.date === today && e.endMin > nowMin && e.category !== 'free')
     .sort((a, b) => a.startMin - b.startMin)[0];
-
-  const countFor = (id: ViewId): { value: string | number; urgent?: boolean } => {
-    if (id === 'inbox' && replyNeededCount > 0) return { value: replyNeededCount, urgent: true };
-    if (id === 'tasks' && openTasksCount > 0) return { value: openTasksCount };
-    if (id === 'calendar') return { value: todayEventsCount };
-    if (id === 'notes') return { value: notesCount + filesCount };
-    return { value: '' };
-  };
 
   const titleFor = (id: ViewId) => NAV_ITEMS.find((n) => n.id === id)?.label ?? 'Almanac';
 
@@ -126,8 +118,8 @@ export const Shell: React.FC<ShellProps> = ({
 
           <nav className="rail-nav">
             {NAV_ITEMS.map((item) => {
-              const count = countFor(item.id);
               const isActive = view === item.id || (item.id === 'notes' && view === 'files');
+              const showInboxDot = item.id === 'inbox' && replyNeededCount > 0;
               return (
                 <button
                   key={item.id}
@@ -135,12 +127,19 @@ export const Shell: React.FC<ShellProps> = ({
                   className={`rail-link ${isActive ? 'active' : ''}`}
                   onClick={() => onChangeView(item.id)}
                   aria-current={isActive ? 'page' : undefined}
+                  title={`${item.label} (press ${item.keyHint})`}
                 >
                   <span className="rail-index">{item.idx}</span>
                   <span>{item.label}</span>
-                  <span className={`rail-count tabular ${count.urgent ? 'urgent' : ''}`}>
-                    {count.value}
-                  </span>
+                  {showInboxDot ? (
+                    <span
+                      className="dot-accent"
+                      title={`${replyNeededCount} email${replyNeededCount === 1 ? '' : 's'} waiting for a reply`}
+                      aria-label={`${replyNeededCount} email${replyNeededCount === 1 ? '' : 's'} waiting for a reply`}
+                    />
+                  ) : (
+                    <span className="rail-count" aria-hidden="true" />
+                  )}
                 </button>
               );
             })}
@@ -244,7 +243,7 @@ export const Shell: React.FC<ShellProps> = ({
             </span>
           </button>
 
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -253,6 +252,16 @@ export const Shell: React.FC<ShellProps> = ({
             >
               <IconSliders size={13} />
               Settings
+            </button>
+            <button
+              type="button"
+              className="btn btn-soft btn-sm"
+              onClick={onOpenShortcuts}
+              title="Keyboard shortcuts (? or ⌘/)"
+              aria-label="Keyboard shortcuts"
+              style={{ padding: '0 9px', fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600 }}
+            >
+              ?
             </button>
             <button
               type="button"
@@ -508,6 +517,19 @@ export const Shell: React.FC<ShellProps> = ({
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                className="ledger-row"
+                style={{ width: '100%', alignItems: 'center' }}
+                onClick={() => {
+                  onOpenShortcuts();
+                  setMoreOpen(false);
+                }}
+              >
+                <span className="kbd" style={{ width: 18, height: 18, fontSize: 11 }}>?</span>
+                <span style={{ flex: 1, fontWeight: 500 }}>Keyboard Shortcuts</span>
+              </button>
 
               <button
                 type="button"
