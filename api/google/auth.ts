@@ -9,7 +9,7 @@ import {
   isGoogleConfigured,
   isHttpsRequest,
   STATE_COOKIE,
-} from '../_googleAuth';
+} from '../_googleAuth.js';
 
 export async function GET(request: Request): Promise<Response> {
   if (!isGoogleConfigured()) {

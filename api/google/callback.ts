@@ -11,7 +11,7 @@ import {
   safeEqual,
   SESSION_COOKIE,
   STATE_COOKIE,
-} from '../_googleAuth';
+} from '../_googleAuth.js';
 
 function redirectWith(origin: string, query: string, cookies: string[] = []): Response {
   const headers = new Headers({ Location: `${origin}/?${query}`, 'Cache-Control': 'no-store' });
