@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { CalendarEvent, Course, EmailBucket, EmailMessage } from '../types';
 import { buildDraftReply, ReplyTone } from '../agents/inboxAgent';
 import { formatDateShort, formatMin, formatTimestamp } from '../lib/date';
-import { IconArrowLeft, IconCheck, IconPlus, IconSend, IconX } from './Icons';
+import { IconArrowLeft, IconCheck, IconPlus, IconRefresh, IconSend, IconX } from './Icons';
+import type { GoogleConnectionStatus } from '../lib/google';
 
 interface InboxViewProps {
   studentName: string;
@@ -13,6 +14,11 @@ interface InboxViewProps {
   onClearAutoComposer?: () => void;
   showAssistants: boolean;
   modalsOpen?: boolean;
+  googleStatus?: GoogleConnectionStatus;
+  gmailSyncing?: boolean;
+  replySending?: boolean;
+  onSyncGmail?: () => void;
+  onOpenGoogleSettings?: () => void;
   onSelectEmail: (id: string | null) => void;
   onMarkDone: (id: string) => void;
   onSnooze: (id: string) => void;
@@ -41,6 +47,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onClearAutoComposer,
   showAssistants,
   modalsOpen = false,
+  googleStatus,
+  gmailSyncing = false,
+  replySending = false,
+  onSyncGmail,
+  onOpenGoogleSettings,
   onSelectEmail,
   onMarkDone,
   onSnooze,
@@ -184,7 +195,27 @@ export const InboxView: React.FC<InboxViewProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {googleStatus?.connected ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              disabled={gmailSyncing}
+              onClick={onSyncGmail}
+              title={`Connected: ${googleStatus.email ?? 'Gmail'}`}
+            >
+              <IconRefresh size={13} />
+              {gmailSyncing ? 'Syncing…' : 'Sync Gmail'}
+            </button>
+          ) : googleStatus?.configured ? (
+            <a href="/api/google/auth" className="btn btn-sm btn-accent">
+              Connect Gmail
+            </a>
+          ) : onOpenGoogleSettings ? (
+            <button type="button" className="btn btn-sm btn-soft" onClick={onOpenGoogleSettings}>
+              Link Gmail
+            </button>
+          ) : null}
           <button type="button" className="btn btn-sm btn-soft" onClick={onRescanInbox}>
             Run triage scan
           </button>
@@ -510,7 +541,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, gap: 10, flexWrap: 'wrap' }}>
                     <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>
-                      Logs locally & archives thread. Copy to send from Gmail/Outlook.
+                      {selected.gmailMessageId && googleStatus?.connected
+                        ? `Sends live via Gmail (${googleStatus.email ?? 'connected'}) & archives thread.`
+                        : 'Logs locally & archives thread. Connect Gmail to send live.'}
                     </span>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button
@@ -525,14 +558,19 @@ export const InboxView: React.FC<InboxViewProps> = ({
                       <button
                         type="button"
                         className="btn btn-xs btn-accent"
+                        disabled={replySending}
                         onClick={() => {
-                          if (!draft.trim()) return;
+                          if (!draft.trim() || replySending) return;
                           onSendReply(selected.id, draft.trim());
                           setComposerOpen(false);
                         }}
                       >
                         <IconSend size={12} />
-                        Mark sent & done
+                        {selected.gmailMessageId && googleStatus?.connected
+                          ? replySending
+                            ? 'Sending…'
+                            : 'Send via Gmail'
+                          : 'Mark sent & done'}
                       </button>
                     </div>
                   </div>

@@ -31,10 +31,11 @@ export interface CalendarEvent {
   courseId?: string;
   location?: string;
   notes?: string;
-  source?: 'manual' | 'agent' | 'ics' | 'feed' | 'recurring';
+  source?: 'manual' | 'agent' | 'ics' | 'feed' | 'recurring' | 'google';
   recurringDays?: number[]; // optional weekly pattern 0-6
   feedId?: string;
   sourceUid?: string;
+  googleEventId?: string;
 }
 
 export type CalendarFeedKind = 'canvas' | 'google' | 'apple' | 'outlook' | 'other';
@@ -67,6 +68,10 @@ export interface EmailMessage {
   done?: boolean;
   replied?: boolean;
   sentReplies?: Array<{ body: string; sentAt: string }>;
+  source?: 'sample' | 'manual' | 'gmail';
+  gmailMessageId?: string;
+  gmailThreadId?: string;
+  gmailRfcMessageId?: string;
   // Computed by Postmaster agent
   bucket?: EmailBucket;
   needsReply?: boolean;
