@@ -1173,8 +1173,10 @@ select:focus-visible {
 /* Split Inbox */
 .inbox-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 0.85fr) minmax(0, 1.3fr);
+  grid-template-columns: minmax(290px, 0.85fr) minmax(0, 1.3fr);
   min-height: calc(100vh - 154px);
+  max-width: 100%;
+  overflow-x: hidden;
   gap: 0;
 }
 
@@ -1182,19 +1184,26 @@ select:focus-visible {
   background: var(--paper-elevated);
   border-right: 1px solid var(--rule-soft);
   min-width: 0;
+  overflow-x: hidden;
 }
 
 .inbox-reader {
-  padding: 34px clamp(24px, 4vw, 54px) 72px;
+  padding: 34px clamp(20px, 3.5vw, 48px) 72px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .inbox-item {
   width: 100%;
-  padding: 17px 22px;
+  padding: 17px 20px;
   border-bottom: 1px solid var(--rule-soft);
   border-left: 3px solid transparent;
   display: block;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   transition: background-color 300ms var(--ease-lux), border-color 300ms var(--ease-lux);
 }
 
@@ -1297,12 +1306,17 @@ select:focus-visible {
   font-style: italic;
   font-size: 1.12rem;
 }
+.prose-note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .prose-note code {
   font-family: var(--font-mono);
   font-size: 0.87em;
   background: var(--paper-tint);
   padding: 2px 6px;
   border-radius: 5px;
+  overflow-wrap: anywhere;
 }
 .prose-note pre {
   font-family: var(--font-mono);

@@ -18,6 +18,10 @@ interface TasksViewProps {
   onScheduleTask: (task: TaskItem) => void;
   onStartFocus: (task: TaskItem) => void;
   onOpenNoteByTitle?: (title: string) => void;
+  onOpenCourseSettings?: () => void;
+  completedTaskPolicy?: 'midnight' | 'immediate' | 'keep';
+  onChangeCompletedPolicy?: (policy: 'midnight' | 'immediate' | 'keep') => void;
+  onClearCompleted?: () => void;
 }
 
 type LayoutMode = 'list' | 'kanban';
@@ -58,6 +62,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onScheduleTask,
   onStartFocus,
   onOpenNoteByTitle,
+  onOpenCourseSettings,
+  completedTaskPolicy = 'midnight',
+  onChangeCompletedPolicy,
+  onClearCompleted,
 }) => {
   const [layout, setLayout] = useState<LayoutMode>('list');
   const [courseFilter, setCourseFilter] = useState<string>('all');
@@ -252,6 +260,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
               {c.code}
             </button>
           ))}
+          {onOpenCourseSettings && (
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={onOpenCourseSettings}
+              title="Add or manage courses"
+              style={{ borderStyle: 'dashed', color: 'var(--ink-muted)' }}
+            >
+              + Course
+            </button>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -283,7 +302,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         style={{
           display: 'flex',
           gap: 8,
-          padding: '14px 0 22px',
+          padding: '14px 0 10px',
           alignItems: 'center',
         }}
       >
@@ -298,6 +317,51 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </button>
       </form>
 
+      {/* Quiet Done-Task Retention Control */}
+      {(onChangeCompletedPolicy || (doneCount > 0 && onClearCompleted)) && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            paddingBottom: 18,
+            fontSize: 12,
+            color: 'var(--ink-muted)',
+          }}
+        >
+          {onChangeCompletedPolicy ? (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                Completed
+              </span>
+              <select
+                className="field-select"
+                aria-label="Completed task cleanup policy"
+                style={{ width: 'auto', padding: '3px 8px', fontSize: 12 }}
+                value={completedTaskPolicy}
+                onChange={(e) =>
+                  onChangeCompletedPolicy(e.target.value as 'midnight' | 'immediate' | 'keep')
+                }
+              >
+                <option value="midnight">Clear at 12:00 AM</option>
+                <option value="immediate">Clear right away</option>
+                <option value="keep">Keep</option>
+              </select>
+            </label>
+          ) : (
+            <span />
+          )}
+
+          {doneCount > 0 && onClearCompleted && (
+            <button type="button" className="btn btn-xs btn-ghost" onClick={onClearCompleted}>
+              Clear done ({doneCount})
+            </button>
+          )}
+        </div>
+      )}
+
       {layout === 'list' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
           {groups.map((g) =>
@@ -307,9 +371,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <span className="eyebrow" style={{ color: g.accent ? 'var(--accent-ink)' : 'var(--ink)' }}>
                     {g.title}
                   </span>
-                  <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    {g.items.length}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {g.title === 'Completed' && onClearCompleted && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        style={{ padding: '2px 6px', minHeight: 22, fontSize: 11 }}
+                        onClick={onClearCompleted}
+                      >
+                        Clear done
+                      </button>
+                    )}
+                    <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      {g.items.length}
+                    </span>
+                  </div>
                 </div>
 
                 <div>
@@ -340,7 +416,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             style={{ flex: 1, minWidth: 0 }}
                             onClick={() => setExpandedId(isOpen ? null : task.id)}
                           >
-                            <div style={{ fontSize: 14.5, fontWeight: 500 }}>
+                            <div style={{ fontSize: 14.5, fontWeight: 500, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                               <span className={`task-title-wrap ${visualDone ? 'done' : ''}`}>
                                 {task.title}
                               </span>
@@ -440,7 +516,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                   />
                                 </div>
                                 <div>
-                                  <label className="field-label">Course</label>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                    <label className="field-label" style={{ marginBottom: 4 }}>Course</label>
+                                    {onOpenCourseSettings && (
+                                      <button
+                                        type="button"
+                                        className="font-mono"
+                                        style={{ fontSize: 10, color: 'var(--accent-ink)', marginBottom: 4, textDecoration: 'underline', textUnderlineOffset: 2 }}
+                                        onClick={onOpenCourseSettings}
+                                      >
+                                        Manage
+                                      </button>
+                                    )}
+                                  </div>
                                   <select
                                     className="field-select"
                                     value={task.courseId ?? ''}
@@ -664,7 +752,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                               {visualDone && <IconCheckAnimated size={11} />}
                             </button>
                             <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.35 }}>
+                              <div style={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.35, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                                 <span className={`task-title-wrap ${visualDone ? 'done' : ''}`}>
                                   {task.title}
                                 </span>

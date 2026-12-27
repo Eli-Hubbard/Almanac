@@ -14,6 +14,7 @@ export interface RawGmailItem {
   body: string;
   receivedAt: string;
   unread: boolean;
+  isBulk?: boolean;
 }
 
 export interface RawGoogleEventItem {

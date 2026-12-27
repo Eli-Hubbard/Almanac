@@ -49,7 +49,7 @@ import {
   normalizeFolderPath,
   stripMdExt,
 } from './lib/vaultTree';
-import { formatDuration, formatMin, nowMinutes, todayKey, uid } from './lib/date';
+import { formatDuration, formatMin, nowMinutes, toDateKey, todayKey, uid } from './lib/date';
 import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
 import { playTimerComplete, playTimerStart } from './lib/libraryAudio';
@@ -105,6 +105,15 @@ const MindMapView = lazy(() =>
 
 type FocusSession = ActiveStudySession;
 
+function sweepMidnightDoneTasks(tasks: TaskItem[], todayStr: string): TaskItem[] {
+  return tasks.filter((t) => {
+    if (t.status !== 'done' || !t.completedAt) return true;
+    const d = new Date(t.completedAt);
+    if (Number.isNaN(d.getTime())) return true;
+    return toDateKey(d) >= todayStr;
+  });
+}
+
 export const App: React.FC = () => {
   const [state, setState] = useState<AlmanacState>(() => {
     const saved = loadState();
@@ -117,7 +126,9 @@ export const App: React.FC = () => {
       }
       return e;
     });
-    return { ...saved, emails: analyzeInbox(emails, saved.courses) };
+    const policy = saved.agentSettings.completedTaskPolicy ?? 'midnight';
+    const tasks = policy === 'midnight' ? sweepMidnightDoneTasks(saved.tasks, todayKey()) : saved.tasks;
+    return { ...saved, tasks, emails: analyzeInbox(emails, saved.courses, saved.mutedSenders ?? []) };
   });
   const [view, setView] = useState<ViewId>('desk');
   const [vaultTab, setVaultTab] = useState<'notes' | 'attachments'>('notes');
@@ -133,7 +144,7 @@ export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars' | 'plans'>('appearance');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars' | 'courses' | 'plans'>('appearance');
   const [landingOpen, setLandingOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -161,9 +172,11 @@ export const App: React.FC = () => {
   const toggleTimersRef = useRef<Map<string, number>>(new Map());
   const focusSessionRef = useRef<FocusSession | null>(null);
   const coursesRef = useRef(state.courses);
+  const mutedSendersRef = useRef<string[]>(state.mutedSenders ?? []);
   const quotaWarnedRef = useRef(false);
   focusSessionRef.current = focusSession;
   coursesRef.current = state.courses;
+  mutedSendersRef.current = state.mutedSenders ?? [];
 
   // Local Obsidian-compatible Vault state
   const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -279,20 +292,30 @@ export const App: React.FC = () => {
     });
   }, [state]);
 
-  // 60-second clock tick + resurface expired snoozed emails
+  // 60-second clock tick + resurface expired snoozed emails + midnight completed-task sweep
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowTick((t) => t + 1);
       const nowMs = Date.now();
+      const todayStr = todayKey();
       setState((s) => {
         const hasExpired = s.emails.some((e) => e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs);
-        if (!hasExpired) return s;
-        const resurfaced = s.emails.map((e) =>
-          e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs
-            ? { ...e, snoozedUntil: null, done: false, unread: true }
-            : e
-        );
-        return { ...s, emails: analyzeInbox(resurfaced, s.courses) };
+        const policy = s.agentSettings.completedTaskPolicy ?? 'midnight';
+        const nextTasks = policy === 'midnight' ? sweepMidnightDoneTasks(s.tasks, todayStr) : s.tasks;
+        const tasksChanged = nextTasks.length !== s.tasks.length;
+        if (!hasExpired && !tasksChanged) return s;
+        const emails = hasExpired
+          ? analyzeInbox(
+              s.emails.map((e) =>
+                e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs
+                  ? { ...e, snoozedUntil: null, done: false, unread: true }
+                  : e
+              ),
+              s.courses,
+              s.mutedSenders ?? []
+            )
+          : s.emails;
+        return { ...s, emails, tasks: nextTasks };
       });
     }, 60_000);
     return () => window.clearInterval(id);
@@ -500,8 +523,10 @@ export const App: React.FC = () => {
               gmailMessageId: raw.gmailMessageId,
               gmailThreadId: raw.gmailThreadId,
               gmailRfcMessageId: raw.gmailRfcMessageId,
+              isBulk: raw.isBulk,
             },
-            coursesRef.current
+            coursesRef.current,
+            mutedSendersRef.current
           );
           newItems.push(analyzed);
           if (analyzed.needsReply) replyAddedCount += 1;
@@ -681,6 +706,35 @@ export const App: React.FC = () => {
     showToast('Snoozed for 24 hours.');
   };
 
+  const handleNotReply = (id: string) => {
+    const target = state.emails.find((e) => e.id === id);
+    if (!target) return;
+    const sender = target.fromEmail.trim().toLowerCase();
+    const prevMuted = state.mutedSenders ?? [];
+    const prevPatch = { needsReply: target.needsReply, bucket: target.bucket, urgencyScore: target.urgencyScore };
+    const nextMuted = sender && !prevMuted.some((m) => m.toLowerCase() === sender) ? [...prevMuted, sender] : prevMuted;
+    setState((s) => ({
+      ...s,
+      mutedSenders: nextMuted,
+      emails: s.emails.map((e) =>
+        e.id === id
+          ? { ...e, needsReply: false, bucket: 'fyi', urgencyScore: Math.min(e.urgencyScore ?? 20, 28) }
+          : e.fromEmail.trim().toLowerCase() === sender && sender
+          ? { ...e, needsReply: false, bucket: e.done ? 'done' : 'fyi', urgencyScore: Math.min(e.urgencyScore ?? 20, 28) }
+          : e
+      ),
+    }));
+    showToast(
+      sender ? `Moved to FYI and muted reply flags for ${sender}.` : 'Moved to FYI.',
+      () =>
+        setState((s) => ({
+          ...s,
+          mutedSenders: prevMuted,
+          emails: s.emails.map((e) => (e.id === id ? { ...e, ...prevPatch } : e)),
+        }))
+    );
+  };
+
   const handleSendReply = (id: string, body: string) => {
     const target = state.emails.find((e) => e.id === id);
     if (!target) return;
@@ -752,7 +806,8 @@ export const App: React.FC = () => {
         receivedAt: new Date().toISOString(),
         unread: true,
       },
-      state.courses
+      state.courses,
+      state.mutedSenders ?? []
     );
     setState((s) => ({ ...s, emails: [analyzed, ...s.emails] }));
     setSelectedEmailId(analyzed.id);
@@ -765,7 +820,7 @@ export const App: React.FC = () => {
   };
 
   const handleRescanInbox = () => {
-    const nextEmails = analyzeInbox(state.emails, state.courses);
+    const nextEmails = analyzeInbox(state.emails, state.courses, state.mutedSenders ?? []);
     const needs = nextEmails.filter((e) => !e.done && e.needsReply).length;
     setState((s) => ({ ...s, emails: nextEmails }));
     showToast(`Inbox scanned: ${needs} email${needs === 1 ? '' : 's'} need a reply.`);
@@ -812,7 +867,7 @@ export const App: React.FC = () => {
     if (task.status === 'done') {
       setState((s) => ({
         ...s,
-        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'todo' } : t)),
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'todo', completedAt: undefined } : t)),
       }));
       return;
     }
@@ -820,23 +875,105 @@ export const App: React.FC = () => {
     setCompletingIds((prev) => new Set(prev).add(taskId));
     const timer = window.setTimeout(() => {
       toggleTimersRef.current.delete(taskId);
-      setState((s) => ({
-        ...s,
-        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'done' } : t)),
-      }));
+      const completedAt = new Date().toISOString();
+      let removedImmediately = false;
+      setState((s) => {
+        const policy = s.agentSettings.completedTaskPolicy ?? 'midnight';
+        if (policy === 'immediate') {
+          removedImmediately = true;
+          return { ...s, tasks: s.tasks.filter((t) => t.id !== taskId) };
+        }
+        return {
+          ...s,
+          tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'done', completedAt } : t)),
+        };
+      });
       setCompletingIds((prev) => {
         const next = new Set(prev);
         next.delete(taskId);
         return next;
       });
-      showToast(`Completed "${task.title}".`, () =>
-        setState((s) => ({
-          ...s,
-          tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)),
-        }))
+      showToast(
+        removedImmediately ? `Completed & cleared "${task.title}".` : `Completed "${task.title}".`,
+        () =>
+          setState((s) => {
+            if (s.tasks.some((t) => t.id === taskId)) {
+              return {
+                ...s,
+                tasks: s.tasks.map((t) =>
+                  t.id === taskId ? { ...t, status: task.status, completedAt: task.completedAt } : t
+                ),
+              };
+            }
+            return { ...s, tasks: [{ ...task }, ...s.tasks] };
+          })
       );
     }, 520);
     toggleTimersRef.current.set(taskId, timer);
+  };
+
+  const handleUpdateTask = (updated: TaskItem) => {
+    const prev = state.tasks.find((t) => t.id === updated.id);
+    const transitioningToDone = updated.status === 'done' && prev?.status !== 'done';
+    const leavingDone = updated.status !== 'done' && prev?.status === 'done';
+    const stamped: TaskItem = transitioningToDone
+      ? { ...updated, completedAt: updated.completedAt ?? new Date().toISOString() }
+      : leavingDone
+      ? { ...updated, completedAt: undefined }
+      : updated;
+
+    if (transitioningToDone && (state.agentSettings.completedTaskPolicy ?? 'midnight') === 'immediate' && prev) {
+      setState((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== updated.id) }));
+      showToast(`Completed & cleared "${prev.title}".`, () =>
+        setState((s) => (s.tasks.some((t) => t.id === prev.id) ? s : { ...s, tasks: [prev, ...s.tasks] }))
+      );
+      return;
+    }
+
+    setState((s) => ({
+      ...s,
+      tasks: s.tasks.map((t) => (t.id === stamped.id ? stamped : t)),
+    }));
+  };
+
+  const handleClearCompleted = () => {
+    const removed = state.tasks.filter((t) => t.status === 'done');
+    if (removed.length === 0) return;
+    const removedIds = new Set(removed.map((t) => t.id));
+    setState((s) => ({ ...s, tasks: s.tasks.filter((t) => !removedIds.has(t.id)) }));
+    showToast(`Cleared ${removed.length} completed task${removed.length === 1 ? '' : 's'}.`, () =>
+      setState((s) => {
+        const present = new Set(s.tasks.map((t) => t.id));
+        const restored = removed.filter((t) => !present.has(t.id));
+        return { ...s, tasks: [...s.tasks, ...restored] };
+      })
+    );
+  };
+
+  const handleChangeCompletedPolicy = (policy: 'midnight' | 'immediate' | 'keep') => {
+    if (policy === 'midnight') {
+      const todayStr = todayKey();
+      const nextTasks = sweepMidnightDoneTasks(state.tasks, todayStr);
+      const cleared = state.tasks.length - nextTasks.length;
+      setState((s) => ({
+        ...s,
+        agentSettings: { ...s.agentSettings, completedTaskPolicy: policy },
+        tasks: nextTasks,
+      }));
+      showToast(
+        cleared > 0
+          ? `Done tasks clear at 12:00 AM (cleared ${cleared} old).`
+          : 'Done tasks will clear at 12:00 AM.'
+      );
+      return;
+    }
+    setState((s) => ({
+      ...s,
+      agentSettings: { ...s.agentSettings, completedTaskPolicy: policy },
+    }));
+    showToast(
+      policy === 'immediate' ? 'Done tasks will clear right away.' : 'Completed tasks will stay listed.'
+    );
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -2036,6 +2173,7 @@ export const App: React.FC = () => {
           onSelectEmail={handleSelectEmail}
           onMarkDone={handleMarkEmailDone}
           onSnooze={handleSnoozeEmail}
+          onNotReply={handleNotReply}
           onSendReply={handleSendReply}
           onCreateTaskFromEmail={handleCreateTaskFromEmail}
           onCreateEventFromEmail={(preset) => setEventModal(preset)}
@@ -2057,17 +2195,19 @@ export const App: React.FC = () => {
             setState((s) => ({ ...s, tasks: [...items, ...s.tasks] }));
             showToast(`Added ${items.length} tasks from syllabus.`);
           }}
-          onUpdateTask={(updated) =>
-            setState((s) => ({
-              ...s,
-              tasks: s.tasks.map((t) => (t.id === updated.id ? updated : t)),
-            }))
-          }
+          onUpdateTask={handleUpdateTask}
           onToggleTask={handleToggleTask}
           onDeleteTask={handleDeleteTask}
           onScheduleTask={handleScheduleTask}
           onStartFocus={handleStartFocus}
           onOpenNoteByTitle={handleOpenNoteByTitle}
+          onOpenCourseSettings={() => {
+            setSettingsInitialTab('courses');
+            setSettingsOpen(true);
+          }}
+          completedTaskPolicy={state.agentSettings.completedTaskPolicy ?? 'midnight'}
+          onChangeCompletedPolicy={handleChangeCompletedPolicy}
+          onClearCompleted={handleClearCompleted}
         />
       )}
 
@@ -2169,12 +2309,7 @@ export const App: React.FC = () => {
         onClose={() => setPeekTarget(null)}
         onEditEventFull={(ev) => setEventModal(ev)}
         onDeleteEvent={handleDeleteEvent}
-        onUpdateTask={(updated) =>
-          setState((s) => ({
-            ...s,
-            tasks: s.tasks.map((t) => (t.id === updated.id ? updated : t)),
-          }))
-        }
+        onUpdateTask={handleUpdateTask}
         onToggleTask={handleToggleTask}
         onDeleteTask={handleDeleteTask}
         onScheduleTask={handleScheduleTask}

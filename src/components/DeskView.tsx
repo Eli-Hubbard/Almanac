@@ -253,7 +253,15 @@ export const DeskView: React.FC<DeskViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenEmail(em.id)}
-                        style={{ fontFamily: 'var(--font-display)', fontSize: 18, lineHeight: 1.25, letterSpacing: '-0.01em' }}
+                        style={{
+                          fontFamily: 'var(--font-display)',
+                          fontSize: 18,
+                          lineHeight: 1.25,
+                          letterSpacing: '-0.01em',
+                          minWidth: 0,
+                          overflowWrap: 'anywhere',
+                          wordBreak: 'break-word',
+                        }}
                       >
                         {em.subject}
                       </button>
@@ -473,7 +481,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
                       className={cls}
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: '68px 1fr',
+                        gridTemplateColumns: '68px minmax(0, 1fr)',
                         gap: 12,
                         alignItems: 'start',
                         padding: '10px 12px',

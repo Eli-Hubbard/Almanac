@@ -151,7 +151,22 @@ export async function GET(request: Request): Promise<Response> {
             ? new Date(dateHeader).toISOString()
             : new Date().toISOString();
         const body = (extractBody(m.payload) || m.snippet || '').slice(0, 6000);
-        const unread = Boolean(m.labelIds?.includes('UNREAD'));
+        const labelIds = m.labelIds ?? [];
+        const unread = labelIds.includes('UNREAD');
+        const listUnsub = getHeader(headers, 'List-Unsubscribe');
+        const precedence = getHeader(headers, 'Precedence').toLowerCase();
+        const autoSub = getHeader(headers, 'Auto-Submitted').toLowerCase();
+        const isBulk =
+          Boolean(listUnsub) ||
+          /bulk|list|junk/.test(precedence) ||
+          Boolean(autoSub && autoSub !== 'no') ||
+          labelIds.some((l) =>
+            l === 'CATEGORY_PROMOTIONS' ||
+            l === 'CATEGORY_SOCIAL' ||
+            l === 'CATEGORY_UPDATES' ||
+            l === 'CATEGORY_FORUMS' ||
+            l === 'SPAM'
+          );
 
         return {
           gmailMessageId: m.id,
@@ -163,6 +178,7 @@ export async function GET(request: Request): Promise<Response> {
           body,
           receivedAt,
           unread,
+          isBulk,
         };
       });
 
@@ -232,6 +248,12 @@ export async function POST(request: Request): Promise<Response> {
     if (!to || !replyBody) {
       return jsonResponse({ error: 'Recipient and message body are required.' }, 400, cookies);
     }
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(to)) {
+      return jsonResponse({ error: 'Invalid recipient email address.' }, 400, cookies);
+    }
+    if (replyBody.length > 50_000) {
+      return jsonResponse({ error: 'Reply body exceeds maximum length (50,000 characters).' }, 400, cookies);
+    }
 
     const lines = [
       `To: ${to}`,
@@ -254,9 +276,8 @@ export async function POST(request: Request): Promise<Response> {
       body: JSON.stringify(threadId ? { raw: rawMime, threadId } : { raw: rawMime }),
     });
     if (!sendResp.ok) {
-      const txt = await sendResp.text().catch(() => '');
       return jsonResponse(
-        { error: `Could not send reply via Gmail (HTTP ${sendResp.status}). ${txt.slice(0, 120)}` },
+        { error: `Could not send reply via Gmail (HTTP ${sendResp.status}).` },
         502,
         cookies
       );

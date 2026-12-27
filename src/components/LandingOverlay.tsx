@@ -158,9 +158,11 @@ export const LandingOverlay: React.FC<LandingOverlayProps> = ({
               </div>
               <ul className="landing-list">
                 <li><IconCheck size={12} /> Encrypted cloud sync across laptop &amp; phone</li>
-                <li><IconCheck size={12} /> Two-way Google Calendar event updates</li>
+                <li><IconCheck size={12} /> Cloud-synced Google Calendar &amp; email across devices</li>
                 <li><IconCheck size={12} /> 5–10 GB cloud storage for PDFs &amp; slides</li>
                 <li><IconCheck size={12} /> Hosted AI parsing &amp; drafting (no API key needed)</li>
+                <li><IconCheck size={12} /> Flashcards &amp; spaced repetition (from Vault notes)</li>
+                <li><IconCheck size={12} /> Exam Cram Mode &amp; semester grade tracker</li>
               </ul>
               <button
                 type="button"
