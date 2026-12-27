@@ -208,9 +208,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [reserveFolderName, setReserveFolderName] = useState('');
   const [hoveredProp, setHoveredProp] = useState<string | null>(null);
   const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
-  const [mouseLook, setMouseLook] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(pointer: fine)').matches : true
-  );
   const reserveInputRef = useRef<HTMLInputElement>(null);
 
   const toggleSound = () => {
@@ -666,7 +663,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onSelectComputer={onExitLibrary}
             onHoverPropChange={setHoveredProp}
             onItemsBuilt={handleLibraryItemsBuilt}
-            mouseLookEnabled={mouseLook}
             overlayOpen={studyOverlayOpen || reservePrompt !== null}
             standUpSignal={standUpSignal}
             resetSignal={resetSignal}
@@ -745,9 +741,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           <span className="library-hud-divider hide-hud-narrow" aria-hidden="true" />
           <span
             className="library-hud-count font-mono hide-hud-narrow"
-            title={`${notes.length} volumes · ${files.length} folios · ${wikilinkCount} links`}
+            title={`${notes.length} notes (cloth books) · ${files.length} attachments (cream archive boxes) · ${wikilinkCount} links`}
           >
-            {notes.length} vol · {files.length} folios
+            {notes.length} notes · {files.length} files
           </span>
         </div>
 
@@ -786,8 +782,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             type="button"
             className={`library-hud-chip ${includeFiles ? 'active' : ''}`}
             onClick={() => setIncludeFiles((v) => !v)}
+            title="Toggle cream archival attachment boxes on shelves"
           >
-            Folios
+            Files
           </button>
           <button
             type="button"
@@ -797,26 +794,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             Threads
           </button>
           {sceneMode === 'library' && (
-            <>
-              <button
-                type="button"
-                className={`library-hud-chip ${mouseLook ? 'active' : ''}`}
-                onClick={() => setMouseLook((v) => !v)}
-                title="Look around by moving your mouse (no click needed)"
-              >
-                Look
-              </button>
-              <button
-                type="button"
-                className="library-hud-btn"
-                style={{ width: 28, padding: 0, justifyContent: 'center' }}
-                onClick={toggleSound}
-                aria-label={soundMuted ? 'Unmute library sounds' : 'Mute library sounds'}
-                title={soundMuted ? 'Turn sounds on' : 'Mute sounds'}
-              >
-                {soundMuted ? <IconVolumeOff size={13} /> : <IconVolume size={13} />}
-              </button>
-            </>
+            <button
+              type="button"
+              className="library-hud-btn"
+              style={{ width: 28, padding: 0, justifyContent: 'center' }}
+              onClick={toggleSound}
+              aria-label={soundMuted ? 'Unmute library sounds' : 'Mute library sounds'}
+              title={soundMuted ? 'Turn sounds on' : 'Mute sounds'}
+            >
+              {soundMuted ? <IconVolumeOff size={13} /> : <IconVolume size={13} />}
+            </button>
           )}
           {sceneMode === 'graph' && (
             <>
@@ -989,7 +976,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
             <div style={{ minWidth: 0 }}>
               <div className="eyebrow" style={{ fontSize: 10 }}>
-                {selectedLibItem.isKanban ? 'Kanban Board Volume' : selectedLibItem.kind === 'note' ? `Shelf · ${selectedLibItem.bayName}` : `Archival Folio · ${selectedLibItem.bayName}`}
+                {selectedLibItem.isKanban ? 'Kanban Board · Note' : selectedLibItem.kind === 'note' ? `Note · ${selectedLibItem.bayName}` : `Attachment · ${selectedLibItem.bayName}`}
               </div>
               <h2 className="font-display" style={{ fontSize: 20, lineHeight: 1.2, marginTop: 2, wordBreak: 'break-word' }}>
                 {selectedLibItem.label}
@@ -1133,7 +1120,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           <span>
             <kbd className="library-hud-kbd">WASD</kbd> walk
             <span className="library-hud-sep">·</span>
-            <kbd className="library-hud-kbd">Mouse</kbd> look
+            <kbd className="library-hud-kbd">Drag</kbd> look
             <span className="library-hud-sep">·</span>
             <kbd className="library-hud-kbd">Click</kbd> desk, shelf, or PC
             <span className="library-hud-sep">·</span>
