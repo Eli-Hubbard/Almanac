@@ -1353,11 +1353,15 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     const width = container.clientWidth || 1024;
     const height = container.clientHeight || 640;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const getDprCap = () => (window.innerWidth <= 860 ? 1.25 : 1.5);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getDprCap()));
     renderer.setSize(width, height);
     renderer.setClearColor(bgHex, 1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Bake static room/furniture shadows once instead of re-rendering 2048×2048 every frame!
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = isDark ? 1.18 : 1.05;
     container.innerHTML = '';
@@ -2721,6 +2725,33 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     const bayHitMeshes = new Map<THREE.Object3D, string>();
     const builtItems: LibraryItemRef[] = [];
 
+    // Shared cover materials & attachment/ribbon geometries (keeps VRAM & draw state low as vault grows)
+    const sharedCoverMats = new Map<string, THREE.MeshStandardMaterial>();
+    const getCoverMat = (hex: string, isFile: boolean) => {
+      const key = `${isFile ? 'f' : 'n'}:${hex}`;
+      let mat = sharedCoverMats.get(key);
+      if (!mat) {
+        mat = track(
+          new THREE.MeshStandardMaterial({
+            color: new THREE.Color(hex),
+            bumpMap: clothBump,
+            bumpScale: 0.024,
+            roughness: isFile ? 0.78 : 0.6,
+            metalness: isFile ? 0.04 : 0.06,
+            transparent: true,
+            opacity: 1,
+          })
+        );
+        sharedCoverMats.set(key, mat);
+      }
+      return mat;
+    };
+    const fileRingGeo = track(new THREE.TorusGeometry(0.16, 0.032, 8, 16));
+    const fileRimGeo = track(new THREE.BoxGeometry(1.15, 0.06, 2.11));
+    const kanbanRibGeo = track(new THREE.BoxGeometry(0.14, 0.56, 0.04));
+    const kanbanRibMat = track(new THREE.MeshBasicMaterial({ color: accentHex }));
+    const accentStrShared = `#${accentHex.toString(16).padStart(6, '0')}`;
+
     bayData.bays.forEach(([bayName, shelvesMap], bayIdx) => {
       const shelves = Array.from(shelvesMap.entries());
       const interiorWidth = bayWidth - 1.15;
@@ -2912,8 +2943,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
             bookGroup.position.x += 0.14;
           }
 
-          const accentStr = `#${accentHex.toString(16).padStart(6, '0')}`;
-          const spineTex = track(makeSpineTexture(entry.label, colorHex, entry.isKanban, isFile, accentStr));
+          const spineTex = track(makeSpineTexture(entry.label, colorHex, entry.isKanban, isFile, accentStrShared));
           const spineMat = track(
             new THREE.MeshStandardMaterial({
               map: spineTex,
@@ -2927,17 +2957,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
               opacity: 1,
             })
           );
-          const coverMat = track(
-            new THREE.MeshStandardMaterial({
-              color: new THREE.Color(colorHex),
-              bumpMap: clothBump,
-              bumpScale: 0.024,
-              roughness: isFile ? 0.78 : 0.6,
-              metalness: 0.04,
-              transparent: true,
-              opacity: 1,
-            })
-          );
+          const coverMat = getCoverMat(colorHex, isFile);
 
           const boxGeo = track(new THREE.BoxGeometry(bookW, bookH, bookD));
           const topFaceMat = isFile ? coverMat : pageMat;
@@ -2948,19 +2968,16 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
           if (isFile) {
             // Protruding brass finger-pull ring so archival attachment boxes stand out at a glance!
-            const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.16, 0.032, 8, 16)), brassMat);
+            const ring = new THREE.Mesh(fileRingGeo, brassMat);
             ring.position.set(0, -bookH * 0.38, bookD / 2 + 0.02);
             bookGroup.add(ring);
-            const rimTop = new THREE.Mesh(track(new THREE.BoxGeometry(bookW + 0.03, 0.06, bookD + 0.03)), brassMat);
+            const rimTop = new THREE.Mesh(fileRimGeo, brassMat);
             rimTop.position.set(0, bookH / 2 - 0.02, 0);
             bookGroup.add(rimTop);
           }
 
           if (entry.isKanban) {
-            const rib = new THREE.Mesh(
-              track(new THREE.BoxGeometry(0.14, 0.56, 0.04)),
-              track(new THREE.MeshBasicMaterial({ color: accentHex }))
-            );
+            const rib = new THREE.Mesh(kanbanRibGeo, kanbanRibMat);
             rib.position.set(0, -bookH / 2 + 0.05, bookD / 2 + 0.03);
             bookGroup.add(rib);
           }
@@ -3175,6 +3192,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       }
     };
 
+    let lastHoverRaycastAt = 0;
+    let forceRender = true;
+    renderer.shadowMap.needsUpdate = true;
+
     const onPointerMove = (ev: PointerEvent) => {
       if (isDragging && ev.pointerId === activePointerId) {
         const dx = ev.clientX - lastDragX;
@@ -3188,8 +3209,11 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           PITCH_MIN,
           Math.min(PITCH_MAX, fpStateRef.current.targetPitch + dy * sens)
         );
+        forceRender = true;
         return;
       }
+
+      if (overlayOpenRef.current) return;
 
       if (!isDragging && ev.target !== renderer.domElement) {
         hoveredIdRef.current = null;
@@ -3197,6 +3221,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         emitHoverProp(null);
         return;
       }
+
+      const nowMs = performance.now();
+      if (nowMs - lastHoverRaycastAt < 33) return;
+      lastHoverRaycastAt = nowMs;
 
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
@@ -3418,9 +3446,11 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     const handleSize = () => {
       const w = container.clientWidth || 1024;
       const h = container.clientHeight || 640;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getDprCap()));
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      forceRender = true;
     };
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleSize) : null;
     ro?.observe(container);
@@ -3428,8 +3458,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     let animId = 0;
     let lastTime = performance.now();
+    let lastRenderAt = 0;
+    let lastOverlayOpen = overlayOpenRef.current;
     let lastStepHalfCycle = 0;
     let lastGlideStepAt = 0;
+    let cachedFocusId: string | null = null;
+    let cachedConnectedSet = new Set<string>();
     const isOnRug = (x: number, z: number): boolean => {
       if (Math.abs(x) <= 4.8 && z >= -7.5 && z <= 26.5) return true;
       if (Math.abs(Math.abs(x) - 13.8) <= 5.4 && z >= 2.25 && z <= 18.75) return true;
@@ -3446,11 +3480,18 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       lastTime = now;
       const fp = fpStateRef.current;
 
-      // Gentle antique globe spin
-      if (spinningGlobe) spinningGlobe.rotation.y += dt * 0.14;
+      // Wake immediately when Study Timer / reserve modal closes or opens
+      if (lastOverlayOpen !== overlayOpenRef.current) {
+        lastOverlayOpen = overlayOpenRef.current;
+        forceRender = true;
+      }
+
+      let activeMotion = forceRender;
+      let cameraActive = false;
 
       // Floor click target ring fade-out animation
       if (ringStartTime > 0) {
+        activeMotion = true;
         const rt = (now - ringStartTime) / 850;
         if (rt >= 1) {
           ringMat.opacity = 0;
@@ -3464,6 +3505,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
       const walk = walkAnimRef.current;
       if (walk) {
+        activeMotion = true;
+        cameraActive = true;
         const rawT = Math.min(1, (now - walk.startTime) / walk.duration);
         const eased = easeInOutCubic(rawT);
         camera.position.lerpVectors(walk.startPos, walk.endPos, eased);
@@ -3492,9 +3535,15 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         }
       } else {
         // Smooth look damping (VR head turn!)
+        const yawDiff = fp.targetYaw - fp.yaw;
+        const pitchDiff = fp.targetPitch - fp.pitch;
+        if (Math.abs(yawDiff) > 0.0005 || Math.abs(pitchDiff) > 0.0005) {
+          cameraActive = true;
+          activeMotion = true;
+        }
         const lookAlpha = 1 - Math.exp(-dt * 14);
-        fp.yaw += (fp.targetYaw - fp.yaw) * lookAlpha;
-        fp.pitch += (fp.targetPitch - fp.pitch) * lookAlpha;
+        fp.yaw += yawDiff * lookAlpha;
+        fp.pitch += pitchDiff * lookAlpha;
 
         // First-person WASD + Arrow keys movement relative to current camera yaw
         let inFwd = 0;
@@ -3505,6 +3554,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         if (keysDown.has('a') || keysDown.has('arrowleft')) inStrafe -= 1;
 
         if (inFwd !== 0 || inStrafe !== 0) {
+          cameraActive = true;
+          activeMotion = true;
           const mag = Math.hypot(inFwd, inStrafe);
           inFwd /= mag;
           inStrafe /= mag;
@@ -3526,6 +3577,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
         const speed = Math.hypot(fp.velX, fp.velZ);
         if (speed > 0.04) {
+          cameraActive = true;
+          activeMotion = true;
           const clamped = clampWalkPosition(camera.position.x + fp.velX * dt, camera.position.z + fp.velZ * dt);
           camera.position.x = clamped.x;
           camera.position.z = clamped.z;
@@ -3541,7 +3594,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         }
 
         const baseEyeY = fp.keepElevated ? fp.targetEyeY : WALK_EYE_HEIGHT;
-        camera.position.y += (baseEyeY - camera.position.y) * (1 - Math.exp(-dt * 5.0));
+        const yDiff = baseEyeY - camera.position.y;
+        if (Math.abs(yDiff) > 0.004 || fp.bobAmp > 0.003) {
+          cameraActive = true;
+          activeMotion = true;
+        }
+        camera.position.y += yDiff * (1 - Math.exp(-dt * 5.0));
         if (!fp.keepElevated && fp.bobAmp > 0.002) {
           camera.position.y += Math.sin(fp.bobPhase) * fp.bobAmp * 0.16;
         }
@@ -3549,33 +3607,64 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
       camera.rotation.set(fp.pitch, fp.yaw, 0, 'YXZ');
 
+      // Zero-allocation cached focus/connected Set lookup
       const focusId = hoveredIdRef.current ?? selectedIdRef.current;
-      const focusedRec = focusId ? recordById.get(focusId) : undefined;
-      const connectedSet = new Set(focusedRec?.item.connectedIds ?? []);
+      if (focusId !== cachedFocusId) {
+        cachedFocusId = focusId;
+        activeMotion = true;
+        const focusedRec = focusId ? recordById.get(focusId) : undefined;
+        cachedConnectedSet = new Set(focusedRec?.item.connectedIds ?? []);
+      }
 
+      let booksMoving = false;
       for (const rec of records) {
         const isSel = rec.item.id === selectedIdRef.current;
         const isHov = rec.item.id === hoveredIdRef.current;
-        const isConn = connectedSet.has(rec.item.id);
+        const isConn = cachedConnectedSet.has(rec.item.id);
         rec.targetPull = isSel ? 1.55 : isHov ? 0.95 : isConn ? 0.55 : 0;
-        rec.currentPull += (rec.targetPull - rec.currentPull) * 0.15;
-        rec.group.position.z = rec.restLocalZ + rec.currentPull;
+        const pullDiff = rec.targetPull - rec.currentPull;
+        if (Math.abs(pullDiff) > 0.002) {
+          booksMoving = true;
+          rec.currentPull += pullDiff * 0.15;
+          rec.group.position.z = rec.restLocalZ + rec.currentPull;
+        }
 
         const dim = !!focusId && !isSel && !isHov && !isConn;
         rec.spineMat.emissiveIntensity = isSel || isHov ? 0.34 : isConn ? 0.22 : isDark ? 0.08 : 0.015;
         rec.spineMat.opacity = dim ? 0.56 : 1;
       }
+      if (booksMoving) activeMotion = true;
 
       for (const ll of linkLines) {
         const active = !!focusId && (ll.source === focusId || ll.target === focusId);
         ll.mat.opacity = focusId ? (active ? 0.96 : 0.08) : isDark ? 0.44 : 0.48;
       }
 
+      let plaquesMoving = false;
       reservePlaqueMats.forEach((mat, pName) => {
         const target = hoveredBayRef.current === pName ? 0.32 : 0;
-        mat.emissiveIntensity += (target - mat.emissiveIntensity) * 0.18;
+        const diff = target - mat.emissiveIntensity;
+        if (Math.abs(diff) > 0.003) {
+          plaquesMoving = true;
+          mat.emissiveIntensity += diff * 0.18;
+        }
       });
+      if (plaquesMoving) activeMotion = true;
 
+      // Freeze GPU work (0 FPS) when seated behind the blurred Study Timer overlay,
+      // throttle to ~12 FPS when standing completely still, and run full 60 FPS whenever moving!
+      if (overlayOpenRef.current && !cameraActive && !forceRender) {
+        return;
+      }
+      if (!activeMotion && now - lastRenderAt < 84) {
+        return;
+      }
+
+      // Gentle antique globe spin (runs at idle cadence too)
+      if (spinningGlobe) spinningGlobe.rotation.y += (lastRenderAt ? Math.min(0.25, (now - lastRenderAt) / 1000) : dt) * 0.14;
+
+      forceRender = false;
+      lastRenderAt = now;
       renderer.render(scene, camera);
     };
     animId = requestAnimationFrame(animate);
