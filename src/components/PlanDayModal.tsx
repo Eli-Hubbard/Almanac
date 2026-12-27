@@ -122,6 +122,20 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
     setStep('draft');
   };
 
+  const buildQuickDraft = () => {
+    const pickedTasks = openTasks.filter((t) => selectedTaskIds.has(t.id));
+    const pool = pickedTasks.length > 0 ? pickedTasks : openTasks;
+    const proposed = planStudyAndFreeTime(pool, events, date, prefs, {
+      reserveFreeMin: prefs.dailyFreeTargetMin,
+      maxStudyBlocks: Math.max(3, pickedTasks.length),
+      lunchWindow: { startMin: prefs.lunchStartMin, endMin: prefs.lunchEndMin },
+      dinnerWindow: { startMin: prefs.dinnerStartMin, endMin: prefs.dinnerEndMin },
+      includeMealBlocks: true,
+    });
+    setDraft(proposed);
+    setStep('draft');
+  };
+
   const handleConfirm = () => {
     if (!draft || draft.length === 0) return;
     onSaveMealPrefs({
@@ -281,13 +295,23 @@ export const PlanDayModal: React.FC<PlanDayModalProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
-              <button type="button" className="btn btn-sm btn-soft" onClick={onClose}>
-                Cancel
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 4, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-accent"
+                onClick={buildQuickDraft}
+                title="Skip meal questions and draft right away using your defaults"
+              >
+                Quick plan
               </button>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => setStep('meals')}>
-                Next: Meals &amp; rest
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-sm btn-soft" onClick={onClose}>
+                  Cancel
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setStep('meals')}>
+                  Next: Meals &amp; rest
+                </button>
+              </div>
             </div>
           </div>
         )}

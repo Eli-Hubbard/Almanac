@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { ClassFile, Course, LocalVaultInfo, NoteItem, TaskItem, ThemePackId } from '../types';
+import { ClassFile, Course, LocalVaultInfo, NoteItem, ThemePackId } from '../types';
 import {
   buildMindMapGraph,
   expandAncestorFolders,
@@ -9,6 +9,7 @@ import {
   GraphNode,
 } from '../lib/vaultTree';
 import { formatBytes } from '../lib/date';
+import { isSoundMuted, setSoundMuted } from '../lib/libraryAudio';
 import { LibraryItemRef, LibraryScene } from './LibraryScene';
 import {
   IconArrowLeft,
@@ -20,6 +21,8 @@ import {
   IconNote,
   IconRefresh,
   IconSearch,
+  IconVolume,
+  IconVolumeOff,
   IconX,
 } from './Icons';
 
@@ -27,19 +30,20 @@ interface MindMapViewProps {
   notes: NoteItem[];
   files: ClassFile[];
   courses: Course[];
-  tasks?: TaskItem[];
   vaultFolders: string[];
   vaultInfo: LocalVaultInfo;
   resolvedTheme: 'light' | 'dark';
   themePack: ThemePackId;
   initialFolderFilter?: string;
+  studyOverlayOpen?: boolean;
+  standUpSignal?: number;
   onOpenNote: (noteId: string, editMode?: boolean) => void;
   onPeekNote: (noteId: string) => void;
   onOpenFiles: () => void;
   onConnectVault: () => void;
   onExitLibrary?: () => void;
   onCreateFolder?: (fullPath: string) => void;
-  onStartStudySession?: (title: string, workMin: number, breakMin: number, taskId?: string) => void;
+  onOpenStudyDesk?: () => void;
 }
 
 const ROMAN_NUMERALS = new Set(['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']);
@@ -166,19 +170,20 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   notes,
   files,
   courses,
-  tasks = [],
   vaultFolders,
   vaultInfo,
   resolvedTheme,
   themePack,
   initialFolderFilter = '',
+  studyOverlayOpen = false,
+  standUpSignal = 0,
   onOpenNote,
   onPeekNote,
   onOpenFiles,
   onConnectVault,
   onExitLibrary,
   onCreateFolder,
-  onStartStudySession,
+  onOpenStudyDesk,
 }) => {
   // Default to the signature 3D Almanac Library & Bookshelf!
   const [sceneMode, setSceneMode] = useState<'library' | 'graph'>('library');
@@ -202,33 +207,25 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [reservePrompt, setReservePrompt] = useState<string | null>(null);
   const [reserveFolderName, setReserveFolderName] = useState('');
   const [hoveredProp, setHoveredProp] = useState<string | null>(null);
-  const [studyPromptOpen, setStudyPromptOpen] = useState(false);
-  const [studyPreset, setStudyPreset] = useState<'25' | '45' | '50'>('25');
-  const [studyTaskId, setStudyTaskId] = useState('');
+  const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
+  const [mouseLook, setMouseLook] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(pointer: fine)').matches : true
+  );
   const reserveInputRef = useRef<HTMLInputElement>(null);
 
-  const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'done'), [tasks]);
-
-  const STUDY_PRESETS: Record<'25' | '45' | '50', { work: number; rest: number; label: string }> = {
-    '25': { work: 25, rest: 5, label: '25 / 5m' },
-    '45': { work: 45, rest: 10, label: '45 / 10m' },
-    '50': { work: 50, rest: 10, label: '50 / 10m' },
+  const toggleSound = () => {
+    setSoundMutedState((prev) => {
+      const next = !prev;
+      setSoundMuted(next);
+      return next;
+    });
   };
 
   const handleSelectDesk = useCallback(() => {
     setSelectedLibItem(null);
     setReservePrompt(null);
-    setStudyPromptOpen(true);
-  }, []);
-
-  const handleStartStudy = (e: React.FormEvent) => {
-    e.preventDefault();
-    const p = STUDY_PRESETS[studyPreset];
-    const picked = openTasks.find((t) => t.id === studyTaskId);
-    onStartStudySession?.(picked ? picked.title : 'Library study', p.work, p.rest, picked?.id);
-    setStudyPromptOpen(false);
-    setStudyTaskId('');
-  };
+    onOpenStudyDesk?.();
+  }, [onOpenStudyDesk]);
 
   useEffect(() => {
     if (reservePrompt !== null) {
@@ -242,7 +239,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   const handleSelectReserveBay = useCallback((name: string) => {
     setSelectedLibItem(null);
-    setStudyPromptOpen(false);
     setReservePrompt(name);
     setReserveFolderName(cleanFolderSuggestion(name));
   }, []);
@@ -271,10 +267,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         Boolean(target?.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (studyPromptOpen) {
-          setStudyPromptOpen(false);
-          return;
-        }
+        if (studyOverlayOpen) return;
         if (reservePrompt !== null || selectedLibItem || focusedBay) {
           setReservePrompt(null);
           setReserveFolderName('');
@@ -286,9 +279,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         return;
       }
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey || studyOverlayOpen) return;
       if (e.key.toLowerCase() === 'r' && sceneMode === 'library') {
-        setStudyPromptOpen(false);
         setReservePrompt(null);
         setReserveFolderName('');
         setSelectedLibItem(null);
@@ -298,7 +290,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sceneMode, selectedLibItem, focusedBay, reservePrompt, studyPromptOpen]);
+  }, [sceneMode, selectedLibItem, focusedBay, reservePrompt, studyOverlayOpen]);
 
   // Graph selection state
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
@@ -666,10 +658,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onSelectItem={(it) => {
               setSelectedLibItem(it);
               setSearchTargetLibId(null);
-              if (it) {
-                setReservePrompt(null);
-                setStudyPromptOpen(false);
-              }
+              if (it) setReservePrompt(null);
             }}
             onFocusBayChange={setFocusedBay}
             onSelectReserveBay={handleSelectReserveBay}
@@ -677,6 +666,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onSelectComputer={onExitLibrary}
             onHoverPropChange={setHoveredProp}
             onItemsBuilt={handleLibraryItemsBuilt}
+            mouseLookEnabled={mouseLook}
+            overlayOpen={studyOverlayOpen || reservePrompt !== null}
+            standUpSignal={standUpSignal}
             resetSignal={resetSignal}
           />
         ) : webglFailed ? (
@@ -804,6 +796,28 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           >
             Threads
           </button>
+          {sceneMode === 'library' && (
+            <>
+              <button
+                type="button"
+                className={`library-hud-chip ${mouseLook ? 'active' : ''}`}
+                onClick={() => setMouseLook((v) => !v)}
+                title="Look around by moving your mouse (no click needed)"
+              >
+                Look
+              </button>
+              <button
+                type="button"
+                className="library-hud-btn"
+                style={{ width: 28, padding: 0, justifyContent: 'center' }}
+                onClick={toggleSound}
+                aria-label={soundMuted ? 'Unmute library sounds' : 'Mute library sounds'}
+                title={soundMuted ? 'Turn sounds on' : 'Mute sounds'}
+              >
+                {soundMuted ? <IconVolumeOff size={13} /> : <IconVolume size={13} />}
+              </button>
+            </>
+          )}
           {sceneMode === 'graph' && (
             <>
               <button
@@ -1106,95 +1120,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         </aside>
       )}
 
-      {/* Reading Desk -> Pomodoro Study Timer Card */}
-      {sceneMode === 'library' && studyPromptOpen && (
-        <div
-          className="library-reserve-card"
-          role="dialog"
-          aria-modal="false"
-          aria-labelledby="study-period-title"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-            <div>
-              <div className="eyebrow" style={{ fontSize: 9.5, color: 'var(--accent-ink)' }}>
-                Study desk
-              </div>
-              <h2
-                id="study-period-title"
-                className="font-display"
-                style={{ fontSize: 20, lineHeight: 1.2, marginTop: 3 }}
-              >
-                Start a study period?
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setStudyPromptOpen(false)}
-              aria-label="Cancel"
-              style={{ color: 'var(--ink-faint)', padding: 2 }}
-            >
-              <IconX size={15} />
-            </button>
-          </div>
-
-          <form onSubmit={handleStartStudy} style={{ marginTop: 14 }}>
-            <div className="field-label" style={{ marginBottom: 6 }}>
-              Pomodoro preset
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {(['25', '45', '50'] as const).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`chip-btn font-mono ${studyPreset === key ? 'active-accent' : ''}`}
-                  style={{ padding: '6px 11px', fontSize: 11.5 }}
-                  onClick={() => setStudyPreset(key)}
-                >
-                  {STUDY_PRESETS[key].label}
-                </button>
-              ))}
-            </div>
-
-            {openTasks.length > 0 && (
-              <div style={{ marginTop: 12 }}>
-                <label className="field-label" htmlFor="study-task-select">
-                  Focus task (optional)
-                </label>
-                <select
-                  id="study-task-select"
-                  className="field-select"
-                  style={{ padding: '7px 10px', fontSize: 12.5 }}
-                  value={studyTaskId}
-                  onChange={(e) => setStudyTaskId(e.target.value)}
-                >
-                  <option value="">General study</option>
-                  {openTasks.slice(0, 12).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-              <button
-                type="button"
-                className="btn btn-xs btn-soft"
-                onClick={() => setStudyPromptOpen(false)}
-              >
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-xs btn-primary">
-                Start timer
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {/* Subtle hover pill for interactive furniture */}
-      {sceneMode === 'library' && hoveredProp && !studyPromptOpen && reservePrompt === null && (
+      {sceneMode === 'library' && hoveredProp && !studyOverlayOpen && reservePrompt === null && (
         <div className="library-hud-hover font-mono" aria-live="polite">
           {hoveredProp}
         </div>
@@ -1206,9 +1133,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           <span>
             <kbd className="library-hud-kbd">WASD</kbd> walk
             <span className="library-hud-sep">·</span>
-            <kbd className="library-hud-kbd">Drag</kbd> look
+            <kbd className="library-hud-kbd">Mouse</kbd> look
             <span className="library-hud-sep">·</span>
-            <kbd className="library-hud-kbd">Click</kbd> shelf, desk, or PC
+            <kbd className="library-hud-kbd">Click</kbd> desk, shelf, or PC
             <span className="library-hud-sep">·</span>
             <kbd className="library-hud-kbd">R</kbd> reset
           </span>

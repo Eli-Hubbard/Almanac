@@ -48,6 +48,7 @@ interface CalendarViewProps {
   onImportIcs: (text: string) => void;
   onRunCalendarAgent: (prompt: string) => void;
   onOpenPlanDay: (dateKey: string) => void;
+  onShiftRestOfDay?: (dateKey: string, deltaMin: number) => void;
   onOpenCalendarSettings: () => void;
   feedCount: number;
   isSyncingFeeds: boolean;
@@ -117,6 +118,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onImportIcs,
   onRunCalendarAgent,
   onOpenPlanDay,
+  onShiftRestOfDay,
   onOpenCalendarSettings,
   feedCount,
   isSyncingFeeds,
@@ -280,6 +282,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             Plan {anchorDate === today ? 'today' : weekdayShort(dayOfWeekFromKey(anchorDate))}
           </button>
 
+          {onShiftRestOfDay && mode === 'day' && anchorDate === today && (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              onClick={() => onShiftRestOfDay(today, 15)}
+              title="Push remaining flexible study/personal blocks forward 15 minutes (keeps classes & exams fixed)"
+            >
+              Shift +15m
+            </button>
+          )}
+
           {showAssistants && (
             <button
               type="button"
@@ -314,6 +327,31 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
             {calMenuOpen && (
               <div className="notes-snippet-popover" style={{ left: 'auto', right: 0, width: 220 }}>
+                {onShiftRestOfDay && (
+                  <>
+                    <div className="notes-menu-section">Running late?</div>
+                    <button
+                      type="button"
+                      className="notes-snippet-item"
+                      onClick={() => {
+                        onShiftRestOfDay(anchorDate, 15);
+                        setCalMenuOpen(false);
+                      }}
+                    >
+                      <span>Shift flexible blocks +15m</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="notes-snippet-item"
+                      onClick={() => {
+                        onShiftRestOfDay(anchorDate, 30);
+                        setCalMenuOpen(false);
+                      }}
+                    >
+                      <span>Shift flexible blocks +30m</span>
+                    </button>
+                  </>
+                )}
                 <div className="notes-menu-section">Calendar feeds</div>
                 {feedCount > 0 && (
                   <button

@@ -8,6 +8,15 @@ import {
   normalizeFolderPath,
   resolveWikilink,
 } from '../lib/vaultTree';
+import {
+  playBookPull,
+  playChairSit,
+  playChairStand,
+  playComputerClick,
+  playFloorTap,
+  playFootstep,
+  playShelfTap,
+} from '../lib/libraryAudio';
 
 export interface LibraryItemRef {
   id: string;
@@ -45,6 +54,9 @@ interface LibrarySceneProps {
   onSelectComputer?: () => void;
   onHoverPropChange?: (label: string | null) => void;
   onItemsBuilt: (items: LibraryItemRef[], bayNames: string[]) => void;
+  mouseLookEnabled?: boolean;
+  overlayOpen?: boolean;
+  standUpSignal?: number;
   resetSignal: number;
 }
 
@@ -1029,6 +1041,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   onSelectComputer,
   onHoverPropChange,
   onItemsBuilt,
+  mouseLookEnabled = true,
+  overlayOpen = false,
+  standUpSignal = 0,
   resetSignal,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1037,7 +1052,13 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   const selectedIdRef = useRef<string | null>(selectedId);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredBayRef = useRef<string | null>(null);
+  const hoveringInteractiveRef = useRef(false);
   const lastHoverPropRef = useRef<string | null>(null);
+  const mouseLookEnabledRef = useRef(mouseLookEnabled);
+  const overlayOpenRef = useRef(overlayOpen);
+  const seatedRef = useRef(false);
+  const seatedStandPosRef = useRef<THREE.Vector3 | null>(null);
+  const mouseLookRef = useRef({ inside: false, nx: 0, ny: 0 });
   const onSelectItemRef = useRef(onSelectItem);
   const onFocusBayChangeRef = useRef(onFocusBayChange);
   const onSelectReserveBayRef = useRef(onSelectReserveBay);
@@ -1069,6 +1090,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   const bayCamMapRef = useRef<Map<string, { pos: THREE.Vector3; target: THREE.Vector3 }>>(new Map());
 
   selectedIdRef.current = selectedId;
+  mouseLookEnabledRef.current = mouseLookEnabled;
+  overlayOpenRef.current = overlayOpen;
   onSelectItemRef.current = onSelectItem;
   onFocusBayChangeRef.current = onFocusBayChange;
   onSelectReserveBayRef.current = onSelectReserveBay;
@@ -1224,9 +1247,31 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     onFocusBayChangeRef.current?.(item.bayName);
   }, [searchTargetId]);
 
+  // Stand back up cleanly from seated study desk view
+  useEffect(() => {
+    if (standUpSignal === 0) return;
+    if (!seatedRef.current) return;
+    seatedRef.current = false;
+    const cam = cameraRef.current;
+    const standPos = seatedStandPosRef.current;
+    seatedStandPosRef.current = null;
+    playChairStand();
+    if (cam && standPos) {
+      const lookDir = new THREE.Vector3(-Math.sin(fpStateRef.current.yaw), -0.06, -Math.cos(fpStateRef.current.yaw));
+      const lookTarget = standPos.clone().addScaledVector(lookDir, 14);
+      triggerWalk(standPos, lookTarget, 780, false, false);
+    }
+  }, [standUpSignal]);
+
   // Walk back to grand entrance vista when resetSignal increments
   useEffect(() => {
     if (resetSignal === 0) return;
+    mouseLookRef.current.inside = false;
+    if (seatedRef.current) {
+      seatedRef.current = false;
+      seatedStandPosRef.current = null;
+      playChairStand();
+    }
     const def = defaultCamRef.current;
     const lookTarget = new THREE.Vector3(
       def.pos.x - Math.sin(def.yaw) * 40,
@@ -1981,8 +2026,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       parent.add(g);
     };
 
-    // Interactive furniture hit registries (study desks -> Pomodoro, computers -> Desk tab)
+    // Interactive furniture hit registries (study desks -> sit & Pomodoro, computers -> Desk tab)
     const deskMeshesList: THREE.Object3D[] = [];
+    const deskSitMap = new Map<THREE.Object3D, { sitPos: THREE.Vector3; lookTarget: THREE.Vector3; standPos: THREE.Vector3 }>();
     const computerMeshesList: THREE.Object3D[] = [];
 
     // 1. Two Grand Long Oak Reading Tables flanking the central runner rug
@@ -2057,9 +2103,17 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         g.add(b);
       }
 
+      const sideDir = cx < 0 ? 1 : -1;
+      const sitInfo = {
+        sitPos: new THREE.Vector3(cx + sideDir * 3.15, 4.32, cz + 2.05),
+        lookTarget: new THREE.Vector3(cx - sideDir * 0.35, 3.0, cz - 1.5),
+        standPos: new THREE.Vector3(cx + sideDir * 5.65, WALK_EYE_HEIGHT, cz + 2.2),
+      };
+
       g.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           deskMeshesList.push(obj);
+          deskSitMap.set(obj, sitInfo);
         }
       });
 
@@ -2995,8 +3049,14 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         ev.preventDefault();
       }
       if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k.startsWith('arrow')) {
+        if (overlayOpenRef.current) return;
         keysDown.add(k);
-        // Taking manual control cancels any automated glide smoothly
+        // Taking manual control stands up if seated & cancels any automated glide smoothly
+        if (seatedRef.current) {
+          seatedRef.current = false;
+          seatedStandPosRef.current = null;
+          playChairStand();
+        }
         walkAnimRef.current = null;
         fpStateRef.current.keepElevated = false;
         fpStateRef.current.targetEyeY = WALK_EYE_HEIGHT;
@@ -3007,6 +3067,11 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     };
     const onWindowBlur = () => {
       keysDown.clear();
+      mouseLookRef.current.inside = false;
+    };
+
+    const onCanvasLeave = () => {
+      mouseLookRef.current.inside = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -3071,8 +3136,19 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (!isDragging && ev.target !== renderer.domElement) {
         hoveredIdRef.current = null;
         hoveredBayRef.current = null;
+        hoveringInteractiveRef.current = false;
+        mouseLookRef.current.inside = false;
         emitHoverProp(null);
         return;
+      }
+
+      if (ev.pointerType === 'mouse' && !overlayOpenRef.current) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        mouseLookRef.current.inside = true;
+        mouseLookRef.current.nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
+        mouseLookRef.current.ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
+      } else {
+        mouseLookRef.current.inside = false;
       }
 
       updatePointer(ev);
@@ -3082,6 +3158,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const id = meshToId.get(bookHits[0].object) ?? null;
         hoveredIdRef.current = id;
         hoveredBayRef.current = id ? recordById.get(id)?.item.bayName ?? null : null;
+        hoveringInteractiveRef.current = true;
         emitHoverProp(null);
         renderer.domElement.style.cursor = 'pointer';
         return;
@@ -3090,6 +3167,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       const bayHits = raycaster.intersectObjects(bayMeshesList, false);
       if (bayHits.length > 0) {
         hoveredBayRef.current = bayHitMeshes.get(bayHits[0].object) ?? null;
+        hoveringInteractiveRef.current = true;
         emitHoverProp(null);
         renderer.domElement.style.cursor = 'zoom-in';
         return;
@@ -3098,21 +3176,25 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (resHits.length > 0) {
         const info = reserveHitMeshes.get(resHits[0].object);
         hoveredBayRef.current = info?.bayName ?? null;
+        hoveringInteractiveRef.current = true;
         emitHoverProp(info ? `${info.bayName} · Create folder` : null);
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
       hoveredBayRef.current = null;
       if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
+        hoveringInteractiveRef.current = true;
         emitHoverProp('Computer · Open Desk');
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
       if (raycaster.intersectObjects(deskMeshesList, false).length > 0) {
-        emitHoverProp('Study desk · Start timer');
+        hoveringInteractiveRef.current = true;
+        emitHoverProp('Study desk · Sit & study');
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
+      hoveringInteractiveRef.current = false;
       emitHoverProp(null);
       renderer.domElement.style.cursor = 'grab';
     };
@@ -3135,6 +3217,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const id = meshToId.get(bookHits[0].object);
         const rec = id ? recordById.get(id) : undefined;
         if (rec) {
+          seatedRef.current = false;
+          playBookPull();
           onSelectItemRef.current(rec.item);
           onFocusBayChangeRef.current?.(rec.item.bayName);
           const camPos = rec.item.worldPos
@@ -3152,6 +3236,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const bayName = bayHitMeshes.get(bayHits[0].object);
         const viewGoal = bayName ? bayCamMapRef.current.get(bayName) : undefined;
         if (bayName && viewGoal) {
+          seatedRef.current = false;
+          playShelfTap();
           onSelectItemRef.current(null);
           onFocusBayChangeRef.current?.(bayName);
           triggerWalk(viewGoal.pos, viewGoal.target, 1080, true, true);
@@ -3164,6 +3250,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (resHits.length > 0) {
         const info = reserveHitMeshes.get(resHits[0].object);
         if (info) {
+          seatedRef.current = false;
+          playShelfTap();
           const viewGoal = bayCamMapRef.current.get(info.bayName);
           onSelectItemRef.current(null);
           onFocusBayChangeRef.current?.(info.bayName);
@@ -3175,15 +3263,26 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
       // 4) Computer workstation click -> return straight to main Desk & mail tab
       if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
+        playComputerClick();
         emitHoverProp(null);
         onSelectItemRef.current(null);
         onSelectComputerRef.current?.();
         return;
       }
 
-      // 5) Reading desk / table click -> offer Pomodoro study period
-      if (raycaster.intersectObjects(deskMeshesList, false).length > 0) {
+      // 5) Reading desk / table click -> sit down smoothly & open big Study Timer!
+      const deskHits = raycaster.intersectObjects(deskMeshesList, false);
+      if (deskHits.length > 0) {
+        const sitInfo = deskSitMap.get(deskHits[0].object);
+        seatedRef.current = true;
+        playChairSit();
+        emitHoverProp(null);
+        mouseLookRef.current.inside = false;
         onSelectItemRef.current(null);
+        if (sitInfo) {
+          seatedStandPosRef.current = sitInfo.standPos.clone();
+          triggerWalk(sitInfo.sitPos, sitInfo.lookTarget, 880, false, true);
+        }
         onSelectDeskRef.current?.();
         return;
       }
@@ -3191,6 +3290,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       // 6) Floor / rug click -> smooth animated walk straight to that spot with subtle target ring!
       const floorHits = raycaster.intersectObjects(walkableFloors, false);
       if (floorHits.length > 0) {
+        seatedRef.current = false;
         const pt = floorHits[0].point;
         const safe = clampWalkPosition(pt.x, pt.z);
         const endPos = new THREE.Vector3(safe.x, WALK_EYE_HEIGHT, safe.z);
@@ -3199,6 +3299,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           dir.normalize();
           const lookTarget = endPos.clone().addScaledVector(dir, 14);
           lookTarget.y = WALK_EYE_HEIGHT - 0.1;
+          playFloorTap();
           triggerWalk(endPos, lookTarget, Math.min(1350, Math.max(520, camera.position.distanceTo(endPos) * 42)), true, false);
           targetRing.position.set(safe.x, 0.14, safe.z);
           ringStartTime = performance.now();
@@ -3255,6 +3356,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerleave', onCanvasLeave);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
@@ -3274,6 +3376,13 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     let animId = 0;
     let lastTime = performance.now();
+    let lastStepHalfCycle = 0;
+    let lastGlideStepAt = 0;
+    const isOnRug = (x: number, z: number): boolean => {
+      if (Math.abs(x) <= 4.8 && z >= -7.5 && z <= 26.5) return true;
+      if (Math.abs(Math.abs(x) - 13.8) <= 5.4 && z >= 2.25 && z <= 18.75) return true;
+      return false;
+    };
     const animate = (now: number) => {
       animId = requestAnimationFrame(animate);
       if (document.hidden) {
@@ -3314,6 +3423,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         if (walk.withBob) {
           const env = Math.sin(rawT * Math.PI);
           camera.position.y += Math.sin(rawT * Math.PI * 4) * 0.16 * env;
+          if (rawT > 0.08 && rawT < 0.92 && now - lastGlideStepAt > 310) {
+            lastGlideStepAt = now;
+            playFootstep(isOnRug(camera.position.x, camera.position.z));
+          }
         }
         if (rawT >= 1) {
           camera.position.copy(walk.endPos);
@@ -3324,6 +3437,34 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           walkAnimRef.current = null;
         }
       } else {
+        // Hover mouse-look (look around effortlessly without click-and-dragging!)
+        // Pauses smoothly while hovering any clickable prop so targets stay locked under your cursor.
+        if (
+          mouseLookEnabledRef.current &&
+          !isDragging &&
+          !overlayOpenRef.current &&
+          !seatedRef.current &&
+          !hoveringInteractiveRef.current &&
+          mouseLookRef.current.inside
+        ) {
+          const { nx, ny } = mouseLookRef.current;
+          const ax = Math.abs(nx);
+          if (ax > 0.34) {
+            const norm = (ax - 0.34) / 0.66;
+            const turnSpeed = Math.sign(nx) * Math.pow(norm, 1.5) * 0.85;
+            fp.targetYaw -= turnSpeed * dt;
+          }
+          const ay = Math.abs(ny);
+          if (ay > 0.3) {
+            const normY = (ay - 0.3) / 0.7;
+            const desiredPitch = Math.max(
+              PITCH_MIN * 0.48,
+              Math.min(PITCH_MAX * 0.56, -Math.sign(ny) * Math.pow(normY, 1.2) * 0.44)
+            );
+            fp.targetPitch += (desiredPitch - fp.targetPitch) * (1 - Math.exp(-dt * 2.4));
+          }
+        }
+
         // Smooth look damping (VR head turn!)
         const lookAlpha = 1 - Math.exp(-dt * 14);
         fp.yaw += (fp.targetYaw - fp.yaw) * lookAlpha;
@@ -3364,6 +3505,11 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           camera.position.z = clamped.z;
           fp.bobPhase += dt * Math.min(11, 5.5 + speed * 0.42);
           fp.bobAmp += (Math.min(0.14, speed * 0.011) - fp.bobAmp) * (1 - Math.exp(-dt * 10));
+          const stepIdx = Math.floor(fp.bobPhase / Math.PI);
+          if (speed > 1.3 && stepIdx !== lastStepHalfCycle) {
+            lastStepHalfCycle = stepIdx;
+            playFootstep(isOnRug(camera.position.x, camera.position.z));
+          }
         } else {
           fp.bobAmp += (0 - fp.bobAmp) * (1 - Math.exp(-dt * 8));
         }
@@ -3416,6 +3562,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerleave', onCanvasLeave);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);

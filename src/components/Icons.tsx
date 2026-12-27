@@ -315,3 +315,30 @@ export const IconPin = ({ size = 14, filled = false, className }: IconPinProps) 
     />
   </svg>
 );
+
+export const IconVolume = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M11 5L6 9H3v6h3l5 4V5z" />
+    <path d="M15.5 8.5a5 5 0 010 7M18.8 5.2a9 9 0 010 13.6" />
+  </svg>
+);
+
+export const IconVolumeOff = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M11 5L6 9H3v6h3l5 4V5z" />
+    <path d="M22 9l-6 6M16 9l6 6" />
+  </svg>
+);
+
+export const IconPlay = ({ size = 13, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconPause = ({ size = 13, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="6" y="4" width="4" height="16" fill="currentColor" stroke="none" />
+    <rect x="14" y="4" width="4" height="16" fill="currentColor" stroke="none" />
+  </svg>
+);
