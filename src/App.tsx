@@ -54,6 +54,17 @@ import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownloa
 import { sendLocalNotification } from './lib/notifications';
 import { playTimerComplete, playTimerStart } from './lib/libraryAudio';
 import {
+  deleteGoogleEvent,
+  disconnectGoogle,
+  getGoogleStatus,
+  GoogleConnectionStatus,
+  modifyGmailMessage,
+  sendGmailReply,
+  syncGmailInbox,
+  syncGoogleCalendar,
+  upsertGoogleEvent,
+} from './lib/google';
+import {
   analyzeEmail,
   analyzeInbox,
   answerInboxQuery,
@@ -129,6 +140,10 @@ export const App: React.FC = () => {
     return params.get('home') === '1' || params.get('welcome') === '1';
   });
   const [syncingFeedIds, setSyncingFeedIds] = useState<Set<string>>(() => new Set());
+  const [googleStatus, setGoogleStatus] = useState<GoogleConnectionStatus>({ configured: false, connected: false });
+  const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [gcalSyncing, setGcalSyncing] = useState(false);
+  const [replySending, setReplySending] = useState(false);
   const [planDayDate, setPlanDayDate] = useState<string | null>(null);
   const [completingIds, setCompletingIds] = useState<Set<string>>(() => new Set());
   const [eventModal, setEventModal] = useState<Partial<CalendarEvent> | null>(null);
@@ -145,8 +160,10 @@ export const App: React.FC = () => {
   const deletedFeedIdsRef = useRef<Set<string>>(new Set());
   const toggleTimersRef = useRef<Map<string, number>>(new Map());
   const focusSessionRef = useRef<FocusSession | null>(null);
+  const coursesRef = useRef(state.courses);
   const quotaWarnedRef = useRef(false);
   focusSessionRef.current = focusSession;
+  coursesRef.current = state.courses;
 
   // Local Obsidian-compatible Vault state
   const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -457,9 +474,161 @@ export const App: React.FC = () => {
     !(view === 'notes' && notesFocusMode);
 
   // --- Email Handlers ---
+  // Real Gmail & 2-Way Google Calendar sync helpers
+  const handleSyncGmail = useCallback(async (silent = false) => {
+    setGmailSyncing(true);
+    try {
+      const { emails: incoming, email } = await syncGmailInbox();
+      if (email) setGoogleStatus({ configured: true, connected: true, email });
+      let addedCount = 0;
+      let replyAddedCount = 0;
+      setState((s) => {
+        const existingIds = new Set(s.emails.map((e) => e.gmailMessageId).filter(Boolean));
+        const newItems: EmailMessage[] = [];
+        for (const raw of incoming) {
+          if (existingIds.has(raw.gmailMessageId)) continue;
+          const analyzed = analyzeEmail(
+            {
+              id: uid('gm'),
+              from: raw.from,
+              fromEmail: raw.fromEmail,
+              subject: raw.subject,
+              body: raw.body,
+              receivedAt: raw.receivedAt,
+              unread: raw.unread,
+              source: 'gmail',
+              gmailMessageId: raw.gmailMessageId,
+              gmailThreadId: raw.gmailThreadId,
+              gmailRfcMessageId: raw.gmailRfcMessageId,
+            },
+            coursesRef.current
+          );
+          newItems.push(analyzed);
+          if (analyzed.needsReply) replyAddedCount += 1;
+        }
+        addedCount = newItems.length;
+        if (newItems.length === 0) return s;
+        return { ...s, emails: [...newItems, ...s.emails] };
+      });
+      if (!silent) {
+        if (addedCount > 0) {
+          showToast(
+            `Synced ${addedCount} Gmail message${addedCount === 1 ? '' : 's'}${replyAddedCount > 0 ? ` (${replyAddedCount} flagged for reply)` : ''}.`
+          );
+        } else {
+          showToast('Gmail inbox is already up to date.');
+        }
+      }
+    } catch (err) {
+      if (!silent) showToast(err instanceof Error ? err.message : 'Could not sync Gmail.');
+    } finally {
+      setGmailSyncing(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSyncGoogleCalendar = useCallback(async (silent = false) => {
+    setGcalSyncing(true);
+    try {
+      const { events: incoming, email } = await syncGoogleCalendar();
+      if (email) setGoogleStatus({ configured: true, connected: true, email });
+      setState((s) => {
+        const byGoogleId = new Map<string, CalendarEvent>();
+        for (const e of s.events) {
+          if (e.googleEventId) byGoogleId.set(e.googleEventId, e);
+        }
+        const merged = [...s.events];
+        for (const raw of incoming) {
+          const existing = byGoogleId.get(raw.googleEventId);
+          if (existing) {
+            const idx = merged.findIndex((x) => x.id === existing.id);
+            if (idx !== -1) {
+              merged[idx] = {
+                ...existing,
+                title: raw.title,
+                date: raw.date,
+                startMin: raw.startMin,
+                endMin: raw.endMin,
+                location: raw.location,
+                notes: raw.notes,
+              };
+            }
+          } else {
+            merged.push({
+              id: uid('gev'),
+              title: raw.title,
+              date: raw.date,
+              startMin: raw.startMin,
+              endMin: raw.endMin,
+              category: 'personal',
+              location: raw.location,
+              notes: raw.notes,
+              source: 'google',
+              googleEventId: raw.googleEventId,
+            });
+          }
+        }
+        return { ...s, events: merged };
+      });
+      if (!silent) showToast(`Synced ${incoming.length} Google Calendar event${incoming.length === 1 ? '' : 's'}.`);
+    } catch (err) {
+      if (!silent) showToast(err instanceof Error ? err.message : 'Could not sync Google Calendar.');
+    } finally {
+      setGcalSyncing(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleDisconnectGoogle = async () => {
+    await disconnectGoogle();
+    setGoogleStatus((prev) => ({ configured: prev.configured, connected: false }));
+    showToast('Disconnected Google account.');
+  };
+
+  // Check Google connection status on mount & handle OAuth redirect query params
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const gParam = params.get('google');
+    const reason = params.get('reason');
+    if (gParam) {
+      params.delete('google');
+      params.delete('reason');
+      const nextSearch = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
+    }
+
+    void getGoogleStatus().then((status) => {
+      if (!active) return;
+      setGoogleStatus(status);
+      if (gParam === 'connected' && status.connected) {
+        showToast(`Connected ${status.email ?? 'Google'} — syncing Gmail & Calendar…`);
+        setView('inbox');
+        void handleSyncGmail(false);
+        void handleSyncGoogleCalendar(true);
+      } else if (gParam === 'unconfigured') {
+        showToast('Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET to enable Google sign-in.');
+      } else if (gParam === 'error') {
+        showToast(`Google sign-in failed${reason ? `: ${reason}` : '.'}`);
+      } else if (status.connected) {
+        void handleSyncGmail(true);
+        void handleSyncGoogleCalendar(true);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSelectEmail = (id: string | null) => {
     setSelectedEmailId(id);
     if (!id) return;
+    const target = state.emails.find((e) => e.id === id);
+    if (target?.unread && target.gmailMessageId && googleStatus.connected) {
+      void modifyGmailMessage('markRead', target.gmailMessageId).catch(() => undefined);
+    }
     setState((s) => ({
       ...s,
       emails: s.emails.map((e) => (e.id === id && e.unread ? { ...e, unread: false } : e)),
@@ -481,6 +650,11 @@ export const App: React.FC = () => {
         e.id === id ? { ...e, done: true, unread: false, needsReply: false, bucket: 'done' } : e
       ),
     }));
+    if (target.gmailMessageId && googleStatus.connected) {
+      void modifyGmailMessage('archive', target.gmailMessageId).catch(() => {
+        showToast('Archived locally — could not archive in Gmail.');
+      });
+    }
     showToast('Email marked done.', () =>
       setState((s) => ({
         ...s,
@@ -508,6 +682,46 @@ export const App: React.FC = () => {
   };
 
   const handleSendReply = (id: string, body: string) => {
+    const target = state.emails.find((e) => e.id === id);
+    if (!target) return;
+
+    if (target.gmailMessageId && googleStatus.connected) {
+      setReplySending(true);
+      void sendGmailReply({
+        gmailMessageId: target.gmailMessageId,
+        gmailThreadId: target.gmailThreadId,
+        to: target.fromEmail,
+        subject: target.subject,
+        replyBody: body,
+        inReplyTo: target.gmailRfcMessageId,
+        archiveAfter: true,
+      })
+        .then(() => {
+          setState((s) => ({
+            ...s,
+            emails: s.emails.map((e) =>
+              e.id === id
+                ? {
+                    ...e,
+                    replied: true,
+                    done: true,
+                    unread: false,
+                    needsReply: false,
+                    bucket: 'done',
+                    sentReplies: [...(e.sentReplies ?? []), { body, sentAt: new Date().toISOString() }],
+                  }
+                : e
+            ),
+          }));
+          showToast(`Reply sent via Gmail to ${target.fromEmail}.`);
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Could not send reply via Gmail.');
+        })
+        .finally(() => setReplySending(false));
+      return;
+    }
+
     setState((s) => ({
       ...s,
       emails: s.emails.map((e) =>
@@ -777,7 +991,7 @@ export const App: React.FC = () => {
     );
   };
 
-  // --- Calendar Handlers ---
+  // --- Calendar Handlers (with optional 2-way Google Calendar push) ---
   const handleSaveEvents = (newEvents: CalendarEvent[], isEdit: boolean) => {
     setState((s) => {
       if (isEdit && newEvents[0]) {
@@ -788,23 +1002,66 @@ export const App: React.FC = () => {
       }
       return { ...s, events: [...s.events, ...newEvents] };
     });
+
+    if (googleStatus.connected) {
+      if (isEdit && newEvents[0]) {
+        const ev = newEvents[0];
+        if (ev.googleEventId) {
+          void upsertGoogleEvent('update', ev, ev.googleEventId).catch(() => {
+            showToast('Updated locally — Google Calendar sync failed.');
+          });
+        }
+      } else {
+        for (const ev of newEvents) {
+          void upsertGoogleEvent('create', ev)
+            .then((gid) => {
+              if (!gid) return;
+              setState((s) => ({
+                ...s,
+                events: s.events.map((e) => (e.id === ev.id ? { ...e, googleEventId: gid, source: 'google' } : e)),
+              }));
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+
     showToast(isEdit ? 'Event updated.' : `Added ${newEvents.length} calendar block${newEvents.length === 1 ? '' : 's'}.`);
   };
 
   const handleMoveEvent = (eventId: string, newDate: string, newStartMin: number) => {
+    const existing = state.events.find((e) => e.id === eventId);
+    const dur = existing ? Math.max(30, existing.endMin - existing.startMin) : 60;
+    const newEndMin = Math.min(1440, newStartMin + dur);
+
     setState((s) => ({
       ...s,
       events: s.events.map((e) => {
         if (e.id !== eventId) return e;
-        const dur = Math.max(30, e.endMin - e.startMin);
         return {
           ...e,
           date: newDate,
           startMin: newStartMin,
-          endMin: Math.min(1440, newStartMin + dur),
+          endMin: newEndMin,
         };
       }),
     }));
+
+    if (existing?.googleEventId && googleStatus.connected) {
+      void upsertGoogleEvent(
+        'update',
+        {
+          title: existing.title,
+          date: newDate,
+          startMin: newStartMin,
+          endMin: newEndMin,
+          location: existing.location,
+          notes: existing.notes,
+        },
+        existing.googleEventId
+      ).catch(() => showToast('Moved locally — Google Calendar sync failed.'));
+    }
+
     showToast(`Moved to ${formatMin(newStartMin)}.`);
   };
 
@@ -838,6 +1095,11 @@ export const App: React.FC = () => {
       events: s.events.filter((e) => e.id !== id),
       tasks: s.tasks.map((t) => (t.scheduledEventId === id ? { ...t, scheduledEventId: undefined } : t)),
     }));
+    if (removed.googleEventId && googleStatus.connected) {
+      void deleteGoogleEvent(removed.googleEventId).catch(() => {
+        showToast('Deleted locally — could not remove from Google Calendar.');
+      });
+    }
     showToast(`Deleted "${removed.title}".`, () =>
       setState((s) => ({
         ...s,
@@ -1763,6 +2025,14 @@ export const App: React.FC = () => {
             peekTarget !== null ||
             (studyOverlay !== 'closed' && !studyMinimized)
           }
+          googleStatus={googleStatus}
+          gmailSyncing={gmailSyncing}
+          replySending={replySending}
+          onSyncGmail={() => void handleSyncGmail(false)}
+          onOpenGoogleSettings={() => {
+            setSettingsInitialTab('calendars');
+            setSettingsOpen(true);
+          }}
           onSelectEmail={handleSelectEmail}
           onMarkDone={handleMarkEmailDone}
           onSnooze={handleSnoozeEmail}
@@ -2148,6 +2418,12 @@ export const App: React.FC = () => {
         }}
         onOpenLanding={() => setLandingOpen(true)}
         onShowToast={showToast}
+        googleStatus={googleStatus}
+        gmailSyncing={gmailSyncing}
+        gcalSyncing={gcalSyncing}
+        onSyncGmail={() => void handleSyncGmail(false)}
+        onSyncGoogleCalendar={() => void handleSyncGoogleCalendar(false)}
+        onDisconnectGoogle={() => void handleDisconnectGoogle()}
       />
 
       <LandingOverlay

@@ -8,6 +8,7 @@ import {
   sendLocalNotification,
 } from '../lib/notifications';
 import { triggerTextDownload } from '../lib/ics';
+import type { GoogleConnectionStatus } from '../lib/google';
 import { isIosSafari, isStandaloneInstalled, subscribePwaInstall, triggerPwaInstall } from '../lib/pwa';
 import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
 
@@ -30,6 +31,12 @@ interface SettingsModalProps {
   onResetDemo: () => void;
   onOpenLanding?: () => void;
   onShowToast?: (text: string) => void;
+  googleStatus?: GoogleConnectionStatus;
+  gmailSyncing?: boolean;
+  gcalSyncing?: boolean;
+  onSyncGmail?: () => void;
+  onSyncGoogleCalendar?: () => void;
+  onDisconnectGoogle?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -51,6 +58,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetDemo,
   onOpenLanding,
   onShowToast,
+  googleStatus,
+  gmailSyncing = false,
+  gcalSyncing = false,
+  onSyncGmail,
+  onSyncGoogleCalendar,
+  onDisconnectGoogle,
 }) => {
   const [tab, setTab] = useState<'appearance' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data' | 'plans'>(initialTab);
   const [installReady, setInstallReady] = useState(false);
@@ -482,6 +495,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'calendars' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            {/* Real Google Account (Gmail + 2-Way Calendar) */}
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--accent-wash)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+                <span className="eyebrow" style={{ color: 'var(--accent-ink)' }}>
+                  Google Account · Real Gmail &amp; 2-Way Calendar
+                </span>
+                {googleStatus?.connected && (
+                  <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink)' }}>
+                    {googleStatus.email}
+                  </span>
+                )}
+              </div>
+
+              {googleStatus?.connected ? (
+                <>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
+                    Connected via encrypted HttpOnly cookie (no Supabase needed). Replies sent from Inbox go live via Gmail, and calendar edits sync both ways.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-xs btn-primary" disabled={gmailSyncing} onClick={onSyncGmail}>
+                      {gmailSyncing ? 'Syncing Gmail…' : 'Sync Gmail'}
+                    </button>
+                    <button type="button" className="btn btn-xs btn-soft" disabled={gcalSyncing} onClick={onSyncGoogleCalendar}>
+                      {gcalSyncing ? 'Syncing Calendar…' : 'Sync Google Calendar'}
+                    </button>
+                    <button type="button" className="btn btn-xs btn-ghost" onClick={onDisconnectGoogle}>
+                      Disconnect
+                    </button>
+                  </div>
+                </>
+              ) : googleStatus?.configured ? (
+                <>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
+                    OAuth credentials detected. Sign in with your Google account to pull your real inbox into Postmaster, send replies inside Almanac, and enable two-way Google Calendar.
+                  </p>
+                  <a href="/api/google/auth" className="btn btn-sm btn-primary">
+                    Connect Google (Gmail &amp; Calendar)
+                  </a>
+                </>
+              ) : (
+                <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+                  Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> to <code>.env.local</code> (local) or Vercel Environment Variables (production) — template in <code>.env.example</code>. No database required.
+                </p>
+              )}
+            </div>
+
             <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                 <span className="eyebrow" style={{ color: 'var(--ink)' }}>
@@ -634,11 +693,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            <div style={{ borderRadius: 'var(--radius)', padding: '14px 16px', background: 'var(--accent-wash)', fontSize: 12.5, lineHeight: 1.55 }}>
-              <strong style={{ display: 'block', marginBottom: 4, color: 'var(--accent-ink)' }}>
-                Two-way Google Calendar sync (next step)
+            <div style={{ borderRadius: 'var(--radius)', padding: '14px 16px', background: 'var(--paper-tint)', fontSize: 12.5, lineHeight: 1.55 }}>
+              <strong style={{ display: 'block', marginBottom: 4, color: 'var(--ink)' }}>
+                Read-only .ics vs. Google OAuth
               </strong>
-              Read-only <code>.ics</code> sync above. Two-way Google Calendar writes require <strong>Supabase</strong> + <strong>Google OAuth</strong> (<code>docs/two-way-sync.md</code>).
+              Live <code>.ics</code> feeds work great for Canvas &amp; Apple Calendar (read-only). For real Gmail replies and two-way Google Calendar writes, use the Google Account card above.
             </div>
           </div>
         )}
