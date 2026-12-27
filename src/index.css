@@ -2944,6 +2944,137 @@ select:focus-visible {
   }
 }
 
+/* --- Shareable Overview / Landing Sheet --- */
+.landing-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 125;
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(16px, 4vw, 40px);
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: fadeIn 200ms var(--ease-lux) both;
+}
+
+.landing-sheet {
+  width: min(920px, 100%);
+  padding: clamp(22px, 4vw, 42px);
+  border-radius: var(--radius-lg);
+  background: var(--paper-card);
+  border: 1px solid var(--rule-soft);
+  box-shadow: var(--shadow-float);
+}
+
+.landing-hero {
+  max-width: 660px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.landing-headline {
+  font-size: clamp(30px, 5vw, 48px);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  color: var(--ink);
+}
+
+.landing-sub {
+  margin-top: 14px;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+  max-width: 58ch;
+}
+
+.landing-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 26px;
+}
+
+.landing-pillar {
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--paper-tint);
+  border: 1px solid var(--rule-soft);
+}
+
+.landing-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.landing-plan-card {
+  padding: 20px;
+  border-radius: var(--radius);
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+}
+
+.landing-plan-card.is-pro {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-wash) 45%, var(--paper));
+}
+
+.landing-list {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.landing-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.landing-list svg {
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+
+.landing-bottom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.landing-mini-box {
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--paper-tint);
+  border: 1px solid var(--rule-soft);
+}
+
+.landing-legal {
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-faint);
+}
+
+@media (max-width: 780px) {
+  .landing-pillars,
+  .landing-pricing-grid,
+  .landing-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .library-reserve-card {
   position: absolute;
   left: 50%;

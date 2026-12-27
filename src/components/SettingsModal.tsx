@@ -8,11 +8,12 @@ import {
   sendLocalNotification,
 } from '../lib/notifications';
 import { triggerTextDownload } from '../lib/ics';
-import { IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
+import { isIosSafari, isStandaloneInstalled, subscribePwaInstall, triggerPwaInstall } from '../lib/pwa';
+import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab?: 'appearance' | 'calendars';
+  initialTab?: 'appearance' | 'calendars' | 'plans';
   state: AlmanacState;
   onClose: () => void;
   onUpdatePrefs: (prefs: SchedulePreferences) => void;
@@ -27,6 +28,8 @@ interface SettingsModalProps {
   syncingFeedIds: Set<string>;
   onImportBackup: (state: AlmanacState) => void;
   onResetDemo: () => void;
+  onOpenLanding?: () => void;
+  onShowToast?: (text: string) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -46,8 +49,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   syncingFeedIds,
   onImportBackup,
   onResetDemo,
+  onOpenLanding,
+  onShowToast,
 }) => {
-  const [tab, setTab] = useState<'appearance' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data'>(initialTab);
+  const [tab, setTab] = useState<'appearance' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data' | 'plans'>(initialTab);
+  const [installReady, setInstallReady] = useState(false);
+  const [installed, setInstalled] = useState(() => isStandaloneInstalled());
   const [perm, setPerm] = useState(notificationPermission());
   const [newCode, setNewCode] = useState('');
   const [newName, setNewName] = useState('');
@@ -65,6 +72,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [maxDraft, setMaxDraft] = useState(String(state.schedulePrefs.maxBlockMin));
   const [freeDraft, setFreeDraft] = useState(String(state.schedulePrefs.dailyFreeTargetMin));
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const unsub = subscribePwaInstall(setInstallReady);
+    return unsub;
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -189,6 +201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ['courses', 'Courses'],
             ['agents', 'Assistants'],
             ['data', 'Backup'],
+            ['plans', 'Plans'],
           ] as const).map(([id, lbl]) => (
             <button
               key={id}
@@ -831,6 +844,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+        {tab === 'plans' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <div>
+                  <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 4 }}>
+                    Public overview
+                  </div>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                    Preview the shareable Almanac showcase page &amp; Free vs. Pro roadmap.
+                  </p>
+                </div>
+                {onOpenLanding && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      onClose();
+                      onOpenLanding();
+                    }}
+                  >
+                    Open overview
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
+              <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 6 }}>
+                Almanac Pro (Coming soon)
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 8 }}>
+                Core local notes, folders, 3D Library, study timer, and read-only <code>.ics</code> feeds stay <strong>$0 forever</strong>. Planned Pro ($4/mo · <strong>$2.99/mo .edu</strong> · $12–$15/semester · $29–$39/yr) adds cloud sync across devices, two-way Google Calendar, larger cloud attachments, and hosted AI.
+              </p>
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={async () => {
+                  const url = typeof window !== 'undefined' ? `${window.location.origin}/?home=1` : 'https://almanac-vin-f84d.vercel.app/?home=1';
+                  try {
+                    await navigator.clipboard.writeText(url);
+                    onShowToast?.('Share link copied — invite 2 classmates for 1 free month at launch.');
+                  } catch {
+                    onShowToast?.(`Share: ${url}`);
+                  }
+                }}
+              >
+                <IconCopy size={12} /> Copy invite link
+              </button>
+            </div>
+
+            <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
+              <div className="eyebrow" style={{ color: 'var(--ink)', marginBottom: 6 }}>
+                Install as app (PWA)
+              </div>
+              {installed ? (
+                <p style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                  Almanac is already installed on this device.
+                </p>
+              ) : installReady ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={async () => {
+                    const out = await triggerPwaInstall();
+                    if (out === 'accepted') {
+                      setInstalled(true);
+                      onShowToast?.('Almanac installed to your device.');
+                    }
+                  }}
+                >
+                  Install Almanac
+                </button>
+              ) : isIosSafari() ? (
+                <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                  On iPhone/iPad Safari: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+                </p>
+              ) : (
+                <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                  Click your browser’s <strong>Install app</strong> icon in the address bar — no app store download required.
+                </p>
+              )}
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--ink-faint)', lineHeight: 1.55, paddingTop: 4 }}>
+              <strong>Privacy &amp; terms:</strong> Data lives locally on this device or in your linked folder. Optional Gemini keys are header-only and stripped from backups. No tracking pixels or ads. Export or erase anytime in Backup.
             </div>
           </div>
         )}

@@ -86,6 +86,7 @@ import { PeekTarget, SidePeekDrawer } from './components/SidePeekDrawer';
 import { FocusTimerBar } from './components/FocusTimerBar';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ActiveStudySession, StudyTimerOverlay } from './components/StudyTimerOverlay';
+import { LandingOverlay } from './components/LandingOverlay';
 
 const MindMapView = lazy(() =>
   import('./components/MindMapView').then((m) => ({ default: m.MindMapView }))
@@ -121,7 +122,12 @@ export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars'>('appearance');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars' | 'plans'>('appearance');
+  const [landingOpen, setLandingOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('home') === '1' || params.get('welcome') === '1';
+  });
   const [syncingFeedIds, setSyncingFeedIds] = useState<Set<string>>(() => new Set());
   const [planDayDate, setPlanDayDate] = useState<string | null>(null);
   const [completingIds, setCompletingIds] = useState<Set<string>>(() => new Set());
@@ -348,7 +354,8 @@ export const App: React.FC = () => {
           setToast({ text: `Undid: ${entry.label}` });
         }
       } else if (e.key === 'Escape') {
-        if (paletteOpen) setPaletteOpen(false);
+        if (landingOpen) setLandingOpen(false);
+        else if (paletteOpen) setPaletteOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (agentOpen) setAgentOpen(false);
@@ -358,6 +365,7 @@ export const App: React.FC = () => {
       } else if (!inEditable && !mod && !e.altKey) {
         const studyModalOpen = studyOverlay !== 'closed' && !studyMinimized;
         const anyOverlay =
+          landingOpen ||
           studyModalOpen ||
           paletteOpen || shortcutsOpen || settingsOpen || agentOpen || eventModal !== null || planDayDate !== null || peekTarget !== null;
         if (e.key === '?') {
@@ -1745,6 +1753,7 @@ export const App: React.FC = () => {
           onClearAutoComposer={() => setAutoOpenComposer(false)}
           showAssistants={showAssistants}
           modalsOpen={
+            landingOpen ||
             agentOpen ||
             paletteOpen ||
             shortcutsOpen ||
@@ -2137,6 +2146,21 @@ export const App: React.FC = () => {
           setSelectedNoteId(null);
           showToast('Reset to sample semester data and unlinked local folder.');
         }}
+        onOpenLanding={() => setLandingOpen(true)}
+        onShowToast={showToast}
+      />
+
+      <LandingOverlay
+        open={landingOpen}
+        onEnterDesk={() => {
+          setLandingOpen(false);
+          setView('desk');
+        }}
+        onEnterLibrary={() => {
+          setLandingOpen(false);
+          setView('mindmap');
+        }}
+        onShowToast={showToast}
       />
 
       {toast && (
