@@ -1001,7 +1001,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }} className="no-print">
                 <select
                   className="field-select"
-                  style={{ width: 'auto', padding: '4px 8px', fontSize: 11.5, fontFamily: 'var(--font-mono)' }}
+                  style={{ width: 'auto', maxWidth: 200, padding: '4px 8px', fontSize: 11.5, fontFamily: 'var(--font-mono)', textOverflow: 'ellipsis' }}
                   value={selected.folderPath ?? ''}
                   onChange={(e) => onMoveNote(selected.id, e.target.value)}
                   title="Move note to folder"

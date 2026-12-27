@@ -14,7 +14,7 @@ import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab?: 'appearance' | 'calendars' | 'plans';
+  initialTab?: 'appearance' | 'calendars' | 'courses' | 'plans';
   state: AlmanacState;
   onClose: () => void;
   onUpdatePrefs: (prefs: SchedulePreferences) => void;
@@ -511,7 +511,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {googleStatus?.connected ? (
                 <>
                   <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
-                    Connected via encrypted HttpOnly cookie (no Supabase needed). Replies sent from Inbox go live via Gmail, and calendar edits sync both ways.
+                    Your session stays in an encrypted cookie on this browser. Replies sent from Inbox go live via Gmail, and calendar edits sync both ways.
                   </p>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button type="button" className="btn btn-xs btn-primary" disabled={gmailSyncing} onClick={onSyncGmail}>
@@ -938,7 +938,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Almanac Pro (Coming soon)
               </div>
               <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 8 }}>
-                Core local notes, folders, 3D Library, study timer, and read-only <code>.ics</code> feeds stay <strong>$0 forever</strong>. Planned Pro ($4/mo · <strong>$2.99/mo .edu</strong> · $12–$15/semester · $29–$39/yr) adds cloud sync across devices, two-way Google Calendar, larger cloud attachments, and hosted AI.
+                Core local notes, folders, 3D Library, study timer, and read-only <code>.ics</code> feeds stay <strong>$0 forever</strong>. Planned Pro ($4/mo · <strong>$2.99/mo .edu</strong> · $12–$15/semester · $29–$39/yr) adds encrypted cloud sync across devices, two-way Google Calendar, 5–10 GB cloud attachments, hosted AI, <strong>Flashcards &amp; Spaced Repetition</strong> (auto-built from Vault notes), and <strong>Exam Cram Mode &amp; Grade Tracker</strong>.
               </p>
               <button
                 type="button"

@@ -22,6 +22,7 @@ interface InboxViewProps {
   onSelectEmail: (id: string | null) => void;
   onMarkDone: (id: string) => void;
   onSnooze: (id: string) => void;
+  onNotReply?: (id: string) => void;
   onSendReply: (id: string, body: string) => void;
   onCreateTaskFromEmail: (email: EmailMessage) => void;
   onCreateEventFromEmail: (preset: Partial<CalendarEvent>) => void;
@@ -55,6 +56,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onSelectEmail,
   onMarkDone,
   onSnooze,
+  onNotReply,
   onSendReply,
   onCreateTaskFromEmail,
   onCreateEventFromEmail,
@@ -368,10 +370,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
                     {courseLabel(selected.courseId) && <span className="tag">{courseLabel(selected.courseId)}</span>}
                     <span className="tag">Priority {selected.urgencyScore ?? 20}/100</span>
                   </div>
-                  <h2 className="display-md" style={{ maxWidth: '28ch' }}>
+                  <h2 className="display-md" style={{ maxWidth: '28ch', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                     {selected.subject}
                   </h2>
-                  <div className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 8 }}>
+                  <div className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 8, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                     {selected.from} &lt;{selected.fromEmail}&gt; · {formatTimestamp(selected.receivedAt)}
                   </div>
                 </div>
@@ -382,6 +384,16 @@ export const InboxView: React.FC<InboxViewProps> = ({
                       <button type="button" className="btn btn-xs btn-primary" onClick={() => setComposerOpen(true)}>
                         Reply
                       </button>
+                      {selected.needsReply && onNotReply && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-soft"
+                          onClick={() => onNotReply(selected.id)}
+                          title="Move to FYI and stop flagging this sender as needing a reply"
+                        >
+                          Not a reply
+                        </button>
+                      )}
                       <button type="button" className="btn btn-xs btn-soft" onClick={() => onSnooze(selected.id)}>
                         Snooze 1d
                       </button>
@@ -468,7 +480,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   fontSize: 15,
                   lineHeight: 1.7,
                   whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere',
+                  wordBreak: 'break-word',
                   maxWidth: '66ch',
+                  width: '100%',
                   paddingBottom: 24,
                   borderBottom: '1px solid var(--rule-soft)',
                 }}
@@ -592,7 +607,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               </button>
             </div>
             <form onSubmit={handleImportSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
                 <div>
                   <label className="field-label">From name</label>
                   <input

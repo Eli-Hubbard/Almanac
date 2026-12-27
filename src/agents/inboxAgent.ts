@@ -195,30 +195,45 @@ function cleanSentences(body: string): string[] {
     .filter((s) => s.length > 18);
 }
 
-function isAutomatedSender(email: EmailMessage): boolean {
-  const addr = `${email.from} ${email.fromEmail}`.toLowerCase();
-  return /noreply|no-reply|digest|newsletter|notification|automated|updates@|canvas@|calendar-notification/i.test(addr) || email.role === 'newsletter';
+const BULK_SENDER_RE =
+  /noreply|no-reply|no_reply|donotreply|do-not-reply|do\.not\.reply|bounce|mailer-daemon|postmaster@|digest|newsletter|notification|automated|marketing|promo|promotions|deals@|offers@|updates@|update@|info@|hello@|support@|billing@|receipt|receipts|order@|orders@|shipping@|shipment|store@|shop@|sales@|team@|news@|alerts@|alert@|no-response|canvas@|instructure|calendar-notification|linkedin|github|substack|medium\.com|doordash|ubereats|grubhub|amazon|spotify|netflix|paypal|venmo|stripe|coinbase|robinhood|chase\.com|bankofamerica|wellsfargo|fidelity|tiktok|instagram|facebook|discord|slack|notion|figma|vercel/i;
+
+const BULK_BODY_RE =
+  /\bunsubscribe\b|\bopt[- ]?out\b|\bmanage (your )?(email )?preferences\b|\bemail preferences\b|\bview (this email )?(in|online|your browser)\b|\bprivacy policy\b|\bterms (of service|and conditions|of use)\b|\ball rights reserved\b|©\s*20\d{2}|\byou('re| are) receiving this\b|\bpromo code\b|\bdiscount code\b|\b\d{1,2}%\s*off\b|\blimited[- ]time\b|\bfree shipping\b|\bshop now\b|\border confirmation\b|\breceipt for\b|\binvoice\s*#|\btracking number\b|\bverification code\b|\bsecurity alert\b|\bone[- ]time (password|code)\b|\bsign[- ]in attempt\b|\breset your password\b|\bthis is an automated\b|\bdo not reply to this\b|\bplease do not reply\b/i;
+
+function isAutomatedSender(email: EmailMessage, mutedSenders: string[] = []): boolean {
+  if (email.isBulk || email.role === 'newsletter') return true;
+  const addrLower = email.fromEmail.trim().toLowerCase();
+  if (mutedSenders.some((m) => m.toLowerCase() === addrLower)) return true;
+  const senderStr = `${email.from} ${email.fromEmail}`.toLowerCase();
+  if (BULK_SENDER_RE.test(senderStr)) return true;
+  const contentStr = `${email.subject}\n${email.body.slice(0, 2800)}`;
+  // Count strong promotional/automated signals inside body/subject
+  if (BULK_BODY_RE.test(contentStr)) return true;
+  return false;
 }
 
-export function analyzeEmail(email: EmailMessage, courses: Course[]): EmailMessage {
+export function analyzeEmail(email: EmailMessage, courses: Course[], mutedSenders: string[] = []): EmailMessage {
   const matchedCourse = matchCourse(email, courses);
   const fullText = `${email.subject}\n${email.body}`;
   const sentences = cleanSentences(email.body);
-  const automated = isAutomatedSender(email);
+  const automated = isAutomatedSender(email, mutedSenders);
 
   const hasQuestion = /\?/.test(email.body);
   const matchedReplyPattern = REPLY_PATTERNS.some((p) => p.test(fullText));
-  const urgentHits = URGENT_PATTERNS.filter((p) => p.test(fullText)).length;
+  const urgentHits = automated ? 0 : URGENT_PATTERNS.filter((p) => p.test(fullText)).length;
 
-  let urgency = 22;
+  let urgency = automated ? 12 : 24;
   if (email.role === 'professor' || email.role === 'advisor') urgency += 26;
   else if (email.role === 'ta' || email.role === 'classmate') urgency += 18;
-  else if (email.role === 'club' || email.role === 'admin') urgency += 12;
-  else if (automated) urgency -= 15;
+  else if (email.role === 'club' || email.role === 'admin') urgency += 10;
 
-  if (matchedReplyPattern) urgency += 28;
-  if (hasQuestion && !automated) urgency += 14;
+  if (!automated) {
+    if (matchedReplyPattern) urgency += 28;
+    if (hasQuestion) urgency += 14;
+  }
   urgency += Math.min(24, urgentHits * 9);
+  if (automated) urgency = Math.min(urgency, 28);
   if (email.replied || email.done) urgency = Math.min(urgency, 10);
   urgency = Math.max(5, Math.min(99, urgency));
 
@@ -323,8 +338,8 @@ export function analyzeEmail(email: EmailMessage, courses: Course[]): EmailMessa
   };
 }
 
-export function analyzeInbox(emails: EmailMessage[], courses: Course[]): EmailMessage[] {
-  return emails.map((e) => analyzeEmail(e, courses));
+export function analyzeInbox(emails: EmailMessage[], courses: Course[], mutedSenders: string[] = []): EmailMessage[] {
+  return emails.map((e) => analyzeEmail(e, courses, mutedSenders));
 }
 
 export type ReplyTone = 'brief' | 'warm' | 'extension';

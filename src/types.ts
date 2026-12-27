@@ -72,6 +72,7 @@ export interface EmailMessage {
   gmailMessageId?: string;
   gmailThreadId?: string;
   gmailRfcMessageId?: string;
+  isBulk?: boolean;
   // Computed by Postmaster agent
   bucket?: EmailBucket;
   needsReply?: boolean;
@@ -114,6 +115,7 @@ export interface TaskItem {
   sourceFeedUid?: string;
   scheduledEventId?: string;
   createdAt: string;
+  completedAt?: string;
 }
 
 export interface NoteItem {
@@ -187,6 +189,7 @@ export interface AgentSettings {
   theme?: ThemeMode;
   themePack?: ThemePackId;
   showAssistants?: boolean;
+  completedTaskPolicy?: 'midnight' | 'immediate' | 'keep';
 }
 
 export interface ProposedBlock {
@@ -237,5 +240,6 @@ export interface AlmanacState {
   agentSettings: AgentSettings;
   agentMessages: AgentMessage[];
   dismissedAlerts: string[];
+  mutedSenders?: string[];
   lastPlanDate?: string;
 }
