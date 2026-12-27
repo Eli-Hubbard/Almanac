@@ -80,9 +80,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, showAssist
     {
       title: '3D Library',
       items: [
-        { keys: ['Move mouse'], label: 'Look around freely (or toggle Look)' },
+        { keys: ['Drag'], label: 'Look around the library' },
         { keys: ['Click shelf'], label: 'Walk smoothly up to that bookcase' },
-        { keys: ['Click spine'], label: 'Pull volume out & inspect' },
+        { keys: ['Click spine'], label: 'Pull note or attachment box out' },
         { keys: ['Click desk'], label: 'Sit down & open study timer' },
         { keys: ['Click PC'], label: 'Return to Desk & mail' },
         { keys: ['R'], label: 'Walk back to full room view' },

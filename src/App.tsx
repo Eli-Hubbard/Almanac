@@ -138,7 +138,6 @@ export const App: React.FC = () => {
   const undoStackRef = useRef<Array<{ label: string; undo: () => void }>>([]);
   const deletedFeedIdsRef = useRef<Set<string>>(new Set());
   const toggleTimersRef = useRef<Map<string, number>>(new Map());
-  const deskSitTimerRef = useRef<number | null>(null);
   const focusSessionRef = useRef<FocusSession | null>(null);
   const quotaWarnedRef = useRef(false);
   focusSessionRef.current = focusSession;
@@ -318,10 +317,6 @@ export const App: React.FC = () => {
       writeTimersRef.current.clear();
       toggleTimersRef.current.forEach((t) => window.clearTimeout(t));
       toggleTimersRef.current.clear();
-      if (deskSitTimerRef.current !== null) {
-        window.clearTimeout(deskSitTimerRef.current);
-        deskSitTimerRef.current = null;
-      }
     };
   }, []);
 
@@ -694,19 +689,13 @@ export const App: React.FC = () => {
   };
 
   const handleOpenStudyDesk = () => {
-    if (deskSitTimerRef.current !== null) {
-      window.clearTimeout(deskSitTimerRef.current);
+    if (focusSessionRef.current) {
+      setStudyOverlay('active');
+      setStudyMinimized(false);
+    } else {
+      setStudyOverlay('setup');
+      setStudyMinimized(false);
     }
-    deskSitTimerRef.current = window.setTimeout(() => {
-      deskSitTimerRef.current = null;
-      if (focusSessionRef.current) {
-        setStudyOverlay('active');
-        setStudyMinimized(false);
-      } else {
-        setStudyOverlay('setup');
-        setStudyMinimized(false);
-      }
-    }, 420);
   };
 
   const handleCloseStudyOverlay = () => {

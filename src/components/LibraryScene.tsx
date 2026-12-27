@@ -54,7 +54,6 @@ interface LibrarySceneProps {
   onSelectComputer?: () => void;
   onHoverPropChange?: (label: string | null) => void;
   onItemsBuilt: (items: LibraryItemRef[], bayNames: string[]) => void;
-  mouseLookEnabled?: boolean;
   overlayOpen?: boolean;
   standUpSignal?: number;
   resetSignal: number;
@@ -590,7 +589,13 @@ function makePlaqueTexture(text: string, isDark: boolean, reserve = false): THRE
   return tex;
 }
 
-function makeSpineTexture(title: string, colorHex: string, isKanban: boolean, isFile: boolean): THREE.CanvasTexture {
+function getFileExtBadge(label: string): string {
+  const m = label.trim().match(/\.([a-z0-9]{2,5})$/i);
+  if (!m) return 'FILE';
+  return m[1].toUpperCase();
+}
+
+function makeSpineTexture(title: string, colorHex: string, isKanban: boolean, isFile: boolean, accentHexStr = '#c94a22'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 192;
   canvas.height = 768;
@@ -599,47 +604,96 @@ function makeSpineTexture(title: string, colorHex: string, isKanban: boolean, is
   ctx.fillStyle = colorHex;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
-  grad.addColorStop(0, 'rgba(0,0,0,0.34)');
-  grad.addColorStop(0.14, 'rgba(255,255,255,0.08)');
-  grad.addColorStop(0.5, 'rgba(255,255,255,0.04)');
-  grad.addColorStop(0.86, 'rgba(0,0,0,0.12)');
-  grad.addColorStop(1, 'rgba(0,0,0,0.38)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  for (let y = 0; y < canvas.height; y += 6) {
-    ctx.fillStyle = 'rgba(0,0,0,0.035)';
-    ctx.fillRect(0, y, canvas.width, 1);
-  }
-
-  const bandColor = isKanban ? '#f4c76b' : 'rgba(232, 206, 148, 0.85)';
-  [54, 118, canvas.height - 122, canvas.height - 58].forEach((by, idx) => {
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.fillRect(8, by + 6, canvas.width - 16, 4);
-    ctx.fillStyle = bandColor;
-    ctx.fillRect(10, by, canvas.width - 20, idx === 0 || idx === 3 ? (isKanban ? 9 : 7) : 4);
-  });
-
   if (isFile) {
-    ctx.strokeStyle = 'rgba(244,239,228,0.4)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(20, 144, canvas.width - 40, canvas.height - 288);
-  }
+    // Archival linen slipcase / binder box texture — unmistakably distinct from leather note books!
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.2)');
+    grad.addColorStop(0.09, 'rgba(255,255,255,0.16)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+    grad.addColorStop(0.91, 'rgba(0,0,0,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.24)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  ctx.save();
-  ctx.translate(canvas.width / 2, canvas.height / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.fillStyle = isFile ? '#f4efe4' : '#f9f2e1';
-  ctx.shadowColor = 'rgba(0,0,0,0.42)';
-  ctx.shadowBlur = 4;
-  ctx.font = '600 40px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const clean = title.replace(/\.(md|markdown)$/i, '');
-  const trimmed = clean.length > 21 ? clean.slice(0, 20) + '…' : clean;
-  ctx.fillText(trimmed, 0, 0);
-  ctx.restore();
+    // Subtle woven buckram crosshatch
+    ctx.fillStyle = 'rgba(0,0,0,0.045)';
+    for (let y = 0; y < canvas.height; y += 8) ctx.fillRect(0, y, canvas.width, 1);
+    for (let x = 0; x < canvas.width; x += 8) ctx.fillRect(x, 0, 1, canvas.height);
+
+    // Top archival accent strip + extension badge (PDF, PNG, DOCX, CSV...)
+    ctx.fillStyle = accentHexStr;
+    ctx.fillRect(0, 26, canvas.width, 84);
+    ctx.fillStyle = '#faf6ee';
+    ctx.font = '700 38px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(getFileExtBadge(title), canvas.width / 2, 68);
+
+    // Glued cream library index label card with dark border
+    ctx.fillStyle = '#faf6ed';
+    ctx.fillRect(22, 146, canvas.width - 44, 444);
+    ctx.strokeStyle = '#3a342c';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(22, 146, canvas.width - 44, 444);
+    ctx.strokeStyle = 'rgba(58,52,44,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(30, 154, canvas.width - 60, 428);
+
+    // Dark mono/sans file label text inside the card
+    ctx.save();
+    ctx.translate(canvas.width / 2, 368);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#241f1a';
+    ctx.font = '600 34px ui-sans-serif, system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const noExt = title.replace(/\.[a-z0-9]{2,5}$/i, '');
+    const trimmed = noExt.length > 18 ? noExt.slice(0, 17) + '…' : noExt;
+    ctx.fillText(trimmed, 0, 0);
+    ctx.restore();
+
+    // Small dark recess behind the 3D brass finger-pull ring
+    ctx.fillStyle = '#2b241e';
+    ctx.beginPath();
+    ctx.arc(canvas.width / 2, 676, 32, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.34)');
+    grad.addColorStop(0.14, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.04)');
+    grad.addColorStop(0.86, 'rgba(0,0,0,0.12)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.38)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let y = 0; y < canvas.height; y += 6) {
+      ctx.fillStyle = 'rgba(0,0,0,0.035)';
+      ctx.fillRect(0, y, canvas.width, 1);
+    }
+
+    const bandColor = isKanban ? '#f4c76b' : 'rgba(232, 206, 148, 0.85)';
+    [54, 118, canvas.height - 122, canvas.height - 58].forEach((by, idx) => {
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(8, by + 6, canvas.width - 16, 4);
+      ctx.fillStyle = bandColor;
+      ctx.fillRect(10, by, canvas.width - 20, idx === 0 || idx === 3 ? (isKanban ? 9 : 7) : 4);
+    });
+
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#f9f2e1';
+    ctx.shadowColor = 'rgba(0,0,0,0.42)';
+    ctx.shadowBlur = 4;
+    ctx.font = '600 40px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const clean = title.replace(/\.(md|markdown)$/i, '');
+    const trimmed = clean.length > 21 ? clean.slice(0, 20) + '…' : clean;
+    ctx.fillText(trimmed, 0, 0);
+    ctx.restore();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1020,6 +1074,7 @@ interface WalkAnim {
   duration: number;
   withBob: boolean;
   settleEyeY: boolean;
+  onComplete?: () => void;
 }
 
 export const LibraryScene: React.FC<LibrarySceneProps> = ({
@@ -1041,7 +1096,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   onSelectComputer,
   onHoverPropChange,
   onItemsBuilt,
-  mouseLookEnabled = true,
   overlayOpen = false,
   standUpSignal = 0,
   resetSignal,
@@ -1052,13 +1106,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   const selectedIdRef = useRef<string | null>(selectedId);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredBayRef = useRef<string | null>(null);
-  const hoveringInteractiveRef = useRef(false);
   const lastHoverPropRef = useRef<string | null>(null);
-  const mouseLookEnabledRef = useRef(mouseLookEnabled);
   const overlayOpenRef = useRef(overlayOpen);
   const seatedRef = useRef(false);
   const seatedStandPosRef = useRef<THREE.Vector3 | null>(null);
-  const mouseLookRef = useRef({ inside: false, nx: 0, ny: 0 });
   const onSelectItemRef = useRef(onSelectItem);
   const onFocusBayChangeRef = useRef(onFocusBayChange);
   const onSelectReserveBayRef = useRef(onSelectReserveBay);
@@ -1090,7 +1141,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   const bayCamMapRef = useRef<Map<string, { pos: THREE.Vector3; target: THREE.Vector3 }>>(new Map());
 
   selectedIdRef.current = selectedId;
-  mouseLookEnabledRef.current = mouseLookEnabled;
   overlayOpenRef.current = overlayOpen;
   onSelectItemRef.current = onSelectItem;
   onFocusBayChangeRef.current = onFocusBayChange;
@@ -1105,7 +1155,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     endTarget: THREE.Vector3,
     duration = 1050,
     withBob = true,
-    keepElevated = false
+    keepElevated = false,
+    onComplete?: () => void
   ) => {
     const cam = cameraRef.current;
     if (!cam) return;
@@ -1126,6 +1177,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       duration,
       withBob,
       settleEyeY: !keepElevated,
+      onComplete,
     };
   };
 
@@ -1266,7 +1318,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   // Walk back to grand entrance vista when resetSignal increments
   useEffect(() => {
     if (resetSignal === 0) return;
-    mouseLookRef.current.inside = false;
     if (seatedRef.current) {
       seatedRef.current = false;
       seatedStandPosRef.current = null;
@@ -2686,7 +2737,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         let part = 0;
         for (const entry of entries) {
           const isFile = entry.kind === 'file';
-          const estW = (isFile ? 0.94 : 0.74 + entry.lengthScore * 0.44) + (isFile ? 0.2 : 0.13);
+          const estW = (isFile ? 1.12 : 0.74 + entry.lengthScore * 0.44) + (isFile ? 0.24 : 0.13);
           if (chunk.length > 0 && usedW + estW > interiorWidth) {
             visualShelves.push({
               label: part === 0 ? sLabel : `${sLabel} (cont.)`,
@@ -2843,12 +2894,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         shelfData.entries.forEach((entry, entryIdx) => {
           const isFile = entry.kind === 'file';
           const colorHex = isFile
-            ? isDark ? '#575046' : '#7b7265'
+            ? isDark ? '#c2b9a7' : '#ddd4c3'
             : clothPalette[(bayIdx * 3 + entryIdx) % clothPalette.length];
 
-          const bookW = isFile ? 0.94 : 0.74 + entry.lengthScore * 0.44;
-          const bookH = isFile ? 2.48 : entry.isKanban ? 3.38 : 2.82 + (entryIdx % 3) * 0.22;
-          const bookD = isFile ? 2.05 : 2.25;
+          const bookW = isFile ? 1.12 : 0.74 + entry.lengthScore * 0.44;
+          const bookH = isFile ? 2.42 : entry.isKanban ? 3.38 : 2.82 + (entryIdx % 3) * 0.22;
+          const bookD = isFile ? 2.08 : 2.25;
 
           const bookGroup = new THREE.Group();
           const xPos = cursorX + bookW / 2;
@@ -2861,16 +2912,17 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
             bookGroup.position.x += 0.14;
           }
 
-          const spineTex = track(makeSpineTexture(entry.label, colorHex, entry.isKanban, isFile));
+          const accentStr = `#${accentHex.toString(16).padStart(6, '0')}`;
+          const spineTex = track(makeSpineTexture(entry.label, colorHex, entry.isKanban, isFile, accentStr));
           const spineMat = track(
             new THREE.MeshStandardMaterial({
               map: spineTex,
               bumpMap: clothBump,
-              bumpScale: 0.036,
-              roughness: 0.48,
-              metalness: 0.1,
-              emissive: new THREE.Color(colorHex),
-              emissiveIntensity: isDark ? 0.08 : 0.015,
+              bumpScale: isFile ? 0.022 : 0.036,
+              roughness: isFile ? 0.72 : 0.48,
+              metalness: isFile ? 0.04 : 0.1,
+              emissive: new THREE.Color(isFile ? '#8a7e68' : colorHex),
+              emissiveIntensity: isDark ? (isFile ? 0.04 : 0.08) : 0.015,
               transparent: true,
               opacity: 1,
             })
@@ -2880,18 +2932,29 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
               color: new THREE.Color(colorHex),
               bumpMap: clothBump,
               bumpScale: 0.024,
-              roughness: 0.6,
-              metalness: 0.06,
+              roughness: isFile ? 0.78 : 0.6,
+              metalness: 0.04,
               transparent: true,
               opacity: 1,
             })
           );
 
           const boxGeo = track(new THREE.BoxGeometry(bookW, bookH, bookD));
-          const bookMesh = new THREE.Mesh(boxGeo, [coverMat, coverMat, pageMat, coverMat, spineMat, coverMat]);
+          const topFaceMat = isFile ? coverMat : pageMat;
+          const bookMesh = new THREE.Mesh(boxGeo, [coverMat, coverMat, topFaceMat, coverMat, spineMat, coverMat]);
           bookMesh.castShadow = true;
           bookMesh.receiveShadow = true;
           bookGroup.add(bookMesh);
+
+          if (isFile) {
+            // Protruding brass finger-pull ring so archival attachment boxes stand out at a glance!
+            const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.16, 0.032, 8, 16)), brassMat);
+            ring.position.set(0, -bookH * 0.38, bookD / 2 + 0.02);
+            bookGroup.add(ring);
+            const rimTop = new THREE.Mesh(track(new THREE.BoxGeometry(bookW + 0.03, 0.06, bookD + 0.03)), brassMat);
+            rimTop.position.set(0, bookH / 2 - 0.02, 0);
+            bookGroup.add(rimTop);
+          }
 
           if (entry.isKanban) {
             const rib = new THREE.Mesh(
@@ -2937,7 +3000,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           records.push(rec);
           recordById.set(entry.itemId, rec);
 
-          cursorX += bookW + (isFile ? 0.2 : 0.13);
+          cursorX += bookW + (isFile ? 0.24 : 0.13);
         });
       }
     });
@@ -3067,11 +3130,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     };
     const onWindowBlur = () => {
       keysDown.clear();
-      mouseLookRef.current.inside = false;
-    };
-
-    const onCanvasLeave = () => {
-      mouseLookRef.current.inside = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -3136,19 +3194,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (!isDragging && ev.target !== renderer.domElement) {
         hoveredIdRef.current = null;
         hoveredBayRef.current = null;
-        hoveringInteractiveRef.current = false;
-        mouseLookRef.current.inside = false;
         emitHoverProp(null);
         return;
-      }
-
-      if (ev.pointerType === 'mouse' && !overlayOpenRef.current) {
-        const rect = renderer.domElement.getBoundingClientRect();
-        mouseLookRef.current.inside = true;
-        mouseLookRef.current.nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
-        mouseLookRef.current.ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
-      } else {
-        mouseLookRef.current.inside = false;
       }
 
       updatePointer(ev);
@@ -3156,10 +3203,19 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       const bookHits = raycaster.intersectObjects(bookMeshes, false);
       if (bookHits.length > 0) {
         const id = meshToId.get(bookHits[0].object) ?? null;
+        const rec = id ? recordById.get(id) : undefined;
         hoveredIdRef.current = id;
-        hoveredBayRef.current = id ? recordById.get(id)?.item.bayName ?? null : null;
-        hoveringInteractiveRef.current = true;
-        emitHoverProp(null);
+        hoveredBayRef.current = rec?.item.bayName ?? null;
+        if (rec) {
+          const kindLabel = rec.item.kind === 'file'
+            ? `Attachment (${getFileExtBadge(rec.item.label)})`
+            : rec.item.isKanban
+              ? 'Board'
+              : 'Note';
+          emitHoverProp(`${kindLabel} · ${rec.item.label}`);
+        } else {
+          emitHoverProp(null);
+        }
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
@@ -3167,7 +3223,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       const bayHits = raycaster.intersectObjects(bayMeshesList, false);
       if (bayHits.length > 0) {
         hoveredBayRef.current = bayHitMeshes.get(bayHits[0].object) ?? null;
-        hoveringInteractiveRef.current = true;
         emitHoverProp(null);
         renderer.domElement.style.cursor = 'zoom-in';
         return;
@@ -3176,25 +3231,21 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       if (resHits.length > 0) {
         const info = reserveHitMeshes.get(resHits[0].object);
         hoveredBayRef.current = info?.bayName ?? null;
-        hoveringInteractiveRef.current = true;
         emitHoverProp(info ? `${info.bayName} · Create folder` : null);
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
       hoveredBayRef.current = null;
       if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
-        hoveringInteractiveRef.current = true;
         emitHoverProp('Computer · Open Desk');
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
       if (raycaster.intersectObjects(deskMeshesList, false).length > 0) {
-        hoveringInteractiveRef.current = true;
         emitHoverProp('Study desk · Sit & study');
         renderer.domElement.style.cursor = 'pointer';
         return;
       }
-      hoveringInteractiveRef.current = false;
       emitHoverProp(null);
       renderer.domElement.style.cursor = 'grab';
     };
@@ -3270,20 +3321,22 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         return;
       }
 
-      // 5) Reading desk / table click -> sit down smoothly & open big Study Timer!
+      // 5) Reading desk / table click -> slow cozy sit-down, THEN open big Study Timer right on arrival!
       const deskHits = raycaster.intersectObjects(deskMeshesList, false);
       if (deskHits.length > 0) {
         const sitInfo = deskSitMap.get(deskHits[0].object);
         seatedRef.current = true;
         playChairSit();
         emitHoverProp(null);
-        mouseLookRef.current.inside = false;
         onSelectItemRef.current(null);
         if (sitInfo) {
           seatedStandPosRef.current = sitInfo.standPos.clone();
-          triggerWalk(sitInfo.sitPos, sitInfo.lookTarget, 880, false, true);
+          triggerWalk(sitInfo.sitPos, sitInfo.lookTarget, 2100, false, true, () => {
+            if (seatedRef.current) onSelectDeskRef.current?.();
+          });
+        } else {
+          onSelectDeskRef.current?.();
         }
-        onSelectDeskRef.current?.();
         return;
       }
 
@@ -3356,7 +3409,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointerleave', onCanvasLeave);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
@@ -3434,37 +3486,11 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           fp.pitch = walk.endPitch;
           fp.targetYaw = fp.yaw;
           fp.targetPitch = fp.pitch;
+          const done = walk.onComplete;
           walkAnimRef.current = null;
+          done?.();
         }
       } else {
-        // Hover mouse-look (look around effortlessly without click-and-dragging!)
-        // Pauses smoothly while hovering any clickable prop so targets stay locked under your cursor.
-        if (
-          mouseLookEnabledRef.current &&
-          !isDragging &&
-          !overlayOpenRef.current &&
-          !seatedRef.current &&
-          !hoveringInteractiveRef.current &&
-          mouseLookRef.current.inside
-        ) {
-          const { nx, ny } = mouseLookRef.current;
-          const ax = Math.abs(nx);
-          if (ax > 0.34) {
-            const norm = (ax - 0.34) / 0.66;
-            const turnSpeed = Math.sign(nx) * Math.pow(norm, 1.5) * 0.85;
-            fp.targetYaw -= turnSpeed * dt;
-          }
-          const ay = Math.abs(ny);
-          if (ay > 0.3) {
-            const normY = (ay - 0.3) / 0.7;
-            const desiredPitch = Math.max(
-              PITCH_MIN * 0.48,
-              Math.min(PITCH_MAX * 0.56, -Math.sign(ny) * Math.pow(normY, 1.2) * 0.44)
-            );
-            fp.targetPitch += (desiredPitch - fp.targetPitch) * (1 - Math.exp(-dt * 2.4));
-          }
-        }
-
         // Smooth look damping (VR head turn!)
         const lookAlpha = 1 - Math.exp(-dt * 14);
         fp.yaw += (fp.targetYaw - fp.yaw) * lookAlpha;
@@ -3562,7 +3588,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerleave', onCanvasLeave);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
