@@ -49,9 +49,10 @@ import {
   normalizeFolderPath,
   stripMdExt,
 } from './lib/vaultTree';
-import { formatDuration, formatMin, todayKey, uid } from './lib/date';
+import { formatDuration, formatMin, nowMinutes, todayKey, uid } from './lib/date';
 import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
+import { playTimerComplete, playTimerStart } from './lib/libraryAudio';
 import {
   analyzeEmail,
   analyzeInbox,
@@ -84,19 +85,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { PeekTarget, SidePeekDrawer } from './components/SidePeekDrawer';
 import { FocusTimerBar } from './components/FocusTimerBar';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { ActiveStudySession, StudyTimerOverlay } from './components/StudyTimerOverlay';
 
 const MindMapView = lazy(() =>
   import('./components/MindMapView').then((m) => ({ default: m.MindMapView }))
 );
 
-interface FocusSession {
-  taskId?: string;
-  taskTitle: string;
-  secondsLeft: number;
-  running: boolean;
-  phase?: 'focus' | 'break';
-  breakMinutes?: number;
-}
+type FocusSession = ActiveStudySession;
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AlmanacState>(() => {
@@ -133,6 +128,9 @@ export const App: React.FC = () => {
   const [eventModal, setEventModal] = useState<Partial<CalendarEvent> | null>(null);
   const [peekTarget, setPeekTarget] = useState<PeekTarget>(null);
   const [focusSession, setFocusSession] = useState<FocusSession | null>(null);
+  const [studyOverlay, setStudyOverlay] = useState<'closed' | 'setup' | 'active'>('closed');
+  const [studyMinimized, setStudyMinimized] = useState(false);
+  const [standUpSignal, setStandUpSignal] = useState(0);
   const [nowTick, setNowTick] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
 
@@ -140,7 +138,10 @@ export const App: React.FC = () => {
   const undoStackRef = useRef<Array<{ label: string; undo: () => void }>>([]);
   const deletedFeedIdsRef = useRef<Set<string>>(new Set());
   const toggleTimersRef = useRef<Map<string, number>>(new Map());
+  const deskSitTimerRef = useRef<number | null>(null);
+  const focusSessionRef = useRef<FocusSession | null>(null);
   const quotaWarnedRef = useRef(false);
+  focusSessionRef.current = focusSession;
 
   // Local Obsidian-compatible Vault state
   const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -282,6 +283,7 @@ export const App: React.FC = () => {
       setFocusSession((prev) => {
         if (!prev || !prev.running) return prev;
         if (prev.secondsLeft <= 1) {
+          playTimerComplete();
           if (prev.phase !== 'break' && prev.breakMinutes && prev.breakMinutes > 0) {
             sendLocalNotification('Study block complete', `Time for a ${prev.breakMinutes}m break.`);
             setToast({ text: `Break started (${prev.breakMinutes}m) — rest your eyes.` });
@@ -289,6 +291,7 @@ export const App: React.FC = () => {
               ...prev,
               phase: 'break',
               secondsLeft: prev.breakMinutes * 60,
+              totalSeconds: prev.breakMinutes * 60,
               running: true,
             };
           }
@@ -315,6 +318,10 @@ export const App: React.FC = () => {
       writeTimersRef.current.clear();
       toggleTimersRef.current.forEach((t) => window.clearTimeout(t));
       toggleTimersRef.current.clear();
+      if (deskSitTimerRef.current !== null) {
+        window.clearTimeout(deskSitTimerRef.current);
+        deskSitTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -354,7 +361,9 @@ export const App: React.FC = () => {
         else if (planDayDate !== null) setPlanDayDate(null);
         else if (peekTarget) setPeekTarget(null);
       } else if (!inEditable && !mod && !e.altKey) {
+        const studyModalOpen = studyOverlay !== 'closed' && !studyMinimized;
         const anyOverlay =
+          studyModalOpen ||
           paletteOpen || shortcutsOpen || settingsOpen || agentOpen || eventModal !== null || planDayDate !== null || peekTarget !== null;
         if (e.key === '?') {
           e.preventDefault();
@@ -622,34 +631,115 @@ export const App: React.FC = () => {
       toggleTimersRef.current.delete(taskId);
     }
     setState((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== taskId) }));
-    if (focusSession?.taskId === taskId) setFocusSession(null);
+    if (focusSession?.taskId === taskId) {
+      setFocusSession(null);
+      setStudyOverlay('closed');
+      setStudyMinimized(false);
+    }
     showToast(`Deleted "${removed.title}".`, () =>
       setState((s) => (s.tasks.some((t) => t.id === removed.id) ? s : { ...s, tasks: [removed, ...s.tasks] }))
     );
   };
 
   const handleStartFocus = (task: TaskItem) => {
-    const secs = Math.max(15, Math.min(180, task.estMinutes || 25)) * 60;
+    const mins = Math.max(15, Math.min(180, task.estMinutes || 25));
+    const secs = mins * 60;
+    playTimerStart();
     setFocusSession({
       taskId: task.id,
       taskTitle: task.title,
       secondsLeft: secs,
+      totalSeconds: secs,
       running: true,
       phase: 'focus',
     });
-    showToast(`Focus timer started (${Math.round(secs / 60)}m) for "${task.title}".`);
+    setStudyOverlay('active');
+    setStudyMinimized(false);
+    showToast(`Focus timer started (${mins}m) for "${task.title}".`);
   };
 
   const handleStartStudySession = (title: string, workMin: number, breakMin: number, taskId?: string) => {
+    const secs = workMin * 60;
+    playTimerStart();
     setFocusSession({
       taskId,
       taskTitle: title,
-      secondsLeft: workMin * 60,
+      secondsLeft: secs,
+      totalSeconds: secs,
       running: true,
       phase: 'focus',
       breakMinutes: breakMin,
     });
+    setStudyOverlay('active');
+    setStudyMinimized(false);
     showToast(`Study timer started (${workMin}m / ${breakMin}m break).`);
+  };
+
+  const handleStartEventStudy = (ev: CalendarEvent, linkedTask?: TaskItem) => {
+    const durMin = Math.max(15, Math.min(180, ev.endMin - ev.startMin || 30));
+    const secs = durMin * 60;
+    playTimerStart();
+    setFocusSession({
+      taskId: linkedTask?.id,
+      taskTitle: linkedTask ? linkedTask.title : ev.title,
+      secondsLeft: secs,
+      totalSeconds: secs,
+      running: true,
+      phase: 'focus',
+      breakMinutes: durMin >= 45 ? 10 : 5,
+    });
+    setStudyOverlay('active');
+    setStudyMinimized(false);
+    showToast(`Study timer started (${durMin}m) for "${ev.title}".`);
+  };
+
+  const handleOpenStudyDesk = () => {
+    if (deskSitTimerRef.current !== null) {
+      window.clearTimeout(deskSitTimerRef.current);
+    }
+    deskSitTimerRef.current = window.setTimeout(() => {
+      deskSitTimerRef.current = null;
+      if (focusSessionRef.current) {
+        setStudyOverlay('active');
+        setStudyMinimized(false);
+      } else {
+        setStudyOverlay('setup');
+        setStudyMinimized(false);
+      }
+    }, 420);
+  };
+
+  const handleCloseStudyOverlay = () => {
+    setStudyOverlay('closed');
+    setStudyMinimized(false);
+    setFocusSession(null);
+    if (view === 'mindmap') setStandUpSignal((s) => s + 1);
+  };
+
+  const handleShiftRestOfDay = (dateKey: string, deltaMin: number) => {
+    const nowMin = dateKey === today ? nowMinutes() : 0;
+    const prevEvents = state.events;
+    let movedCount = 0;
+    const nextEvents = state.events.map((ev) => {
+      if (ev.date !== dateKey) return ev;
+      // Only shift flexible blocks; classes & exams stay fixed!
+      if (ev.category !== 'study' && ev.category !== 'free' && ev.category !== 'personal') return ev;
+      if (ev.endMin <= nowMin) return ev;
+      const newEnd = Math.min(23 * 60 + 55, ev.endMin + deltaMin);
+      const dur = Math.max(15, ev.endMin - ev.startMin);
+      const newStart = Math.max(0, newEnd - dur);
+      if (newStart === ev.startMin && newEnd === ev.endMin) return ev;
+      movedCount += 1;
+      return { ...ev, startMin: newStart, endMin: newEnd };
+    });
+    if (movedCount === 0) {
+      showToast('No remaining flexible blocks to shift.');
+      return;
+    }
+    setState((s) => ({ ...s, events: nextEvents }));
+    showToast(`Shifted ${movedCount} block${movedCount === 1 ? '' : 's'} by +${deltaMin}m.`, () =>
+      setState((s) => ({ ...s, events: prevEvents }))
+    );
   };
 
   const handleOpenNoteByTitle = (title: string) => {
@@ -1645,6 +1735,7 @@ export const App: React.FC = () => {
           onImportIcs={handleImportIcs}
           onRunCalendarAgent={(prompt) => openAgentWithPrompt('calendar', prompt)}
           onOpenPlanDay={(dk) => setPlanDayDate(dk)}
+          onShiftRestOfDay={handleShiftRestOfDay}
           onOpenCalendarSettings={() => {
             setSettingsInitialTab('calendars');
             setSettingsOpen(true);
@@ -1664,7 +1755,16 @@ export const App: React.FC = () => {
           autoOpenComposer={autoOpenComposer}
           onClearAutoComposer={() => setAutoOpenComposer(false)}
           showAssistants={showAssistants}
-          modalsOpen={agentOpen || paletteOpen || shortcutsOpen || settingsOpen || planDayDate !== null || eventModal !== null || peekTarget !== null}
+          modalsOpen={
+            agentOpen ||
+            paletteOpen ||
+            shortcutsOpen ||
+            settingsOpen ||
+            planDayDate !== null ||
+            eventModal !== null ||
+            peekTarget !== null ||
+            (studyOverlay !== 'closed' && !studyMinimized)
+          }
           onSelectEmail={handleSelectEmail}
           onMarkDone={handleMarkEmailDone}
           onSnooze={handleSnoozeEmail}
@@ -1766,12 +1866,13 @@ export const App: React.FC = () => {
             notes={state.notes}
             files={state.files}
             courses={state.courses}
-            tasks={state.tasks}
             vaultFolders={vaultFolders}
             vaultInfo={vaultInfo}
             resolvedTheme={resolvedTheme}
             themePack={activeThemePack}
             initialFolderFilter={mindMapFolder}
+            studyOverlayOpen={studyOverlay !== 'closed' && !studyMinimized}
+            standUpSignal={standUpSignal}
             onOpenNote={(id, editMode) => {
               setSelectedNoteId(id);
               setNotePreferredMode(editMode ? 'edit' : 'read');
@@ -1786,7 +1887,7 @@ export const App: React.FC = () => {
             onConnectVault={() => void handleConnectVault()}
             onExitLibrary={() => setView('desk')}
             onCreateFolder={(fp) => void handleCreateFolder(fp)}
-            onStartStudySession={handleStartStudySession}
+            onOpenStudyDesk={handleOpenStudyDesk}
           />
         </Suspense>
       )}
@@ -1810,6 +1911,7 @@ export const App: React.FC = () => {
         onDeleteTask={handleDeleteTask}
         onScheduleTask={handleScheduleTask}
         onStartFocus={handleStartFocus}
+        onStartEventStudy={handleStartEventStudy}
         onSaveNote={handleSaveNote}
         onOpenNoteInVault={(id, editMode) => {
           setSelectedNoteId(id);
@@ -1828,7 +1930,60 @@ export const App: React.FC = () => {
         }}
       />
 
-      {focusSession && (
+      {((studyOverlay === 'setup') || (studyOverlay === 'active' && focusSession && !studyMinimized)) && (
+        <StudyTimerOverlay
+          mode={studyOverlay === 'setup' ? 'setup' : 'active'}
+          session={focusSession}
+          tasks={state.tasks}
+          courses={state.courses}
+          events={state.events}
+          inLibrary={view === 'mindmap'}
+          onStartSession={handleStartStudySession}
+          onAttachTask={(taskId, title) =>
+            setFocusSession((prev) =>
+              prev ? { ...prev, taskId, taskTitle: title ?? prev.taskTitle } : null
+            )
+          }
+          onToggleRun={() => setFocusSession((prev) => (prev ? { ...prev, running: !prev.running } : null))}
+          onAddMinutes={(m) =>
+            setFocusSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    secondsLeft: prev.secondsLeft + m * 60,
+                    totalSeconds: prev.totalSeconds + m * 60,
+                  }
+                : null
+            )
+          }
+          onCompleteTask={(tid) => {
+            setFocusSession(null);
+            setStudyOverlay('closed');
+            setStudyMinimized(false);
+            handleToggleTask(tid);
+            if (view === 'mindmap') setStandUpSignal((s) => s + 1);
+          }}
+          onToggleSubtask={(task, stId) =>
+            setState((s) => ({
+              ...s,
+              tasks: s.tasks.map((t) =>
+                t.id === task.id
+                  ? {
+                      ...t,
+                      subtasks: t.subtasks.map((st) =>
+                        st.id === stId ? { ...st, done: !st.done } : st
+                      ),
+                    }
+                  : t
+              ),
+            }))
+          }
+          onMinimize={() => setStudyMinimized(true)}
+          onClose={handleCloseStudyOverlay}
+        />
+      )}
+
+      {focusSession && (studyMinimized || studyOverlay === 'closed') && (
         <FocusTimerBar
           taskTitle={focusSession.taskTitle}
           secondsLeft={focusSession.secondsLeft}
@@ -1836,16 +1991,34 @@ export const App: React.FC = () => {
           phase={focusSession.phase}
           hasTask={Boolean(focusSession.taskId)}
           inLibrary={view === 'mindmap'}
+          onExpand={() => {
+            setStudyOverlay('active');
+            setStudyMinimized(false);
+          }}
           onToggleRun={() => setFocusSession((prev) => (prev ? { ...prev, running: !prev.running } : null))}
           onAddMinutes={(m) =>
-            setFocusSession((prev) => (prev ? { ...prev, secondsLeft: prev.secondsLeft + m * 60 } : null))
+            setFocusSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    secondsLeft: prev.secondsLeft + m * 60,
+                    totalSeconds: prev.totalSeconds + m * 60,
+                  }
+                : null
+            )
           }
           onComplete={() => {
             const tid = focusSession.taskId;
             setFocusSession(null);
+            setStudyOverlay('closed');
+            setStudyMinimized(false);
             if (tid) handleToggleTask(tid);
           }}
-          onStop={() => setFocusSession(null)}
+          onStop={() => {
+            setFocusSession(null);
+            setStudyOverlay('closed');
+            setStudyMinimized(false);
+          }}
         />
       )}
 
@@ -1966,6 +2139,8 @@ export const App: React.FC = () => {
           setVaultLastSyncedAt(undefined);
           undoStackRef.current = [];
           setFocusSession(null);
+          setStudyOverlay('closed');
+          setStudyMinimized(false);
           setPeekTarget(null);
           clearState();
           setState(buildSeedState());

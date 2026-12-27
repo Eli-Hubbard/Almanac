@@ -24,6 +24,7 @@ interface SidePeekDrawerProps {
   onDeleteTask: (taskId: string) => void;
   onScheduleTask: (task: TaskItem) => void;
   onStartFocus: (task: TaskItem) => void;
+  onStartEventStudy?: (event: CalendarEvent, linkedTask?: TaskItem) => void;
   onSaveNote: (note: NoteItem) => void;
   onOpenNoteInVault: (noteId: string, editMode?: boolean) => void;
   onOpenNoteByTitle: (title: string) => void;
@@ -51,6 +52,7 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
   onDeleteTask,
   onScheduleTask,
   onStartFocus,
+  onStartEventStudy,
   onSaveNote,
   onOpenNoteInVault,
   onOpenNoteByTitle,
@@ -121,7 +123,7 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 10, borderTop: '1px solid var(--rule-soft)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 10, borderTop: '1px solid var(--rule-soft)', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-xs btn-soft"
@@ -133,16 +135,30 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
           >
             <IconTrash size={12} /> Delete
           </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => {
-              onClose();
-              onEditEventFull(ev);
-            }}
-          >
-            <IconEdit size={13} /> Edit details
-          </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {onStartEventStudy && (
+              <button
+                type="button"
+                className="btn btn-sm btn-accent"
+                onClick={() => {
+                  onStartEventStudy(ev, linkedTask);
+                  onClose();
+                }}
+              >
+                ▶ Study
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                onClose();
+                onEditEventFull(ev);
+              }}
+            >
+              <IconEdit size={13} /> Edit details
+            </button>
+          </div>
         </div>
       </div>
     );
