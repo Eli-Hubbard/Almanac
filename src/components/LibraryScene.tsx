@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { ClassFile, Course, NoteItem, ThemePackId } from '../types';
+import { CalendarEvent, ClassFile, Course, EventCategory, NoteItem, StudyTabId, ThemePackId } from '../types';
 import {
   extractFrontmatter,
   extractInlineTags,
@@ -8,13 +8,16 @@ import {
   normalizeFolderPath,
   resolveWikilink,
 } from '../lib/vaultTree';
+import { formatMin, formatRelativeDay, todayKey, toDateKey } from '../lib/date';
 import {
   playBookPull,
   playChairSit,
   playChairStand,
   playComputerClick,
+  playDrawerOpen,
   playFloorTap,
   playFootstep,
+  playPageFlip,
   playShelfTap,
 } from '../lib/libraryAudio';
 
@@ -40,6 +43,9 @@ interface LibrarySceneProps {
   files: ClassFile[];
   courses: Course[];
   vaultFolders: string[];
+  events?: CalendarEvent[];
+  dueCardsCount?: number;
+  nextExamLabel?: string;
   resolvedTheme: 'light' | 'dark';
   themePack: ThemePackId;
   folderFilter: string;
@@ -50,6 +56,8 @@ interface LibrarySceneProps {
   onSelectItem: (item: LibraryItemRef | null) => void;
   onFocusBayChange?: (bayName: string | null) => void;
   onSelectReserveBay?: (suggestedName: string) => void;
+  onSelectCalendar?: () => void;
+  onOpenStudySuite?: (tab?: StudyTabId) => void;
   onSelectDesk?: () => void;
   onSelectComputer?: () => void;
   onHoverPropChange?: (label: string | null) => void;
@@ -57,6 +65,7 @@ interface LibrarySceneProps {
   overlayOpen?: boolean;
   standUpSignal?: number;
   resetSignal: number;
+  perfMode?: 'eco' | 'smooth';
 }
 
 const BOOK_CLOTH_PALETTE: Record<ThemePackId, string[]> = {
@@ -552,6 +561,319 @@ function makeClothBumpTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
+}
+
+function getEventDotColor(category: EventCategory, isDark: boolean, accentHexStr: string): string {
+  switch (category) {
+    case 'exam':
+      return accentHexStr;
+    case 'class':
+      return isDark ? '#78addb' : '#2d4e6b';
+    case 'study':
+      return isDark ? '#68b58b' : '#2f6b4f';
+    case 'personal':
+      return isDark ? '#cda370' : '#7b5b3a';
+    case 'extracurricular':
+      return isDark ? '#b58cc7' : '#6c4d7a';
+    default:
+      return isDark ? '#9e9586' : '#7f776a';
+  }
+}
+
+function drawWallCalendarCanvas(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  events: CalendarEvent[],
+  resolvedTheme: 'light' | 'dark',
+  themePack: ThemePackId
+): void {
+  const isDark = resolvedTheme === 'dark';
+  const accentNum = (ACCENT_HEX[themePack] ?? ACCENT_HEX.almanac)[isDark ? 'dark' : 'light'];
+  const accent = `#${accentNum.toString(16).padStart(6, '0')}`;
+
+  // Warm archival paper palette adapting subtly to theme & pack
+  const bgOuter = isDark ? '#241e17' : '#f7f1e2';
+  const bgInner = isDark ? '#2c251d' : '#fcf8ee';
+  const ink = isDark ? '#f2e8d6' : '#1e1a16';
+  const inkMuted = isDark ? '#bfb19a' : '#5e5548';
+  const inkFaint = isDark ? '#887a66' : '#9c9282';
+  const gridRule = isDark ? 'rgba(222,202,168,0.16)' : 'rgba(62,48,32,0.14)';
+  const strongRule = isDark ? 'rgba(222,202,168,0.42)' : 'rgba(62,48,32,0.34)';
+  const todayText = isDark ? '#1a1510' : '#fffaf2';
+
+  const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.42, 60, w * 0.5, h * 0.5, w * 0.68);
+  bgGrad.addColorStop(0, bgInner);
+  bgGrad.addColorStop(1, bgOuter);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle archival fiber horizontal lines
+  ctx.fillStyle = isDark ? 'rgba(255,240,210,0.016)' : 'rgba(110,85,55,0.025)';
+  for (let y = 0; y < h; y += 6) ctx.fillRect(0, y, w, 1);
+
+  // Double hairline border
+  ctx.strokeStyle = strongRule;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(18, 18, w - 36, h - 36);
+  ctx.strokeStyle = gridRule;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(26, 26, w - 52, h - 52);
+
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const tKey = toDateKey(now);
+  const monthLabel = now.toLocaleDateString('en-US', { month: 'long' });
+
+  // Group events by date string
+  const byDate = new Map<string, CalendarEvent[]>();
+  for (const ev of events) {
+    if (!ev?.date) continue;
+    const list = byDate.get(ev.date);
+    if (list) list.push(ev);
+    else byDate.set(ev.date, [ev]);
+  }
+  byDate.forEach((list) => list.sort((a, b) => a.startMin - b.startMin));
+
+  const todayCount = byDate.get(tKey)?.length ?? 0;
+
+  // Header band
+  ctx.fillStyle = accent;
+  ctx.font = '600 16px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(`ALMANAC · ${year}`, 48, 62);
+
+  ctx.fillStyle = ink;
+  ctx.font = '700 48px Georgia, serif';
+  ctx.fillText(monthLabel, 48, 114);
+
+  // Right status pill
+  const pillText = todayCount === 0 ? 'CLEAR TODAY' : `${todayCount} ${todayCount === 1 ? 'EVENT' : 'EVENTS'} TODAY`;
+  ctx.font = '600 16px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const pillW = Math.max(160, ctx.measureText(pillText).width + 38);
+  const pillX = w - 48 - pillW;
+  const pillY = 66;
+  ctx.fillStyle = todayCount > 0 ? accent : (isDark ? 'rgba(242,232,214,0.12)' : 'rgba(30,26,22,0.08)');
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillW, 38, 19);
+  ctx.fill();
+  ctx.fillStyle = todayCount > 0 ? todayText : inkMuted;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pillText, pillX + pillW / 2, pillY + 19.5);
+
+  // Sun-Sat column header strip
+  const gridLeft = 46;
+  const gridRight = w - 46;
+  const gridW = gridRight - gridLeft;
+  const colW = gridW / 7;
+  const headerRuleY = 132;
+
+  ctx.strokeStyle = strongRule;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(gridLeft, headerRuleY);
+  ctx.lineTo(gridRight, headerRuleY);
+  ctx.stroke();
+
+  const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  ctx.fillStyle = inkMuted;
+  ctx.font = '600 16px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  days.forEach((dLabel, idx) => {
+    ctx.fillText(dLabel, gridLeft + colW * (idx + 0.5), headerRuleY + 22);
+  });
+
+  const gridTop = headerRuleY + 42;
+  const gridBottom = 584;
+  const firstDow = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const rowCount = Math.ceil((firstDow + daysInMonth) / 7);
+  const rowH = (gridBottom - gridTop) / rowCount;
+
+  // Grid lines
+  ctx.strokeStyle = gridRule;
+  ctx.lineWidth = 1.5;
+  for (let r = 0; r <= rowCount; r++) {
+    const gy = gridTop + r * rowH;
+    ctx.beginPath();
+    ctx.moveTo(gridLeft, gy);
+    ctx.lineTo(gridRight, gy);
+    ctx.stroke();
+  }
+  for (let c = 0; c <= 7; c++) {
+    const gx = gridLeft + c * colW;
+    ctx.beginPath();
+    ctx.moveTo(gx, gridTop);
+    ctx.lineTo(gx, gridBottom);
+    ctx.stroke();
+  }
+
+  // Day numbers + terracotta Today circle + event category dots
+  for (let d = 1; d <= daysInMonth; d++) {
+    const idx = firstDow + (d - 1);
+    const col = idx % 7;
+    const row = Math.floor(idx / 7);
+    const cx = gridLeft + colW * (col + 0.5);
+    const cyTop = gridTop + row * rowH;
+    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const isToday = key === tKey;
+    const dayEvents = byDate.get(key) ?? [];
+    const hasExam = dayEvents.some((ev) => ev.category === 'exam');
+
+    if (isToday) {
+      ctx.fillStyle = isDark ? 'rgba(224,99,56,0.12)' : 'rgba(201,74,34,0.08)';
+      ctx.fillRect(gridLeft + col * colW + 2, cyTop + 2, colW - 4, rowH - 4);
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(cx, cyTop + rowH * 0.42, Math.min(22, rowH * 0.30), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (hasExam) {
+      ctx.fillStyle = isDark ? 'rgba(224,99,56,0.09)' : 'rgba(201,74,34,0.06)';
+      ctx.fillRect(gridLeft + col * colW + 2, cyTop + 2, colW - 4, rowH - 4);
+    }
+
+    ctx.fillStyle = isToday ? todayText : (key < tKey ? inkFaint : ink);
+    ctx.font = `${isToday || dayEvents.length > 0 ? '700' : '500'} ${rowCount >= 6 ? 24 : 27}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(d), cx, cyTop + rowH * 0.42);
+
+    if (dayEvents.length > 0) {
+      const dots = dayEvents.slice(0, 5);
+      const spacing = 14;
+      const startX = cx - ((dots.length - 1) * spacing) / 2;
+      const dotY = cyTop + rowH * 0.78;
+      dots.forEach((ev, di) => {
+        ctx.fillStyle = getEventDotColor(ev.category, isDark, accent);
+        ctx.beginPath();
+        ctx.arc(startX + di * spacing, dotY, ev.category === 'exam' ? 5.2 : 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+  }
+
+  // "UP NEXT" Footer Strip
+  const footerTop = 598;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(gridLeft, footerTop);
+  ctx.lineTo(gridRight, footerTop);
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText('UP NEXT', gridLeft, footerTop + 14);
+
+  const upcoming = events
+    .filter((ev) => ev?.date && ev.date >= tKey)
+    .sort((a, b) => (a.date === b.date ? a.startMin - b.startMin : a.date.localeCompare(b.date)))
+    .slice(0, 3);
+
+  if (upcoming.length === 0) {
+    ctx.fillStyle = inkFaint;
+    ctx.font = 'italic 20px Georgia, serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('No upcoming events scheduled — click to open calendar.', gridLeft, footerTop + 76);
+  } else {
+    upcoming.forEach((ev, idx) => {
+      const ry = footerTop + 52 + idx * 34;
+      const dotColor = getEventDotColor(ev.category, isDark, accent);
+      ctx.fillStyle = dotColor;
+      ctx.beginPath();
+      ctx.arc(gridLeft + 8, ry, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      const dayText = ev.date === tKey ? 'Today' : formatRelativeDay(ev.date);
+      const timeLabel = `${dayText} · ${formatMin(ev.startMin, true)}`;
+      ctx.fillStyle = inkMuted;
+      ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      const rightW = ctx.measureText(timeLabel).width + 24;
+      ctx.fillText(timeLabel, gridRight, ry);
+
+      ctx.fillStyle = ink;
+      ctx.font = `${ev.category === 'exam' ? '700' : '500'} 21px Georgia, serif`;
+      ctx.textAlign = 'left';
+      const maxTitleW = gridW - 28 - rightW;
+      let title = ev.title || 'Untitled event';
+      while (title.length > 3 && ctx.measureText(title).width > maxTitleW) {
+        title = title.slice(0, -2) + '…';
+      }
+      ctx.fillText(title, gridLeft + 26, ry);
+    });
+  }
+}
+
+// Shared crisp brass/cream card-catalog row label plate texture
+function makeCatalogLabelTexture(label: string, isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 84;
+  const ctx = canvas.getContext('2d')!;
+  // Brass outer frame
+  ctx.fillStyle = isDark ? '#b8914f' : '#c6994d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // Warm cream archival label strip inside
+  ctx.fillStyle = isDark ? '#efe4cc' : '#faf3e3';
+  ctx.fillRect(10, 10, canvas.width - 20, canvas.height - 20);
+  ctx.strokeStyle = 'rgba(72, 52, 28, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
+  ctx.fillStyle = '#241b12';
+  ctx.font = '700 30px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 1);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Shared translucent vellum plate diagram texture for image-occlusion tray
+function makeVellumPlateTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f6eedc';
+  ctx.fillRect(0, 0, 256, 192);
+  ctx.strokeStyle = 'rgba(84,64,42,0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(12, 12, 232, 168);
+  // Stylized study diagram + occlusion patch hints
+  ctx.beginPath();
+  ctx.ellipse(98, 96, 52, 42, -0.2, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(150, 74);
+  ctx.lineTo(188, 62);
+  ctx.moveTo(148, 114);
+  ctx.lineTo(188, 122);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(201,74,34,0.68)';
+  ctx.fillRect(178, 50, 50, 22);
+  ctx.fillRect(178, 110, 50, 22);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+interface CatalogPartRecord {
+  tab: StudyTabId;
+  group: THREE.Group;
+  restLocalZ: number;
+  targetPull: number;
+  currentPull: number;
+  labelMats: THREE.MeshStandardMaterial[];
 }
 
 function makePlaqueTexture(text: string, isDark: boolean, reserve = false): THREE.CanvasTexture {
@@ -1082,6 +1404,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   files,
   courses,
   vaultFolders,
+  events = [],
+  dueCardsCount = 0,
+  nextExamLabel,
   resolvedTheme,
   themePack,
   folderFilter,
@@ -1092,6 +1417,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   onSelectItem,
   onFocusBayChange,
   onSelectReserveBay,
+  onSelectCalendar,
+  onOpenStudySuite,
   onSelectDesk,
   onSelectComputer,
   onHoverPropChange,
@@ -1099,20 +1426,39 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   overlayOpen = false,
   standUpSignal = 0,
   resetSignal,
+  perfMode = 'eco',
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [wallCalendarBuiltTick, setWallCalendarBuiltTick] = useState(0);
 
   const selectedIdRef = useRef<string | null>(selectedId);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredBayRef = useRef<string | null>(null);
+  const hoveredCatalogRef = useRef<StudyTabId | null>(null);
+  const activeCatalogRef = useRef<StudyTabId | null>(null);
   const lastHoverPropRef = useRef<string | null>(null);
   const overlayOpenRef = useRef(overlayOpen);
   const seatedRef = useRef(false);
   const seatedStandPosRef = useRef<THREE.Vector3 | null>(null);
+  const eventsRef = useRef<CalendarEvent[]>(events);
+  const dueCardsCountRef = useRef<number>(dueCardsCount);
+  const nextExamLabelRef = useRef<string | undefined>(nextExamLabel);
+  const wallCalendarCanvasRef = useRef<{
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    tex: THREE.CanvasTexture;
+  } | null>(null);
+  const forceRenderRef = useRef(false);
+  const perfModeRef = useRef<'eco' | 'smooth'>(perfMode);
+  const wakeLoopRef = useRef<(() => void) | null>(null);
+  const applyPerfModeRef = useRef<(() => void) | null>(null);
+  const focusDirtyRef = useRef(true);
   const onSelectItemRef = useRef(onSelectItem);
   const onFocusBayChangeRef = useRef(onFocusBayChange);
   const onSelectReserveBayRef = useRef(onSelectReserveBay);
+  const onSelectCalendarRef = useRef(onSelectCalendar);
+  const onOpenStudySuiteRef = useRef(onOpenStudySuite);
   const onSelectDeskRef = useRef(onSelectDesk);
   const onSelectComputerRef = useRef(onSelectComputer);
   const onHoverPropChangeRef = useRef(onHoverPropChange);
@@ -1142,13 +1488,46 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
   selectedIdRef.current = selectedId;
   overlayOpenRef.current = overlayOpen;
+  perfModeRef.current = perfMode;
+  eventsRef.current = events;
+  dueCardsCountRef.current = dueCardsCount;
+  nextExamLabelRef.current = nextExamLabel;
   onSelectItemRef.current = onSelectItem;
   onFocusBayChangeRef.current = onFocusBayChange;
   onSelectReserveBayRef.current = onSelectReserveBay;
+  onSelectCalendarRef.current = onSelectCalendar;
+  onOpenStudySuiteRef.current = onOpenStudySuite;
   onSelectDeskRef.current = onSelectDesk;
   onSelectComputerRef.current = onSelectComputer;
   onHoverPropChangeRef.current = onHoverPropChange;
   onItemsBuiltRef.current = onItemsBuilt;
+
+  // Lightweight live Wall Calendar texture redraw (ZERO WebGL room rebuild on event/task changes!)
+  useEffect(() => {
+    const cal = wallCalendarCanvasRef.current;
+    if (!cal) return;
+    drawWallCalendarCanvas(cal.ctx, cal.canvas.width, cal.canvas.height, events, resolvedTheme, themePack);
+    cal.tex.needsUpdate = true;
+    forceRenderRef.current = true;
+    wakeLoopRef.current?.();
+  }, [events, resolvedTheme, themePack, wallCalendarBuiltTick]);
+
+  // Wake demand render loop when overlay state, selection, or performance mode changes (no WebGL rebuild!)
+  useEffect(() => {
+    overlayOpenRef.current = overlayOpen;
+    wakeLoopRef.current?.();
+  }, [overlayOpen]);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+    focusDirtyRef.current = true;
+    wakeLoopRef.current?.();
+  }, [selectedId]);
+
+  useEffect(() => {
+    perfModeRef.current = perfMode;
+    applyPerfModeRef.current?.();
+  }, [perfMode]);
 
   const triggerWalk = (
     endPos: THREE.Vector3,
@@ -1179,6 +1558,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       settleEyeY: !keepElevated,
       onComplete,
     };
+    wakeLoopRef.current?.();
   };
 
   const vaultFoldersKey = useMemo(
@@ -1318,6 +1698,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   // Walk back to grand entrance vista when resetSignal increments
   useEffect(() => {
     if (resetSignal === 0) return;
+    activeCatalogRef.current = null;
     if (seatedRef.current) {
       seatedRef.current = false;
       seatedStandPosRef.current = null;
@@ -1331,6 +1712,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     );
     triggerWalk(def.pos, lookTarget, 960, true, true);
     onFocusBayChangeRef.current?.(null);
+    wakeLoopRef.current?.();
   }, [resetSignal]);
 
   useEffect(() => {
@@ -1339,7 +1721,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
       setWebglFailed(false);
     } catch {
       setWebglFailed(true);
@@ -1353,7 +1735,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     const width = container.clientWidth || 1024;
     const height = container.clientHeight || 640;
-    const getDprCap = () => (window.innerWidth <= 860 ? 1.25 : 1.5);
+    const getDprCap = () =>
+      perfModeRef.current === 'eco' ? 1.0 : window.innerWidth <= 860 ? 1.25 : 1.5;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getDprCap()));
     renderer.setSize(width, height);
     renderer.setClearColor(bgHex, 1);
@@ -1513,7 +1896,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       new THREE.MeshStandardMaterial({
         color: 0xfff4d4,
         emissive: 0xffce82,
-        emissiveIntensity: isDark ? 2.4 : 1.05,
+        emissiveIntensity: isDark ? 2.8 : 1.3,
         roughness: 0.18,
       })
     );
@@ -1521,7 +1904,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       new THREE.MeshStandardMaterial({
         color: 0x167a44,
         emissive: 0x1d9352,
-        emissiveIntensity: isDark ? 1.15 : 0.45,
+        emissiveIntensity: isDark ? 1.65 : 0.72,
         roughness: 0.18,
         metalness: 0.12,
         side: THREE.DoubleSide,
@@ -1940,13 +2323,13 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       g.add(finial);
       scene.add(g);
 
-      const pLight = new THREE.PointLight(0xffd088, lightPower, 56, 1.35);
+      const pLight = new THREE.PointLight(0xffd088, lightPower, 68, 1.35);
       pLight.position.set(cx, dropY - 0.7, cz);
       scene.add(pLight);
     };
 
-    buildChandelier(0, 4.0, 19.6, 3.6, 8, isDark ? 68 : 28);
-    // Two flanking warm globe pendant lamps over the reading tables
+    buildChandelier(0, 4.0, 19.6, 3.6, 8, isDark ? 92 : 42);
+    // Two flanking warm globe pendant lamps over the reading tables (emissive fallback, zero extra PointLights)
     [-13.8, 13.8].forEach((px) => {
       const dropY = 18.8;
       const rod = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.08, roomH - dropY, 8)), brassMat);
@@ -1958,9 +2341,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       const globe = new THREE.Mesh(track(new THREE.SphereGeometry(1.02, 18, 16)), lampGlassMat);
       globe.position.set(px, dropY, 10.5);
       scene.add(globe);
-      const pLight = new THREE.PointLight(0xffd28f, isDark ? 42 : 16, 40, 1.5);
-      pLight.position.set(px, dropY - 1.1, 10.5);
-      scene.add(pLight);
     });
 
     // =========================================================================
@@ -2131,16 +2511,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       addWoodenChair(g, 2.55, -2.5, -Math.PI / 2 - 0.07);
       addWoodenChair(g, 2.55, 2.8, -Math.PI / 2 + 0.09);
 
-      // Two glowing emerald glass banker's lamps down table spine
+      // Two glowing emerald glass banker's lamps down table spine (emissive glow, zero extra PointLights)
       addBankersLamp(g, 0, 2.92, -3.2, seed === 0 ? 0.2 : -0.2);
       addBankersLamp(g, 0, 2.92, 3.2, Math.PI - 0.15);
-
-      // Soft warm table glow pool
-      if (isDark) {
-        const tGlow = new THREE.PointLight(0x9ff0b8, 6.5, 11, 1.8);
-        tGlow.position.set(0, 3.6, 0);
-        g.add(tGlow);
-      }
 
       // Open hardcover books, notebooks, pens & small closed reference stack
       addOpenBook(g, seed === 0 ? 1.05 : -1.05, 2.92, -1.3, seed === 0 ? -0.18 : 0.22, clothPalette[(seed + 1) % clothPalette.length]);
@@ -2346,7 +2719,16 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     // Secondary single-monitor workstation tucked calmly along right side wing window
     buildComputerWorkstation(26.2, 4.0, -Math.PI / 2, false);
 
-    // 3. Vintage Wooden Card-Catalog Cabinet
+    // 3. Interactive Antique Oak Card Catalog / Filing Cabinet (4 clickable drawer rows + top Vellum Plates tray!)
+    const catalogParts: CatalogPartRecord[] = [];
+    const catalogHitMap = new Map<THREE.Object3D, CatalogPartRecord>();
+    const catalogMeshesList: THREE.Object3D[] = [];
+
+    const registerCatalogMesh = (obj: THREE.Object3D, part: CatalogPartRecord) => {
+      catalogHitMap.set(obj, part);
+      catalogMeshesList.push(obj);
+    };
+
     const buildCardCatalog = (cx: number, cz: number, rotY: number) => {
       const g = new THREE.Group();
       g.position.set(cx, 0, cz);
@@ -2371,41 +2753,308 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         g.add(leg);
       });
 
-      // 6 columns x 4 rows of crisp card drawers with brass pulls & label frames
+      // 4 animated drawer rows ordered top-to-bottom: 0=Card Stacks, 1=Cram Folio, 2=Recall Sheet, 3=Desk Ledger
+      const rowDefs: Array<{ tab: StudyTabId; label: string; y: number }> = [
+        { tab: 'cards', label: 'CARD STACKS', y: 1.38 + 3 * 0.86 },
+        { tab: 'cram', label: 'CRAM FOLIO', y: 1.38 + 2 * 0.86 },
+        { tab: 'blurt', label: 'RECALL SHEET', y: 1.38 + 1 * 0.86 },
+        { tab: 'ledger', label: 'DESK LEDGER', y: 1.38 + 0 * 0.86 },
+      ];
+
       const dGeo = track(new THREE.BoxGeometry(0.76, 0.72, 0.08));
+      const dBoxGeo = track(new THREE.BoxGeometry(0.68, 0.56, 0.86));
+      const dCardGeo = track(new THREE.BoxGeometry(0.6, 0.44, 0.04));
       const pGeo = track(new THREE.BoxGeometry(0.28, 0.12, 0.07));
-      const lGeo = track(new THREE.BoxGeometry(0.42, 0.22, 0.05));
+      const lGeo = track(new THREE.BoxGeometry(0.42, 0.2, 0.05));
+      const rowPlateGeo = track(new THREE.BoxGeometry(2.44, 0.4, 0.06));
+      const hitRowGeo = track(new THREE.BoxGeometry(w - 0.1, 0.84, 0.24));
+      const invisibleHitMat = track(
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
       const labelCardMat = track(new THREE.MeshStandardMaterial({ color: 0xf4ecd9, roughness: 0.85 }));
-      for (let row = 0; row < 4; row++) {
+      const indexStackMat = track(new THREE.MeshStandardMaterial({ color: 0xf8f1e1, roughness: 0.88 }));
+
+      rowDefs.forEach((def) => {
+        const rowGroup = new THREE.Group();
+        rowGroup.position.set(0, 0, 0);
+        const plateTex = track(makeCatalogLabelTexture(def.label, isDark));
+        const plateMat = track(
+          new THREE.MeshStandardMaterial({
+            map: plateTex,
+            roughness: 0.42,
+            metalness: 0.14,
+            emissive: new THREE.Color(0xe6be72),
+            emissiveIntensity: 0,
+          })
+        );
+        const part: CatalogPartRecord = {
+          tab: def.tab,
+          group: rowGroup,
+          restLocalZ: 0,
+          targetPull: 0,
+          currentPull: 0,
+          labelMats: [plateMat],
+        };
+        catalogParts.push(part);
+
         for (let col = 0; col < 6; col++) {
           const dx = -2.1 + col * 0.84;
-          const dy = 1.38 + row * 0.86;
           const dr = new THREE.Mesh(dGeo, shelfMat);
-          dr.position.set(dx, dy, d / 2 + 0.03);
-          g.add(dr);
-          const lbl = new THREE.Mesh(lGeo, labelCardMat);
-          lbl.position.set(dx, dy + 0.14, d / 2 + 0.08);
-          g.add(lbl);
-          const pull = new THREE.Mesh(pGeo, brassMat);
-          pull.position.set(dx, dy - 0.14, d / 2 + 0.09);
-          g.add(pull);
-        }
-      }
+          dr.position.set(dx, def.y, d / 2 + 0.03);
+          rowGroup.add(dr);
+          registerCatalogMesh(dr, part);
 
-      // Small decorative stacked folio on top
+          // Recessed wooden drawer side box & cream index card dividers visible when pulled open!
+          const drawerBox = new THREE.Mesh(dBoxGeo, darkWoodMat);
+          drawerBox.position.set(dx, def.y - 0.04, d / 2 - 0.44);
+          rowGroup.add(drawerBox);
+          for (let ci = 0; ci < 2; ci++) {
+            const card = new THREE.Mesh(dCardGeo, indexStackMat);
+            card.position.set(dx, def.y + 0.02, d / 2 - 0.18 - ci * 0.22);
+            rowGroup.add(card);
+          }
+
+          const lbl = new THREE.Mesh(lGeo, labelCardMat);
+          lbl.position.set(dx, def.y + 0.14, d / 2 + 0.08);
+          rowGroup.add(lbl);
+          registerCatalogMesh(lbl, part);
+
+          const pull = new THREE.Mesh(pGeo, brassMat);
+          pull.position.set(dx, def.y - 0.16, d / 2 + 0.09);
+          rowGroup.add(pull);
+          registerCatalogMesh(pull, part);
+        }
+
+        // Centered brass-rimmed cream category strip identifying each drawer row up close
+        const rowPlate = new THREE.Mesh(rowPlateGeo, plateMat);
+        rowPlate.position.set(0, def.y + 0.12, d / 2 + 0.115);
+        rowGroup.add(rowPlate);
+        registerCatalogMesh(rowPlate, part);
+
+        // Generous row hit slab so gaps between drawer handles never miss-click
+        const hitSlab = new THREE.Mesh(hitRowGeo, invisibleHitMat);
+        hitSlab.position.set(0, def.y, d / 2 + 0.06);
+        rowGroup.add(hitSlab);
+        registerCatalogMesh(hitSlab, part);
+
+        g.add(rowGroup);
+      });
+
+      // Small decorative stacked folio on left of cabinet top
       const folio = new THREE.Mesh(
-        track(new THREE.BoxGeometry(1.75, 0.28, 1.25)),
+        track(new THREE.BoxGeometry(1.55, 0.28, 1.18)),
         track(new THREE.MeshStandardMaterial({ color: clothPalette[0], roughness: 0.65 }))
       );
-      folio.position.set(-1.3, h + 0.42, 0);
+      folio.position.set(-1.72, h + 0.42, -0.08);
       folio.rotation.y = 0.12;
       folio.castShadow = true;
       g.add(folio);
+
+      // Sleek flat wooden Vellum Plates Tray resting on top of the oak cabinet (top surface y = 4.93, base 4.65+0.28)
+      const trayGroup = new THREE.Group();
+      const trayY = h + 0.28; // sits flush atop the 0.28-thick top slab (no clipping/z-fighting)
+      trayGroup.position.set(0.75, trayY, 0.02);
+
+      const trayPlateTex = track(makeCatalogLabelTexture('TRACE PLATES', isDark));
+      const trayPlateMat = track(
+        new THREE.MeshStandardMaterial({
+          map: trayPlateTex,
+          roughness: 0.42,
+          metalness: 0.14,
+          emissive: new THREE.Color(0xe6be72),
+          emissiveIntensity: 0,
+        })
+      );
+      const vellumTex = track(makeVellumPlateTexture());
+      const vellumMat = track(
+        new THREE.MeshStandardMaterial({
+          map: vellumTex,
+          color: 0xfbf4e4,
+          transparent: true,
+          opacity: 0.78,
+          roughness: 0.36,
+          metalness: 0.02,
+          side: THREE.DoubleSide,
+          emissive: new THREE.Color(0xfff0cc),
+          emissiveIntensity: isDark ? 0.16 : 0.04,
+        })
+      );
+
+      const trayPart: CatalogPartRecord = {
+        tab: 'plates',
+        group: trayGroup,
+        restLocalZ: 0.02,
+        targetPull: 0,
+        currentPull: 0,
+        labelMats: [trayPlateMat],
+      };
+      catalogParts.push(trayPart);
+
+      const tW = 2.68;
+      const tD = 1.56;
+      const trayBase = new THREE.Mesh(track(new THREE.BoxGeometry(tW, 0.16, tD)), darkWoodMat);
+      trayBase.position.y = 0.08;
+      trayBase.castShadow = true;
+      trayBase.receiveShadow = true;
+      trayGroup.add(trayBase);
+      registerCatalogMesh(trayBase, trayPart);
+
+      const wallThick = 0.12;
+      const wallH = 0.32;
+      const sideWallGeo = track(new THREE.BoxGeometry(wallThick, wallH, tD));
+      [-tW / 2 + wallThick / 2, tW / 2 - wallThick / 2].forEach((wx) => {
+        const sw = new THREE.Mesh(sideWallGeo, shelfMat);
+        sw.position.set(wx, 0.16 + wallH / 2, 0);
+        sw.castShadow = true;
+        trayGroup.add(sw);
+        registerCatalogMesh(sw, trayPart);
+      });
+      const backTrayWall = new THREE.Mesh(track(new THREE.BoxGeometry(tW - wallThick * 2, wallH + 0.1, wallThick)), shelfMat);
+      backTrayWall.position.set(0, 0.16 + (wallH + 0.1) / 2, -tD / 2 + wallThick / 2);
+      trayGroup.add(backTrayWall);
+      registerCatalogMesh(backTrayWall, trayPart);
+      const frontTrayWall = new THREE.Mesh(track(new THREE.BoxGeometry(tW - wallThick * 2, wallH * 0.85, wallThick)), shelfMat);
+      frontTrayWall.position.set(0, 0.16 + (wallH * 0.85) / 2, tD / 2 - wallThick / 2);
+      trayGroup.add(frontTrayWall);
+      registerCatalogMesh(frontTrayWall, trayPart);
+
+      const trayBadge = new THREE.Mesh(track(new THREE.BoxGeometry(1.56, 0.24, 0.05)), trayPlateMat);
+      trayBadge.position.set(0, 0.28, tD / 2 + 0.025);
+      trayGroup.add(trayBadge);
+      registerCatalogMesh(trayBadge, trayPart);
+
+      // Fanned translucent cream vellum occlusion plates standing inside the tray
+      const plateSheetGeo = track(new THREE.PlaneGeometry(1.88, 1.32));
+      for (let pi = 0; pi < 4; pi++) {
+        const sheet = new THREE.Mesh(plateSheetGeo, vellumMat);
+        sheet.position.set(-0.18 + pi * 0.13, 0.72 + pi * 0.02, -0.34 + pi * 0.2);
+        sheet.rotation.x = -0.34 + pi * 0.07;
+        sheet.rotation.y = -0.14 + pi * 0.09;
+        trayGroup.add(sheet);
+        registerCatalogMesh(sheet, trayPart);
+      }
+
+      const trayHit = new THREE.Mesh(track(new THREE.BoxGeometry(tW + 0.2, 1.5, tD + 0.2)), invisibleHitMat);
+      trayHit.position.set(0, 0.78, 0);
+      trayGroup.add(trayHit);
+      registerCatalogMesh(trayHit, trayPart);
+
+      g.add(trayGroup);
 
       scene.add(g);
       addColliderBox(cx, cz, 4.6, 4.2);
     };
     buildCardCatalog(-14.2, -4.2, 0.56);
+
+    // 3b. Framed 3D Wall Calendar on West Wall (replacing relocated ARCHIVE I bay!)
+    const calendarMeshesList: THREE.Object3D[] = [];
+    {
+      const calCanvas = document.createElement('canvas');
+      calCanvas.width = 1024;
+      calCanvas.height = 768;
+      const calCtx = calCanvas.getContext('2d')!;
+      drawWallCalendarCanvas(calCtx, calCanvas.width, calCanvas.height, eventsRef.current, resolvedTheme, themePack);
+
+      const calTex = track(new THREE.CanvasTexture(calCanvas));
+      calTex.colorSpace = THREE.SRGBColorSpace;
+      calTex.anisotropy = 8;
+      wallCalendarCanvasRef.current = { canvas: calCanvas, ctx: calCtx, tex: calTex };
+
+      const calW = 7.2;
+      const calH = 5.4; // exact 4:3 matching 1024x768 canvas
+      const calFramePad = 0.34;
+      const calGroup = new THREE.Group();
+      calGroup.position.set(-roomHalfW + 0.35, 10.2, -6.0);
+      calGroup.rotation.y = Math.PI / 2;
+
+      // Recessed walnut backing panel + 4 perimeter frame rails
+      const backing = new THREE.Mesh(track(new THREE.BoxGeometry(calW + calFramePad * 2, calH + calFramePad * 2, 0.24)), darkWoodMat);
+      backing.castShadow = true;
+      backing.receiveShadow = true;
+      calGroup.add(backing);
+      calendarMeshesList.push(backing);
+
+      const hRailGeo = track(new THREE.BoxGeometry(calW + calFramePad * 2 + 0.14, calFramePad, 0.34));
+      const vRailGeo = track(new THREE.BoxGeometry(calFramePad, calH + calFramePad * 0.2, 0.34));
+      [-1, 1].forEach((dir) => {
+        const hr = new THREE.Mesh(hRailGeo, darkWoodMat);
+        hr.position.set(0, dir * (calH / 2 + calFramePad / 2), 0.14);
+        hr.castShadow = true;
+        calGroup.add(hr);
+        calendarMeshesList.push(hr);
+
+        const vr = new THREE.Mesh(vRailGeo, darkWoodMat);
+        vr.position.set(dir * (calW / 2 + calFramePad / 2), 0, 0.14);
+        vr.castShadow = true;
+        calGroup.add(vr);
+        calendarMeshesList.push(vr);
+      });
+
+      // Live canvas calendar face (subtle emissive fill in dark mode so picture rail light glows softly with zero extra PointLights!)
+      const calFaceMat = track(
+        new THREE.MeshStandardMaterial({
+          map: calTex,
+          emissiveMap: calTex,
+          emissive: new THREE.Color(isDark ? 0xffe4bc : 0x000000),
+          emissiveIntensity: isDark ? 0.36 : 0,
+          roughness: 0.78,
+          metalness: 0,
+        })
+      );
+      const calFace = new THREE.Mesh(track(new THREE.PlaneGeometry(calW, calH)), calFaceMat);
+      calFace.position.z = 0.14;
+      calGroup.add(calFace);
+      calendarMeshesList.push(calFace);
+
+      // Brass corner pins (non-shadow-casting)
+      const pinGeo = track(new THREE.CylinderGeometry(0.085, 0.085, 0.08, 12));
+      pinGeo.rotateX(Math.PI / 2);
+      [
+        [-calW / 2 - calFramePad / 2, calH / 2 + calFramePad / 2],
+        [calW / 2 + calFramePad / 2, calH / 2 + calFramePad / 2],
+        [-calW / 2 - calFramePad / 2, -calH / 2 - calFramePad / 2],
+        [calW / 2 + calFramePad / 2, -calH / 2 - calFramePad / 2],
+      ].forEach(([px, py]) => {
+        const pin = new THREE.Mesh(pinGeo, brassMat);
+        pin.position.set(px, py, 0.32);
+        pin.castShadow = false;
+        calGroup.add(pin);
+        calendarMeshesList.push(pin);
+      });
+
+      // Non-shadow-casting brass picture rail light bar above frame (ZERO extra PointLights!)
+      const barY = calH / 2 + calFramePad + 0.44;
+      const bracketGeo = track(new THREE.BoxGeometry(0.14, 0.14, 0.92));
+      [-1.5, 1.5].forEach((bx) => {
+        const br = new THREE.Mesh(bracketGeo, brassMat);
+        br.position.set(bx, barY, 0.46);
+        br.castShadow = false;
+        calGroup.add(br);
+        const mount = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.32, 0.12)), brassMat);
+        mount.position.set(bx, barY, 0.08);
+        mount.castShadow = false;
+        calGroup.add(mount);
+      });
+      const lightTube = new THREE.Mesh(track(new THREE.CylinderGeometry(0.13, 0.13, 4.4, 14)), brassMat);
+      lightTube.rotation.z = Math.PI / 2;
+      lightTube.position.set(0, barY, 0.92);
+      lightTube.castShadow = false;
+      calGroup.add(lightTube);
+      const diffuser = new THREE.Mesh(track(new THREE.BoxGeometry(3.9, 0.08, 0.12)), lampGlassMat);
+      diffuser.position.set(0, barY - 0.11, 0.92);
+      diffuser.castShadow = false;
+      calGroup.add(diffuser);
+
+      // Subtle brass plaque tag below frame
+      const calTag = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 0.24, 0.08)), brassMat);
+      calTag.position.set(0, -calH / 2 - calFramePad - 0.04, 0.22);
+      calTag.castShadow = false;
+      calGroup.add(calTag);
+      calendarMeshesList.push(calTag);
+
+      scene.add(calGroup);
+    }
+    setWallCalendarBuiltTick((t) => t + 1);
 
     // 4. Spinning Tilted Antique Globe on Brass Stand
     let spinningGlobe: THREE.Mesh | null = null;
@@ -2531,30 +3180,41 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       ...vaultFolders.map((f) => f.trim().toLowerCase()),
       ...bayData.bays.map(([b]) => b.trim().toLowerCase()),
     ]);
-    const reserveSpecs = [
-      { id: 'reserve-0', plaque: 'ARCHIVE I', baseSuggest: 'Archive', side: -1, z: -6.0 },
-      { id: 'reserve-1', plaque: 'REFERENCE', baseSuggest: 'Reference', side: 1, z: -6.0 },
-      { id: 'reserve-2', plaque: 'WING II', baseSuggest: 'Reading Room', side: -1, z: 13.5 },
-      { id: 'reserve-3', plaque: 'FUTURE SHELF', baseSuggest: 'Research', side: 1, z: 13.5 },
+    const reserveSpecs: Array<{
+      id: string;
+      plaque: string;
+      baseSuggest: string;
+      side?: -1 | 1;
+      customX?: number;
+      z: number;
+      rotY?: number;
+      width?: number;
+      depth?: number;
+    }> = [
+      // ARCHIVE I relocated cleanly to South wall West flank so West wall hosts the Framed Wall Calendar!
+      { id: 'reserve-0', plaque: 'ARCHIVE I', baseSuggest: 'Archive', customX: -23.8, z: 35.4, rotY: Math.PI, width: 8.0, depth: 2.8 },
+      { id: 'reserve-1', plaque: 'REFERENCE', baseSuggest: 'Reference', side: 1, z: -6.0, width: 8.0, depth: 2.6 },
+      { id: 'reserve-2', plaque: 'WING II', baseSuggest: 'Reading Room', side: -1, z: 13.5, width: 8.0, depth: 2.6 },
+      { id: 'reserve-3', plaque: 'FUTURE SHELF', baseSuggest: 'Research', side: 1, z: 13.5, width: 8.0, depth: 2.6 },
     ];
 
     reserveSpecs.forEach((spec, idx) => {
       const suggested = makeUniqueSuggestion(spec.baseSuggest, takenNames);
       takenNames.add(suggested.toLowerCase());
 
-      const rW = 8.0;
+      const rW = spec.width ?? 8.0;
       const rH = 15.6;
-      const rD = 2.6;
-      const rx = spec.side * (roomHalfW - rD / 2 - 0.15);
+      const rD = spec.depth ?? 2.6;
+      const rotY = spec.rotY ?? (spec.side === -1 ? Math.PI / 2 : -Math.PI / 2);
+      const rx = spec.customX !== undefined ? spec.customX : (spec.side ?? 1) * (roomHalfW - rD / 2 - 0.15);
       const rz = spec.z;
-      const rotY = spec.side === -1 ? Math.PI / 2 : -Math.PI / 2;
 
       const rg = new THREE.Group();
       rg.position.set(rx, 0, rz);
       rg.rotation.y = rotY;
       scene.add(rg);
 
-      const pullDir = new THREE.Vector3(-spec.side, 0, 0);
+      const pullDir = new THREE.Vector3(Math.sin(rotY), 0, Math.cos(rotY)).normalize();
       const center = new THREE.Vector3(rx, 7.6, rz);
       const stand = center.clone().addScaledVector(pullDir, 12.2);
       stand.y = WALK_EYE_HEIGHT + 0.6;
@@ -2685,7 +3345,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         }
       }
 
-      addColliderBox(rx, rz, rD + 0.4, rW + 0.4);
+      const isEastWest = Math.abs(Math.cos(rotY)) > 0.5;
+      addColliderBox(rx, rz, (isEastWest ? rW : rD) + 0.4, (isEastWest ? rD : rW) + 0.4);
     });
 
     // =========================================================================
@@ -3140,6 +3801,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         walkAnimRef.current = null;
         fpStateRef.current.keepElevated = false;
         fpStateRef.current.targetEyeY = WALK_EYE_HEIGHT;
+        wakeLoop();
       }
     };
     const onKeyUp = (ev: KeyboardEvent) => {
@@ -3183,6 +3845,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       lastDragY = ev.clientY;
       walkAnimRef.current = null;
       renderer.domElement.style.cursor = 'grabbing';
+      wakeLoop();
     };
 
     const emitHoverProp = (label: string | null) => {
@@ -3209,22 +3872,69 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           PITCH_MIN,
           Math.min(PITCH_MAX, fpStateRef.current.targetPitch + dy * sens)
         );
-        forceRender = true;
+        wakeLoop();
         return;
       }
 
       if (overlayOpenRef.current) return;
 
       if (!isDragging && ev.target !== renderer.domElement) {
-        hoveredIdRef.current = null;
-        hoveredBayRef.current = null;
-        emitHoverProp(null);
+        if (
+          hoveredIdRef.current !== null ||
+          hoveredBayRef.current !== null ||
+          hoveredCatalogRef.current !== null
+        ) {
+          hoveredIdRef.current = null;
+          hoveredBayRef.current = null;
+          hoveredCatalogRef.current = null;
+          emitHoverProp(null);
+          wakeLoop();
+        }
         return;
       }
 
       const nowMs = performance.now();
       if (nowMs - lastHoverRaycastAt < 33) return;
       lastHoverRaycastAt = nowMs;
+
+      const prevHovId = hoveredIdRef.current;
+      const prevHovBay = hoveredBayRef.current;
+      const prevHovCat = hoveredCatalogRef.current;
+      const wakeIfHoverChanged = () => {
+        if (
+          hoveredIdRef.current !== prevHovId ||
+          hoveredBayRef.current !== prevHovBay ||
+          hoveredCatalogRef.current !== prevHovCat
+        ) {
+          wakeLoop();
+        }
+      };
+
+      const getCalendarHoverLabel = (): string => {
+        const tk = todayKey();
+        const cnt = eventsRef.current.filter((e) => e?.date === tk).length;
+        if (cnt === 0) return 'Wall Calendar · Open schedule';
+        return cnt === 1 ? 'Wall Calendar · 1 event today' : `Wall Calendar · ${cnt} events today`;
+      };
+
+      const getCatalogHoverLabel = (tab: StudyTabId): string => {
+        switch (tab) {
+          case 'cards': {
+            const due = dueCardsCountRef.current;
+            return due > 0 ? `Card Stacks · Flashcards (${due} due)` : 'Card Stacks · Flashcards';
+          }
+          case 'cram': {
+            const exam = nextExamLabelRef.current;
+            return exam ? `Cram Folio · Exam Sprint · ${exam}` : 'Cram Folio · Exam Sprint';
+          }
+          case 'blurt':
+            return 'Recall Sheet · Check Gaps';
+          case 'ledger':
+            return 'Desk Ledger · Grades & Log';
+          case 'plates':
+            return 'Trace Plates · Diagram Quiz';
+        }
+      };
 
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
@@ -3234,6 +3944,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const rec = id ? recordById.get(id) : undefined;
         hoveredIdRef.current = id;
         hoveredBayRef.current = rec?.item.bayName ?? null;
+        hoveredCatalogRef.current = null;
         if (rec) {
           const kindLabel = rec.item.kind === 'file'
             ? `Attachment (${getFileExtBadge(rec.item.label)})`
@@ -3245,37 +3956,62 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           emitHoverProp(null);
         }
         renderer.domElement.style.cursor = 'pointer';
+        wakeIfHoverChanged();
         return;
       }
       hoveredIdRef.current = null;
       const bayHits = raycaster.intersectObjects(bayMeshesList, false);
       if (bayHits.length > 0) {
         hoveredBayRef.current = bayHitMeshes.get(bayHits[0].object) ?? null;
+        hoveredCatalogRef.current = null;
         emitHoverProp(null);
         renderer.domElement.style.cursor = 'zoom-in';
+        wakeIfHoverChanged();
         return;
       }
       const resHits = raycaster.intersectObjects(reserveMeshesList, false);
       if (resHits.length > 0) {
         const info = reserveHitMeshes.get(resHits[0].object);
         hoveredBayRef.current = info?.bayName ?? null;
+        hoveredCatalogRef.current = null;
         emitHoverProp(info ? `${info.bayName} · Create folder` : null);
         renderer.domElement.style.cursor = 'pointer';
+        wakeIfHoverChanged();
         return;
       }
       hoveredBayRef.current = null;
+      if (raycaster.intersectObjects(calendarMeshesList, false).length > 0) {
+        hoveredCatalogRef.current = null;
+        emitHoverProp(getCalendarHoverLabel());
+        renderer.domElement.style.cursor = 'pointer';
+        wakeIfHoverChanged();
+        return;
+      }
+      const catHits = raycaster.intersectObjects(catalogMeshesList, false);
+      if (catHits.length > 0) {
+        const part = catalogHitMap.get(catHits[0].object);
+        hoveredCatalogRef.current = part?.tab ?? null;
+        emitHoverProp(part ? getCatalogHoverLabel(part.tab) : null);
+        renderer.domElement.style.cursor = 'pointer';
+        wakeIfHoverChanged();
+        return;
+      }
+      hoveredCatalogRef.current = null;
       if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
         emitHoverProp('Computer · Open Desk');
         renderer.domElement.style.cursor = 'pointer';
+        wakeIfHoverChanged();
         return;
       }
       if (raycaster.intersectObjects(deskMeshesList, false).length > 0) {
         emitHoverProp('Study desk · Sit & study');
         renderer.domElement.style.cursor = 'pointer';
+        wakeIfHoverChanged();
         return;
       }
       emitHoverProp(null);
       renderer.domElement.style.cursor = 'grab';
+      wakeIfHoverChanged();
     };
 
     const onPointerUp = (ev: PointerEvent) => {
@@ -3285,8 +4021,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       renderer.domElement.style.cursor = 'grab';
 
       if (ev.target !== renderer.domElement) return;
-      if (Math.hypot(ev.clientX - pointerDownX, ev.clientY - pointerDownY) > 6) return;
+      if (Math.hypot(ev.clientX - pointerDownX, ev.clientY - pointerDownY) > 6) {
+        wakeLoop();
+        return;
+      }
 
+      wakeLoop();
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
 
@@ -3297,6 +4037,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const rec = id ? recordById.get(id) : undefined;
         if (rec) {
           seatedRef.current = false;
+          activeCatalogRef.current = null;
           playBookPull();
           onSelectItemRef.current(rec.item);
           onFocusBayChangeRef.current?.(rec.item.bayName);
@@ -3316,6 +4057,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const viewGoal = bayName ? bayCamMapRef.current.get(bayName) : undefined;
         if (bayName && viewGoal) {
           seatedRef.current = false;
+          activeCatalogRef.current = null;
           playShelfTap();
           onSelectItemRef.current(null);
           onFocusBayChangeRef.current?.(bayName);
@@ -3330,6 +4072,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const info = reserveHitMeshes.get(resHits[0].object);
         if (info) {
           seatedRef.current = false;
+          activeCatalogRef.current = null;
           playShelfTap();
           const viewGoal = bayCamMapRef.current.get(info.bayName);
           onSelectItemRef.current(null);
@@ -3340,8 +4083,55 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         }
       }
 
-      // 4) Computer workstation click -> return straight to main Desk & mail tab
+      // 4) Framed Wall Calendar click -> flip page, glide to face West wall, open quick-view overlay!
+      if (raycaster.intersectObjects(calendarMeshesList, false).length > 0) {
+        seatedRef.current = false;
+        activeCatalogRef.current = null;
+        playPageFlip();
+        emitHoverProp(null);
+        onSelectItemRef.current(null);
+        onFocusBayChangeRef.current?.(null);
+        triggerWalk(
+          new THREE.Vector3(-roomHalfW + 10.5, 8.8, -6.0),
+          new THREE.Vector3(-roomHalfW + 0.35, 10.2, -6.0),
+          940,
+          true,
+          true,
+          () => {
+            onSelectCalendarRef.current?.();
+          }
+        );
+        return;
+      }
+
+      // 5) Card Catalog drawer / Vellum Plates tray click -> pull drawer open, glide clear of globe, open Study Suite!
+      const catHits = raycaster.intersectObjects(catalogMeshesList, false);
+      if (catHits.length > 0) {
+        const part = catalogHitMap.get(catHits[0].object);
+        if (part) {
+          seatedRef.current = false;
+          activeCatalogRef.current = part.tab;
+          playDrawerOpen();
+          emitHoverProp(null);
+          onSelectItemRef.current(null);
+          onFocusBayChangeRef.current?.(null);
+          triggerWalk(
+            new THREE.Vector3(-10.6, 4.3, 1.8),
+            new THREE.Vector3(-14.2, 3.0, -4.2),
+            940,
+            true,
+            true,
+            () => {
+              onOpenStudySuiteRef.current?.(part.tab);
+            }
+          );
+          return;
+        }
+      }
+
+      // 6) Computer workstation click -> return straight to main Desk & mail tab
       if (raycaster.intersectObjects(computerMeshesList, false).length > 0) {
+        activeCatalogRef.current = null;
         playComputerClick();
         emitHoverProp(null);
         onSelectItemRef.current(null);
@@ -3349,11 +4139,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         return;
       }
 
-      // 5) Reading desk / table click -> slow cozy sit-down, THEN open big Study Timer right on arrival!
+      // 7) Reading desk / table click -> slow cozy sit-down, THEN open big Study Timer right on arrival!
       const deskHits = raycaster.intersectObjects(deskMeshesList, false);
       if (deskHits.length > 0) {
         const sitInfo = deskSitMap.get(deskHits[0].object);
         seatedRef.current = true;
+        activeCatalogRef.current = null;
         playChairSit();
         emitHoverProp(null);
         onSelectItemRef.current(null);
@@ -3368,10 +4159,11 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         return;
       }
 
-      // 6) Floor / rug click -> smooth animated walk straight to that spot with subtle target ring!
+      // 8) Floor / rug click -> smooth animated walk straight to that spot with subtle target ring!
       const floorHits = raycaster.intersectObjects(walkableFloors, false);
       if (floorHits.length > 0) {
         seatedRef.current = false;
+        activeCatalogRef.current = null;
         const pt = floorHits[0].point;
         const safe = clampWalkPosition(pt.x, pt.z);
         const endPos = new THREE.Vector3(safe.x, WALK_EYE_HEIGHT, safe.z);
@@ -3389,6 +4181,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         return;
       }
 
+      activeCatalogRef.current = null;
       onSelectItemRef.current(null);
     };
 
@@ -3409,6 +4202,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       const fz = -Math.cos(fp.yaw);
       fp.velX += fx * step * 7.5;
       fp.velZ += fz * step * 7.5;
+      wakeLoop();
     };
 
     // Double-click empty floor returns to grand entrance vista
@@ -3419,9 +4213,12 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         raycaster.intersectObjects(bookMeshes, false).length === 0 &&
         raycaster.intersectObjects(bayMeshesList, false).length === 0 &&
         raycaster.intersectObjects(reserveMeshesList, false).length === 0 &&
+        raycaster.intersectObjects(calendarMeshesList, false).length === 0 &&
+        raycaster.intersectObjects(catalogMeshesList, false).length === 0 &&
         raycaster.intersectObjects(computerMeshesList, false).length === 0 &&
         raycaster.intersectObjects(deskMeshesList, false).length === 0
       ) {
+        activeCatalogRef.current = null;
         onSelectItemRef.current(null);
         onFocusBayChangeRef.current?.(null);
         const def = defaultCamRef.current;
@@ -3431,6 +4228,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           def.pos.z - Math.cos(def.yaw) * 40
         );
         triggerWalk(def.pos, lookTarget, 960, true, true);
+        wakeLoop();
       }
     };
 
@@ -3451,28 +4249,125 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       forceRender = true;
+      wakeLoop();
     };
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleSize) : null;
     ro?.observe(container);
     window.addEventListener('resize', handleSize);
 
     let animId = 0;
+    let idleTimerId = 0;
+    let disposed = false;
     let lastTime = performance.now();
     let lastRenderAt = 0;
     let lastOverlayOpen = overlayOpenRef.current;
     let lastStepHalfCycle = 0;
     let lastGlideStepAt = 0;
-    let cachedFocusId: string | null = null;
+    let cachedFocusId: string | null | undefined = undefined;
+    let cachedSelectedId: string | null | undefined = undefined;
+    let cachedHoveredId: string | null | undefined = undefined;
     let cachedConnectedSet = new Set<string>();
     const isOnRug = (x: number, z: number): boolean => {
       if (Math.abs(x) <= 4.8 && z >= -7.5 && z <= 26.5) return true;
       if (Math.abs(Math.abs(x) - 13.8) <= 5.4 && z >= 2.25 && z <= 18.75) return true;
       return false;
     };
-    const animate = (now: number) => {
-      animId = requestAnimationFrame(animate);
+
+    function cancelScheduled() {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+      if (idleTimerId) {
+        clearTimeout(idleTimerId);
+        idleTimerId = 0;
+      }
+    }
+
+    function scheduleIdleGlobe() {
+      if (disposed || document.hidden || animId || idleTimerId) return;
+      if (perfModeRef.current !== 'smooth' || overlayOpenRef.current) return;
+      idleTimerId = window.setTimeout(() => {
+        idleTimerId = 0;
+        if (disposed || document.hidden || overlayOpenRef.current || perfModeRef.current !== 'smooth') return;
+        if (spinningGlobe) {
+          const now = performance.now();
+          const elapsed = lastRenderAt ? Math.min(0.25, (now - lastRenderAt) / 1000) : 0.1;
+          spinningGlobe.rotation.y += elapsed * 0.14;
+          lastRenderAt = now;
+          renderer.render(scene, camera);
+        }
+        scheduleIdleGlobe();
+      }, 100);
+    }
+
+    function wakeLoop() {
+      if (disposed || document.hidden) return;
+      if (idleTimerId) {
+        clearTimeout(idleTimerId);
+        idleTimerId = 0;
+      }
+      if (!animId) {
+        lastTime = performance.now();
+        animId = requestAnimationFrame(animate);
+      }
+    }
+
+    function applyPerfMode() {
+      if (disposed) return;
+      const w = container?.clientWidth || 1024;
+      const h = container?.clientHeight || 640;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getDprCap()));
+      renderer.setSize(w, h);
+      if (perfModeRef.current === 'eco' && idleTimerId) {
+        clearTimeout(idleTimerId);
+        idleTimerId = 0;
+      }
+      forceRender = true;
+      wakeLoop();
+    }
+
+    wakeLoopRef.current = wakeLoop;
+    applyPerfModeRef.current = applyPerfMode;
+
+    const onVisibilityChange = () => {
       if (document.hidden) {
+        cancelScheduled();
+      } else {
+        wakeLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    function animate(now: number) {
+      animId = 0;
+      if (disposed || document.hidden) {
         lastTime = now;
+        return;
+      }
+
+      // Sync wall calendar redraw request & overlay open/close transitions before throttle check
+      if (forceRenderRef.current) {
+        forceRenderRef.current = false;
+        forceRender = true;
+      }
+      if (lastOverlayOpen !== overlayOpenRef.current) {
+        if (!lastOverlayOpen && overlayOpenRef.current) {
+          keysDown.clear();
+          isDragging = false;
+          activePointerId = null;
+        } else if (lastOverlayOpen && !overlayOpenRef.current) {
+          // Gently close any drawer left open behind the Study Suite overlay
+          activeCatalogRef.current = null;
+          forceRender = true;
+        }
+        lastOverlayOpen = overlayOpenRef.current;
+      }
+
+      // True demand-rendering frame cap: eco = 30 FPS (33ms), smooth = 60 FPS (15ms)
+      const minFrameMs = perfModeRef.current === 'eco' ? 33 : 15;
+      if (!forceRender && lastRenderAt > 0 && now - lastRenderAt < minFrameMs) {
+        animId = requestAnimationFrame(animate);
         return;
       }
 
@@ -3480,23 +4375,19 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       lastTime = now;
       const fp = fpStateRef.current;
 
-      // Wake immediately when Study Timer / reserve modal closes or opens
-      if (lastOverlayOpen !== overlayOpenRef.current) {
-        lastOverlayOpen = overlayOpenRef.current;
-        forceRender = true;
-      }
-
-      let activeMotion = forceRender;
+      let needsRender = forceRender;
+      let activeMotion = false;
       let cameraActive = false;
 
       // Floor click target ring fade-out animation
       if (ringStartTime > 0) {
-        activeMotion = true;
         const rt = (now - ringStartTime) / 850;
         if (rt >= 1) {
           ringMat.opacity = 0;
           ringStartTime = -1;
+          needsRender = true;
         } else {
+          activeMotion = true;
           const s = 0.75 + rt * 1.15;
           targetRing.scale.set(s, s, 1);
           ringMat.opacity = (1 - rt) * 0.72;
@@ -3537,13 +4428,21 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         // Smooth look damping (VR head turn!)
         const yawDiff = fp.targetYaw - fp.yaw;
         const pitchDiff = fp.targetPitch - fp.pitch;
-        if (Math.abs(yawDiff) > 0.0005 || Math.abs(pitchDiff) > 0.0005) {
+        const lookAlpha = 1 - Math.exp(-dt * 14);
+        if (Math.abs(yawDiff) > 0.0005) {
           cameraActive = true;
           activeMotion = true;
+          fp.yaw += yawDiff * lookAlpha;
+        } else {
+          fp.yaw = fp.targetYaw;
         }
-        const lookAlpha = 1 - Math.exp(-dt * 14);
-        fp.yaw += yawDiff * lookAlpha;
-        fp.pitch += pitchDiff * lookAlpha;
+        if (Math.abs(pitchDiff) > 0.0005) {
+          cameraActive = true;
+          activeMotion = true;
+          fp.pitch += pitchDiff * lookAlpha;
+        } else {
+          fp.pitch = fp.targetPitch;
+        }
 
         // First-person WASD + Arrow keys movement relative to current camera yaw
         let inFwd = 0;
@@ -3590,7 +4489,15 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
             playFootstep(isOnRug(camera.position.x, camera.position.z));
           }
         } else {
-          fp.bobAmp += (0 - fp.bobAmp) * (1 - Math.exp(-dt * 8));
+          if (inFwd === 0 && inStrafe === 0) {
+            fp.velX = 0;
+            fp.velZ = 0;
+          }
+          if (fp.bobAmp > 0.003) {
+            fp.bobAmp += (0 - fp.bobAmp) * (1 - Math.exp(-dt * 8));
+          } else {
+            fp.bobAmp = 0;
+          }
         }
 
         const baseEyeY = fp.keepElevated ? fp.targetEyeY : WALK_EYE_HEIGHT;
@@ -3598,47 +4505,107 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         if (Math.abs(yDiff) > 0.004 || fp.bobAmp > 0.003) {
           cameraActive = true;
           activeMotion = true;
-        }
-        camera.position.y += yDiff * (1 - Math.exp(-dt * 5.0));
-        if (!fp.keepElevated && fp.bobAmp > 0.002) {
-          camera.position.y += Math.sin(fp.bobPhase) * fp.bobAmp * 0.16;
+          camera.position.y += yDiff * (1 - Math.exp(-dt * 5.0));
+          if (!fp.keepElevated && fp.bobAmp > 0.002) {
+            camera.position.y += Math.sin(fp.bobPhase) * fp.bobAmp * 0.16;
+          }
+        } else {
+          camera.position.y = baseEyeY;
         }
       }
 
       camera.rotation.set(fp.pitch, fp.yaw, 0, 'YXZ');
 
-      // Zero-allocation cached focus/connected Set lookup
-      const focusId = hoveredIdRef.current ?? selectedIdRef.current;
-      if (focusId !== cachedFocusId) {
-        cachedFocusId = focusId;
-        activeMotion = true;
-        const focusedRec = focusId ? recordById.get(focusId) : undefined;
-        cachedConnectedSet = new Set(focusedRec?.item.connectedIds ?? []);
+      // Stop completely (0 FPS, no rAF scheduled) behind open overlays once camera settles!
+      if (overlayOpenRef.current && !cameraActive && !needsRender) {
+        return;
       }
 
+      // Only mutate book/link material properties & targets when focus/selection/hover actually changes!
+      const focusId = hoveredIdRef.current ?? selectedIdRef.current;
+      let focusChanged = false;
+      if (
+        focusDirtyRef.current ||
+        focusId !== cachedFocusId ||
+        hoveredIdRef.current !== cachedHoveredId ||
+        selectedIdRef.current !== cachedSelectedId
+      ) {
+        focusDirtyRef.current = false;
+        cachedFocusId = focusId;
+        cachedHoveredId = hoveredIdRef.current;
+        cachedSelectedId = selectedIdRef.current;
+        focusChanged = true;
+        const focusedRec = focusId ? recordById.get(focusId) : undefined;
+        cachedConnectedSet = new Set(focusedRec?.item.connectedIds ?? []);
+
+        for (const rec of records) {
+          const isSel = rec.item.id === selectedIdRef.current;
+          const isHov = rec.item.id === hoveredIdRef.current;
+          const isConn = cachedConnectedSet.has(rec.item.id);
+          rec.targetPull = isSel ? 1.55 : isHov ? 0.95 : isConn ? 0.55 : 0;
+          const dim = !!focusId && !isSel && !isHov && !isConn;
+          rec.spineMat.emissiveIntensity =
+            isSel || isHov
+              ? 0.34
+              : isConn
+                ? 0.22
+                : isDark
+                  ? rec.item.kind === 'file'
+                    ? 0.04
+                    : 0.08
+                  : 0.015;
+          rec.spineMat.opacity = dim ? 0.56 : 1;
+        }
+
+        for (const ll of linkLines) {
+          const active = !!focusId && (ll.source === focusId || ll.target === focusId);
+          ll.mat.opacity = focusId ? (active ? 0.96 : 0.08) : isDark ? 0.44 : 0.48;
+        }
+      }
+
+      const pullAlpha = 1 - Math.exp(-dt * 10.0);
       let booksMoving = false;
       for (const rec of records) {
-        const isSel = rec.item.id === selectedIdRef.current;
-        const isHov = rec.item.id === hoveredIdRef.current;
-        const isConn = cachedConnectedSet.has(rec.item.id);
-        rec.targetPull = isSel ? 1.55 : isHov ? 0.95 : isConn ? 0.55 : 0;
         const pullDiff = rec.targetPull - rec.currentPull;
         if (Math.abs(pullDiff) > 0.002) {
           booksMoving = true;
-          rec.currentPull += pullDiff * 0.15;
+          rec.currentPull += pullDiff * pullAlpha;
+          rec.group.position.z = rec.restLocalZ + rec.currentPull;
+        } else if (rec.currentPull !== rec.targetPull) {
+          rec.currentPull = rec.targetPull;
           rec.group.position.z = rec.restLocalZ + rec.currentPull;
         }
-
-        const dim = !!focusId && !isSel && !isHov && !isConn;
-        rec.spineMat.emissiveIntensity = isSel || isHov ? 0.34 : isConn ? 0.22 : isDark ? 0.08 : 0.015;
-        rec.spineMat.opacity = dim ? 0.56 : 1;
       }
       if (booksMoving) activeMotion = true;
 
-      for (const ll of linkLines) {
-        const active = !!focusId && (ll.source === focusId || ll.target === focusId);
-        ll.mat.opacity = focusId ? (active ? 0.96 : 0.08) : isDark ? 0.44 : 0.48;
+      const catAlpha = 1 - Math.exp(-dt * 10.5);
+      const glowAlpha = 1 - Math.exp(-dt * 12.0);
+      let catalogMoving = false;
+      for (const part of catalogParts) {
+        const isActive = activeCatalogRef.current === part.tab;
+        const isHov = hoveredCatalogRef.current === part.tab;
+        part.targetPull = isActive ? 0.62 : isHov ? 0.28 : 0;
+        const pullDiff = part.targetPull - part.currentPull;
+        if (Math.abs(pullDiff) > 0.002) {
+          catalogMoving = true;
+          part.currentPull += pullDiff * catAlpha;
+          part.group.position.z = part.restLocalZ + part.currentPull;
+        } else if (part.currentPull !== part.targetPull) {
+          part.currentPull = part.targetPull;
+          part.group.position.z = part.restLocalZ + part.currentPull;
+        }
+        const targetGlow = isActive ? 0.34 : isHov ? 0.22 : 0;
+        for (const lm of part.labelMats) {
+          const gDiff = targetGlow - lm.emissiveIntensity;
+          if (Math.abs(gDiff) > 0.003) {
+            catalogMoving = true;
+            lm.emissiveIntensity += gDiff * glowAlpha;
+          } else if (lm.emissiveIntensity !== targetGlow) {
+            lm.emissiveIntensity = targetGlow;
+          }
+        }
       }
+      if (catalogMoving) activeMotion = true;
 
       let plaquesMoving = false;
       reservePlaqueMats.forEach((mat, pName) => {
@@ -3646,31 +4613,42 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         const diff = target - mat.emissiveIntensity;
         if (Math.abs(diff) > 0.003) {
           plaquesMoving = true;
-          mat.emissiveIntensity += diff * 0.18;
+          mat.emissiveIntensity += diff * glowAlpha;
+        } else if (mat.emissiveIntensity !== target) {
+          mat.emissiveIntensity = target;
         }
       });
       if (plaquesMoving) activeMotion = true;
 
-      // Freeze GPU work (0 FPS) when seated behind the blurred Study Timer overlay,
-      // throttle to ~12 FPS when standing completely still, and run full 60 FPS whenever moving!
-      if (overlayOpenRef.current && !cameraActive && !forceRender) {
-        return;
-      }
-      if (!activeMotion && now - lastRenderAt < 84) {
-        return;
+      // Gentle antique globe spin during rendered frames (stops completely when idle in eco mode!)
+      if (spinningGlobe && !overlayOpenRef.current && (activeMotion || perfModeRef.current === 'smooth')) {
+        spinningGlobe.rotation.y += (lastRenderAt ? Math.min(0.25, (now - lastRenderAt) / 1000) : dt) * 0.14;
       }
 
-      // Gentle antique globe spin (runs at idle cadence too)
-      if (spinningGlobe) spinningGlobe.rotation.y += (lastRenderAt ? Math.min(0.25, (now - lastRenderAt) / 1000) : dt) * 0.14;
+      if (needsRender || focusChanged || activeMotion) {
+        forceRender = false;
+        lastRenderAt = now;
+        renderer.render(scene, camera);
+      }
 
-      forceRender = false;
-      lastRenderAt = now;
-      renderer.render(scene, camera);
-    };
-    animId = requestAnimationFrame(animate);
+      // Schedule next frame ONLY when actively moving or holding controls; otherwise STOP rAF completely!
+      const keepLoopAlive =
+        !overlayOpenRef.current && (activeMotion || keysDown.size > 0 || isDragging || !!walkAnimRef.current);
+      if (keepLoopAlive || (overlayOpenRef.current && cameraActive)) {
+        animId = requestAnimationFrame(animate);
+      } else {
+        scheduleIdleGlobe();
+      }
+    }
+
+    wakeLoop();
 
     return () => {
-      cancelAnimationFrame(animId);
+      disposed = true;
+      cancelScheduled();
+      wakeLoopRef.current = null;
+      applyPerfModeRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       ro?.disconnect();
       window.removeEventListener('resize', handleSize);
       window.removeEventListener('keydown', onKeyDown);
@@ -3683,6 +4661,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('dblclick', onDblClick);
       emitHoverProp(null);
+      wallCalendarCanvasRef.current = null;
       disposables.forEach((d) => d.dispose());
       renderer.dispose();
       cameraRef.current = null;

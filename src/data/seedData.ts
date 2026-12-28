@@ -1,6 +1,7 @@
 import { AlmanacState, CalendarEvent, ClassFile, Course, EmailMessage, NoteItem, TaskItem } from '../types';
 import { addDays, dayOfWeekFromKey, todayKey, uid } from '../lib/date';
 import { analyzeInbox } from '../agents/inboxAgent';
+import { syncCardsWithNotes } from '../lib/studyEngine';
 
 export function buildSeedState(): AlmanacState {
   const today = todayKey();
@@ -546,6 +547,7 @@ kanban-plugin: board
   ];
 
   const replyCount = emails.filter((e) => e.needsReply).length;
+  const seededCards = syncCardsWithNotes([], notes).cards;
 
   return {
     version: 1,
@@ -556,6 +558,41 @@ kanban-plugin: board
     notes,
     files,
     vaultFolders: ['School', 'School/CALC 240', 'School/HIST 212', 'School/BIO 180', 'School/BIO 180/Labs', 'School/CS 104', 'School/ENG 155', 'Planning'],
+    study: {
+      desiredRetention: 0.9,
+      cards: seededCards,
+      exams: [
+        {
+          id: 'ex_calc_quiz',
+          title: 'CALC 240 · Stokes’ Theorem Quiz',
+          date: plus3,
+          courseId: 'c_calc',
+          folderPath: 'School/CALC 240',
+          dailyCap: 35,
+          pauseNew: false,
+        },
+      ],
+      plates: [],
+      grades: [
+        {
+          courseId: 'c_calc',
+          targetGrade: 90,
+          finalWeight: 25,
+          categories: [
+            { id: 'gc_1', name: 'Homework & Quizzes', weight: 25, earned: 92, possible: 100 },
+            { id: 'gc_2', name: 'Midterm 1', weight: 25, earned: 84, possible: 100 },
+            { id: 'gc_3', name: 'Midterm 2', weight: 25, earned: 88, possible: 100 },
+          ],
+        },
+      ],
+      logs: [
+        { id: 'sl_1', date: addDays(today, -6), minutes: 35, cardsReviewed: 12, courseId: 'c_calc', kind: 'focus' },
+        { id: 'sl_2', date: addDays(today, -5), minutes: 25, cardsReviewed: 8, courseId: 'c_hist', kind: 'cards' },
+        { id: 'sl_3', date: addDays(today, -3), minutes: 45, cardsReviewed: 18, courseId: 'c_bio', kind: 'focus' },
+        { id: 'sl_4', date: addDays(today, -2), minutes: 30, cardsReviewed: 14, courseId: 'c_calc', kind: 'cram' },
+        { id: 'sl_5', date: minus1, minutes: 50, cardsReviewed: 20, courseId: 'c_calc', kind: 'focus' },
+      ],
+    },
     schedulePrefs: {
       dayStartMin: 450, // 7:30 AM
       dayEndMin: 1350, // 10:30 PM

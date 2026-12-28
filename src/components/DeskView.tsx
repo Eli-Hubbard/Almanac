@@ -48,6 +48,15 @@ interface DeskViewProps {
   onDownloadFile: (file: ClassFile) => void;
   onOpenAgent: (agent: AgentId, prompt?: string) => void;
   onOpenPlanDay: (dateKey?: string) => void;
+  ledgerClosedToday?: boolean;
+  ledgerMinutesToday?: number;
+  ledgerCardsToday?: number;
+  ledgerDueTomorrow?: number;
+  ledgerReminderTime?: string;
+  ledgerReminderEnabled?: boolean;
+  onLogDailyLedger?: (reflection: string) => void;
+  onUpdateLedgerReminder?: (time: string, enabled: boolean) => void;
+  onOpenLedger?: () => void;
 }
 
 export const DeskView: React.FC<DeskViewProps> = ({
@@ -73,8 +82,18 @@ export const DeskView: React.FC<DeskViewProps> = ({
   onDownloadFile,
   onOpenAgent,
   onOpenPlanDay,
+  ledgerClosedToday = true,
+  ledgerMinutesToday = 0,
+  ledgerCardsToday = 0,
+  ledgerDueTomorrow = 0,
+  ledgerReminderTime = '20:00',
+  ledgerReminderEnabled = true,
+  onLogDailyLedger,
+  onUpdateLedgerReminder,
+  onOpenLedger,
 }) => {
   const [quickTask, setQuickTask] = useState('');
+  const [ledgerDraft, setLedgerDraft] = useState('');
   const today = todayKey();
   const nowMin = nowMinutes();
 
@@ -536,6 +555,93 @@ export const DeskView: React.FC<DeskViewProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Daily Desk Ledger Check-in (hides automatically once logged today) */}
+          {!ledgerClosedToday && onLogDailyLedger && (
+            <div
+              style={{
+                marginBottom: 28,
+                padding: '15px 16px',
+                borderRadius: 'var(--radius)',
+                border: '1px solid var(--rule)',
+                borderTop: '3px solid var(--accent)',
+                background: 'var(--paper-card)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="eyebrow" style={{ color: 'var(--accent-ink)' }}>
+                  Desk Ledger · Daily Check-in
+                </span>
+                {onOpenLedger && (
+                  <button
+                    type="button"
+                    className="font-mono"
+                    style={{ fontSize: 10.5, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                    onClick={onOpenLedger}
+                  >
+                    Open full ledger
+                  </button>
+                )}
+              </div>
+
+              <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                {ledgerMinutesToday}m focused · {ledgerCardsToday} cards · {ledgerDueTomorrow} due tomorrow
+              </div>
+
+              <input
+                className="field-input"
+                style={{ fontSize: 13 }}
+                placeholder="One line: what you finished or want to recall tomorrow…"
+                value={ledgerDraft}
+                onChange={(e) => setLedgerDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onLogDailyLedger(ledgerDraft.trim());
+                    setLedgerDraft('');
+                  }
+                }}
+              />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {onUpdateLedgerReminder ? (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    <input
+                      type="checkbox"
+                      checked={ledgerReminderEnabled}
+                      onChange={(e) => onUpdateLedgerReminder(ledgerReminderTime, e.target.checked)}
+                    />
+                    <span className="font-mono" style={{ fontSize: 10.5 }}>Remind</span>
+                    <input
+                      type="time"
+                      aria-label="Daily Desk Ledger reminder time"
+                      className="field-input"
+                      style={{ width: 'auto', padding: '2px 6px', fontSize: 11 }}
+                      value={ledgerReminderTime}
+                      disabled={!ledgerReminderEnabled}
+                      onChange={(e) => onUpdateLedgerReminder(e.target.value, ledgerReminderEnabled)}
+                    />
+                  </label>
+                ) : (
+                  <span />
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  onClick={() => {
+                    onLogDailyLedger(ledgerDraft.trim());
+                    setLedgerDraft('');
+                  }}
+                >
+                  Log &amp; close desk
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Pinned Class Downloads */}
           <div style={{ marginBottom: 30 }}>

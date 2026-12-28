@@ -1,4 +1,106 @@
-export type ViewId = 'desk' | 'calendar' | 'inbox' | 'tasks' | 'notes' | 'files' | 'mindmap';
+export type ViewId = 'desk' | 'calendar' | 'inbox' | 'tasks' | 'notes' | 'files' | 'mindmap' | 'study';
+
+export type StudyTabId = 'cards' | 'cram' | 'blurt' | 'plates' | 'ledger';
+
+export type FsrsRating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
+
+export interface FsrsState {
+  due: string; // ISO date string
+  stability: number; // days
+  difficulty: number; // 1..10
+  reps: number;
+  lapses: number;
+  state: 'new' | 'learning' | 'review' | 'relearning';
+  lastReview?: string; // ISO date string
+}
+
+export interface StudyCard {
+  id: string;
+  front: string;
+  back: string;
+  sourceNoteId?: string;
+  sourceNoteTitle?: string;
+  sourceAnchor?: string; // stable key for non-destructive Markdown sync
+  courseId?: string;
+  folderPath?: string;
+  tags: string[];
+  kind: 'term' | 'heading' | 'cloze' | 'manual' | 'blurt';
+  fsrs: FsrsState;
+  starred?: boolean;
+  orderIndex: number;
+}
+
+export interface ExamTarget {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  courseId?: string;
+  folderPath?: string;
+  dailyCap?: number;
+  pauseNew?: boolean;
+}
+
+export interface OcclusionRect {
+  id: string;
+  label: string;
+  // Normalized 0..1 coordinates relative to image dimensions
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fsrs: FsrsState;
+}
+
+export interface OcclusionPlate {
+  id: string;
+  title: string;
+  courseId?: string;
+  noteId?: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  createdAt: string;
+  rects: OcclusionRect[];
+}
+
+export interface GradeCategory {
+  id: string;
+  name: string;
+  weight: number; // percentage, e.g. 20
+  earned: number | null; // 0..100 percent or raw points when possible is set
+  possible: number | null;
+}
+
+export interface GradeCourseData {
+  courseId: string;
+  targetGrade: number; // e.g. 90 for A-
+  finalWeight: number; // e.g. 25
+  categories: GradeCategory[];
+}
+
+export interface StudyLogEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  minutes: number;
+  cardsReviewed: number;
+  courseId?: string;
+  kind: 'focus' | 'cards' | 'blurt' | 'cram' | 'plates';
+  note?: string;
+}
+
+export interface StudyState {
+  desiredRetention: number; // 0.70 .. 0.97, default 0.90
+  cards: StudyCard[];
+  exams: ExamTarget[];
+  plates: OcclusionPlate[];
+  grades: GradeCourseData[];
+  logs: StudyLogEntry[];
+  lastCloseDate?: string; // YYYY-MM-DD
+  closeReflection?: string;
+  ledgerReminderTime?: string; // HH:MM, default "20:00"
+  ledgerReminderEnabled?: boolean; // default true
+  lastLedgerNotifDate?: string; // YYYY-MM-DD
+}
 
 export type AgentId = 'inbox' | 'calendar' | 'course';
 
@@ -219,6 +321,12 @@ export interface AgentMessage {
     estMinutes: number;
     priority: TaskPriority;
   }>;
+  suggestedCards?: Array<{
+    front: string;
+    back: string;
+    courseId?: string;
+    tags: string[];
+  }>;
   emailAction?: {
     emailId: string;
     label: string;
@@ -242,4 +350,5 @@ export interface AlmanacState {
   dismissedAlerts: string[];
   mutedSenders?: string[];
   lastPlanDate?: string;
+  study?: StudyState;
 }

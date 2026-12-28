@@ -17,6 +17,10 @@ interface AgentDrawerProps {
     msgId: string,
     tasks: Array<{ title: string; courseId?: string; dueDate: string | null; estMinutes: number; priority: TaskPriority }>
   ) => void;
+  onAddSuggestedCards?: (
+    msgId: string,
+    cards: Array<{ front: string; back: string; courseId?: string; tags: string[] }>
+  ) => void;
   onOpenEmail: (emailId: string) => void;
   onOpenPlanDay: () => void;
 }
@@ -43,8 +47,9 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
   },
   course: {
     label: 'Archivist',
-    desc: 'Turns syllabus notes into dated tasks.',
+    desc: 'Turns syllabi into tasks and plain words into Markdown flashcards.',
     prompts: [
+      'Make a flashcard: Bayes theorem connects prior and posterior probability',
       'Read ch 14 for HIST by tomorrow 45m\nSubmit lab sheet Friday 30m !high',
       'Finish Calc study guide due Thursday 90m !high',
     ],
@@ -52,6 +57,7 @@ const AGENT_META: Record<AgentId, { label: string; desc: string; prompts: string
 };
 
 const PROMPT_LABELS: Record<string, string> = {
+  'Make a flashcard: Bayes theorem connects prior and posterior probability': 'Draft a sample flashcard',
   'Read ch 14 for HIST by tomorrow 45m\nSubmit lab sheet Friday 30m !high': 'Paste sample 2-line syllabus',
   'Finish Calc study guide due Thursday 90m !high': 'Calc study guide due Thu',
 };
@@ -67,6 +73,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
   onSendMessage,
   onApplyBlocks,
   onAddSuggestedTasks,
+  onAddSuggestedCards,
   onOpenEmail,
   onOpenPlanDay,
 }) => {
@@ -215,6 +222,21 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                 </div>
               )}
 
+              {msg.suggestedCards && msg.suggestedCards.length > 0 && onAddSuggestedCards && (
+                <div style={{ marginTop: 12, borderTop: '1px solid var(--rule-soft)', paddingTop: 10 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${msg.applied ? 'btn-soft' : 'btn-primary'}`}
+                    disabled={msg.applied}
+                    onClick={() => onAddSuggestedCards(msg.id, msg.suggestedCards!)}
+                  >
+                    {msg.applied
+                      ? 'Saved to Card Stacks'
+                      : `Save ${msg.suggestedCards.length} flashcard${msg.suggestedCards.length === 1 ? '' : 's'} to Card Stacks`}
+                  </button>
+                </div>
+              )}
+
               {msg.emailAction && (
                 <div style={{ marginTop: 10 }}>
                   <button
@@ -272,7 +294,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                 rows={2}
                 className="field-textarea"
                 style={{ minHeight: 52, maxHeight: 140, padding: '8px 11px', fontSize: 13 }}
-                placeholder="Paste syllabus or task notes (⌘↵ to send)…"
+                placeholder="Paste a syllabus OR say 'make a card about…' (⌘↵ to send)…"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {

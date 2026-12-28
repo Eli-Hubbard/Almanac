@@ -118,6 +118,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         { id: 'go_notes', group: 'Jump', title: 'Vault (Notes)', sub: 'Nested vault, Markdown & Kanban', run: () => { onNavigate('notes', false); onClose(); } },
         { id: 'go_files', group: 'Jump', title: 'Vault Attachments', sub: 'PDFs, slides, images & local files', run: () => { onNavigate('notes', true); onClose(); } },
         { id: 'go_map', group: 'Jump', title: '3D Library', sub: 'Bookshelf & constellation graph', run: () => { onNavigate('mindmap'); onClose(); } },
+        { id: 'go_study', group: 'Jump', title: 'Card Catalog (Study Suite)', sub: 'Card Stacks, Cram Folio, Recall Sheet, Trace Plates & Desk Ledger', run: () => { onNavigate('study'); onClose(); } },
         { id: 'act_plan', group: 'Ritual', title: 'Plan my day (daily ritual)', sub: 'Rollover, reality check & meals (P)', run: () => { onOpenPlanDay(); onClose(); } },
         { id: 'act_shortcuts', group: 'Help', title: 'Keyboard shortcuts index', sub: 'Press ? or ⌘/', run: () => { onOpenShortcuts(); onClose(); } },
         { id: 'act_theme', group: 'Display', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`, sub: 'Toggle appearance (⇧D)', run: () => { onToggleTheme(); onClose(); } },
