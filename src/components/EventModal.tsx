@@ -199,7 +199,7 @@ export const EventModal: React.FC<EventModalProps> = ({
             <div>
               <label className="field-label" htmlFor="event-course">Course</label>
               <select id="event-course" className="field-select" value={courseId} onChange={(e) => setCourseId(e.target.value)}>
-                <option value="">None / General</option>
+                <option value="">Personal</option>
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.code}

@@ -60,6 +60,7 @@ interface NotesViewProps {
   onTogglePinFile: (id: string) => void;
   onDeleteFile: (id: string) => void;
   onCreateFolder: (fullPath: string) => void;
+  onMoveFolder: (srcFolder: string, targetParent: string) => void;
   onDeleteFolder: (fullPath: string) => void;
   onConnectVault: () => void;
   onReconnectVault: () => void;
@@ -166,6 +167,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onTogglePinFile,
   onDeleteFile,
   onCreateFolder,
+  onMoveFolder,
   onDeleteFolder,
   onConnectVault,
   onReconnectVault,
@@ -683,6 +685,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               selectedFolder={selectedFolder}
               onSelectFolder={setSelectedFolder}
               onCreateFolder={onCreateFolder}
+              onMoveFolder={onMoveFolder}
               onDeleteFolder={onDeleteFolder}
               onDropItemOnFolder={(noteId, targetFolder) => onMoveNote(noteId, targetFolder)}
               dragMimeType={NOTE_DRAG_MIME}
@@ -1022,7 +1025,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onSaveNote({ ...selected, courseId: e.target.value || undefined, updatedAt: new Date().toISOString() })
                   }
                 >
-                  <option value="">General</option>
+                  <option value="">Personal</option>
                   {courses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.code}

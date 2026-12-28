@@ -2331,11 +2331,50 @@ select:focus-visible {
 }
 
 .vault-status-card {
-  margin: 12px;
-  padding: 11px 12px;
-  border-radius: var(--radius);
-  background: var(--paper-tint);
-  border: 1px solid var(--rule-soft);
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.vault-status-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 0;
+  text-align: left;
+  color: var(--ink-muted);
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color 160ms var(--ease-lux);
+}
+
+.vault-status-toggle:hover {
+  color: var(--ink);
+}
+
+.vault-status-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-faint);
+  flex-shrink: 0;
+  transition: transform 200ms var(--ease-lux);
+}
+
+.vault-status-chevron.open {
+  transform: rotate(90deg);
+}
+
+.vault-tree-row[draggable="true"] {
+  cursor: grab;
+}
+
+.vault-tree-row[draggable="true"]:active {
+  cursor: grabbing;
 }
 
 .vault-status-dot {

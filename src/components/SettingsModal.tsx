@@ -552,7 +552,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
-                    Connect up to 3 Gmail / Google Workspace accounts. Replies send from the matching inbox, and primary + shared calendars merge automatically.
+                    Connect up to 3 Gmail / Google Workspace accounts. Replies send from the matching inbox, primary + shared calendars merge automatically, and everything auto-syncs hourly while this tab is open.
                   </p>
 
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
