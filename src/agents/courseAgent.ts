@@ -187,3 +187,201 @@ export function createTaskFromSuggestion(s: {
     createdAt: new Date().toISOString(),
   };
 }
+
+export interface FlashcardDraft {
+  front: string;
+  back: string;
+  courseId?: string;
+  tags: string[];
+}
+
+function detectCourseInText(text: string, courses: Course[], fallbackCourseId?: string): Course | undefined {
+  const lower = text.toLowerCase();
+  const hit = courses.find((c) => {
+    const code = c.code.toLowerCase();
+    const dept = code.split(' ')[0];
+    return (
+      lower.includes(code) ||
+      (dept.length >= 2 && new RegExp(`(^|[^a-z0-9])${escapeRegExp(dept)}([^a-z0-9]|$)`, 'i').test(text)) ||
+      lower.includes(c.name.toLowerCase().split(' ')[0])
+    );
+  });
+  return hit ?? (fallbackCourseId ? courses.find((c) => c.id === fallbackCourseId) : undefined);
+}
+
+/**
+ * Deterministic natural-language -> Markdown flashcard builder (works 100% offline).
+ * Handles: "front / back", "Term: definition", "X is/means/produces Y", multi-line lists,
+ * and concept prompts like "Explain Stokes' theorem for CALC 240".
+ */
+export function buildFlashcardsFromPrompt(
+  rawPrompt: string,
+  courses: Course[],
+  defaultCourseId?: string
+): FlashcardDraft[] {
+  const text = rawPrompt.trim();
+  if (!text) return [];
+  const matchedCourse = detectCourseInText(text, courses, defaultCourseId);
+  const tagSet = new Set<string>(['archivist']);
+  if (matchedCourse) tagSet.add(matchedCourse.code.split(' ')[0].toLowerCase());
+  const tags = Array.from(tagSet);
+
+  // Strip conversational lead-in ("make me a flashcard about ...", "create card:")
+  const stripped = text
+    .replace(/^(?:please\s+)?(?:can you\s+)?(?:make|create|draft|add|build|generate)\s+(?:me\s+)?(?:a\s+|an\s+|some\s+|\d+\s+)?(?:markdown\s+)?(?:flash\s*cards?|index\s*cards?|cards?)\s*(?:for|about|on|explaining|that\s+says|of|:)?\s*/i, '')
+    .trim();
+
+  // Case 1: Multi-line pairs or list items ("Term: Def" or "Q -> A")
+  const lines = stripped.split(/\r?\n/).map((l) => l.replace(/^[-*•\d.)]+\s*/, '').trim()).filter(Boolean);
+  if (lines.length > 1) {
+    const out: FlashcardDraft[] = [];
+    for (const ln of lines) {
+      const pair = ln.match(/^(.{2,100}?)\s*(?::|::|\||=>|->|\s+-\s+|\s+—\s+)\s*(.{3,})$/);
+      if (pair) {
+        out.push({
+          front: `**${pair[1].replace(/\*\*/g, '').trim()}**`,
+          back: pair[2].trim(),
+          courseId: matchedCourse?.id,
+          tags,
+        });
+      }
+    }
+    if (out.length > 0) return out.slice(0, 8);
+  }
+
+  // Case 2: Single explicit delimiter ("Q / A", "Term: definition", "Front -> Back")
+  const explicit = stripped.match(/^(.{2,120}?)\s*(?::|::|=>|->|\s+\/\s+|\s+—\s+)\s*(.{3,})$/);
+  if (explicit) {
+    const f = explicit[1].trim();
+    const b = explicit[2].trim();
+    const parts = b.split(/\s*;\s*|\s*,\s*(?=[A-Z])/).filter(Boolean);
+    const formattedBack = parts.length > 1 ? parts.map((p) => `- ${p}`).join('\n') : b;
+    return [
+      {
+        front: f.endsWith('?') ? f : `**${f.replace(/\*\*/g, '')}**`,
+        back: formattedBack,
+        courseId: matchedCourse?.id,
+        tags,
+      },
+    ];
+  }
+
+  // Case 3: Natural sentence definition ("X is/means/states/occurs/produces/measures Y")
+  const defMatch = stripped.match(/^([A-Za-z0-9'’\s()-]{2,72}?)\s+(is|are|means|states|occurs|happens|takes place|produces|measures|equals|describes|connects|defines)\s+(.{6,})$/i);
+  if (defMatch) {
+    const topic = defMatch[1].trim();
+    const verb = defMatch[2].trim();
+    const rest = defMatch[3].trim().replace(/\.$/, '');
+    const bullets = rest.split(/\s+and\s+/i).map((p) => p.trim()).filter((p) => p.length >= 6);
+    const back =
+      bullets.length >= 2 && bullets.length <= 4
+        ? `**${topic}** ${verb}:\n${bullets.map((p) => `- ${p}`).join('\n')}`
+        : `**${topic}** ${verb} ${rest}.`;
+    return [
+      {
+        front: `What ${/^are$/i.test(verb) ? 'are' : 'is'} **${topic}**?`,
+        back,
+        courseId: matchedCourse?.id,
+        tags,
+      },
+    ];
+  }
+
+  // Case 4: Open-ended topic prompt ("explain Bayes theorem with formula and example")
+  const cleanedTopic = stripped
+    .replace(/\bfor\s+[A-Z]{2,5}\s*\d{2,4}\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const front = cleanedTopic.endsWith('?')
+    ? cleanedTopic
+    : `Explain **${cleanedTopic.replace(/\.$/, '')}**`;
+
+  const wantsFormula = /\b(formula|equation|identity|law|theorem)\b/i.test(text);
+  const wantsExample = /\bexample\b/i.test(text);
+  const bullets: string[] = [
+    `- **Core idea:** Add the key takeaway in your own words.`,
+    ...(wantsFormula ? ['- **Formula:** `write formula here`'] : []),
+    ...(wantsExample ? ['- **Example:** Add one quick worked case.'] : []),
+    `- **Source cue:** Linked via Archivist prompt.`,
+  ];
+
+  return [
+    {
+      front,
+      back: bullets.join('\n'),
+      courseId: matchedCourse?.id,
+      tags,
+    },
+  ];
+}
+
+/**
+ * Optional Gemini upgrade for natural-language Markdown flashcard drafting.
+ * Falls back silently to null if no key or request fails.
+ */
+export async function optionalGeminiFlashcards(
+  apiKey: string,
+  model: string,
+  prompt: string,
+  courses: Course[],
+  defaultCourseId?: string
+): Promise<FlashcardDraft[] | null> {
+  const key = apiKey.trim();
+  if (!key) return null;
+  const courseList = courses.map((c) => `${c.id}: ${c.code} (${c.name})`).join('\n');
+  const systemText =
+    'You are Archivist, a concise scholarly flashcard maker. Return ONLY valid JSON array of 1 to 4 flashcards: [{"front":"string with clean markdown","back":"string with concise markdown bullets/bold/inline code","courseCode":"optional matching code","tags":["short"]}]. No prose outside JSON.';
+
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || 'gemini-2.0-flash')}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `Courses:\n${courseList}\n\nRequest: ${prompt}` }],
+            },
+          ],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
+        }),
+      }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const raw = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+    const jsonMatch = raw.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) return null;
+    const parsed = JSON.parse(jsonMatch[0]) as Array<{
+      front?: string;
+      back?: string;
+      courseCode?: string;
+      tags?: string[];
+    }>;
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return parsed
+      .filter((c) => typeof c.front === 'string' && c.front.trim() && typeof c.back === 'string' && c.back.trim())
+      .slice(0, 5)
+      .map((c) => {
+        const found = c.courseCode
+          ? courses.find((x) => x.code.toLowerCase().includes(c.courseCode!.toLowerCase()))
+          : undefined;
+        return {
+          front: c.front!.trim(),
+          back: c.back!.trim(),
+          courseId: found?.id ?? defaultCourseId,
+          tags: Array.isArray(c.tags) && c.tags.length > 0 ? c.tags.slice(0, 4).map(String) : ['archivist'],
+        };
+      });
+  } catch {
+    return null;
+  }
+}

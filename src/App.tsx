@@ -11,6 +11,9 @@ import {
   LocalVaultInfo,
   NoteItem,
   ProposedBlock,
+  StudyCard,
+  StudyState,
+  StudyTabId,
   TaskItem,
   TaskPriority,
   VaultMode,
@@ -49,10 +52,12 @@ import {
   normalizeFolderPath,
   stripMdExt,
 } from './lib/vaultTree';
-import { formatDuration, formatMin, nowMinutes, toDateKey, todayKey, uid } from './lib/date';
+import { diffDays, formatDuration, formatMin, nowMinutes, toDateKey, todayKey, uid } from './lib/date';
+import { createNewFsrs, isCardDue } from './lib/fsrs';
+import { defaultStudyState, syncCardsWithNotes } from './lib/studyEngine';
 import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
-import { playTimerComplete, playTimerStart } from './lib/libraryAudio';
+import { playStampMark, playTimerComplete, playTimerStart } from './lib/libraryAudio';
 import {
   deleteGoogleEvent,
   disconnectGoogle,
@@ -77,9 +82,11 @@ import {
   totalOpenMinutes,
 } from './agents/calendarAgent';
 import {
+  buildFlashcardsFromPrompt,
   createTaskFromSuggestion,
   extractTasksFromNote,
   extractTasksFromText,
+  optionalGeminiFlashcards,
   parseNaturalTask,
 } from './agents/courseAgent';
 import { Shell } from './components/Shell';
@@ -98,6 +105,7 @@ import { FocusTimerBar } from './components/FocusTimerBar';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { ActiveStudySession, StudyTimerOverlay } from './components/StudyTimerOverlay';
 import { LandingOverlay } from './components/LandingOverlay';
+import { StudySuiteView } from './components/StudySuiteView';
 
 const MindMapView = lazy(() =>
   import('./components/MindMapView').then((m) => ({ default: m.MindMapView }))
@@ -126,9 +134,32 @@ export const App: React.FC = () => {
       }
       return e;
     });
+    const todayStr = todayKey();
     const policy = saved.agentSettings.completedTaskPolicy ?? 'midnight';
-    const tasks = policy === 'midnight' ? sweepMidnightDoneTasks(saved.tasks, todayKey()) : saved.tasks;
-    return { ...saved, tasks, emails: analyzeInbox(emails, saved.courses, saved.mutedSenders ?? []) };
+    const tasks = policy === 'midnight' ? sweepMidnightDoneTasks(saved.tasks, todayStr) : saved.tasks;
+    // Auto-bootstrap Study Suite for existing localStorage users who haven't opened Card Catalog yet
+    let study = saved.study;
+    if (!study) {
+      const seededCards = syncCardsWithNotes([], saved.notes).cards;
+      const seededExams = saved.events
+        .filter((ev) => ev.category === 'exam' && ev.date >= todayStr)
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(0, 6)
+        .map((ev) => ({
+          id: uid('ex'),
+          title: ev.title,
+          date: ev.date,
+          courseId: ev.courseId,
+          dailyCap: 40,
+          pauseNew: false,
+        }));
+      study = {
+        ...defaultStudyState(),
+        cards: seededCards,
+        exams: seededExams,
+      };
+    }
+    return { ...saved, tasks, study, emails: analyzeInbox(emails, saved.courses, saved.mutedSenders ?? []) };
   });
   const [view, setView] = useState<ViewId>('desk');
   const [vaultTab, setVaultTab] = useState<'notes' | 'attachments'>('notes');
@@ -163,6 +194,8 @@ export const App: React.FC = () => {
   const [studyOverlay, setStudyOverlay] = useState<'closed' | 'setup' | 'active'>('closed');
   const [studyMinimized, setStudyMinimized] = useState(false);
   const [standUpSignal, setStandUpSignal] = useState(0);
+  const [studyTab, setStudyTab] = useState<StudyTabId>('cards');
+  const [libraryStudyOpen, setLibraryStudyOpen] = useState(false);
   const [nowTick, setNowTick] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
 
@@ -298,12 +331,27 @@ export const App: React.FC = () => {
       setNowTick((t) => t + 1);
       const nowMs = Date.now();
       const todayStr = todayKey();
+      const nowDate = new Date();
+      const nowHHMM = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`;
       setState((s) => {
         const hasExpired = s.emails.some((e) => e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs);
         const policy = s.agentSettings.completedTaskPolicy ?? 'midnight';
         const nextTasks = policy === 'midnight' ? sweepMidnightDoneTasks(s.tasks, todayStr) : s.tasks;
         const tasksChanged = nextTasks.length !== s.tasks.length;
-        if (!hasExpired && !tasksChanged) return s;
+        const curStudy = s.study;
+        const shouldRemindLedger =
+          curStudy !== undefined &&
+          curStudy.ledgerReminderEnabled !== false &&
+          curStudy.lastCloseDate !== todayStr &&
+          curStudy.lastLedgerNotifDate !== todayStr &&
+          nowHHMM >= (curStudy.ledgerReminderTime || '20:00');
+        if (!hasExpired && !tasksChanged && !shouldRemindLedger) return s;
+        if (shouldRemindLedger) {
+          sendLocalNotification(
+            'Evening Desk Ledger',
+            'Time to log today’s study reflection and close your desk.'
+          );
+        }
         const emails = hasExpired
           ? analyzeInbox(
               s.emails.map((e) =>
@@ -315,16 +363,69 @@ export const App: React.FC = () => {
               s.mutedSenders ?? []
             )
           : s.emails;
-        return { ...s, emails, tasks: nextTasks };
+        const study = shouldRemindLedger && curStudy
+          ? { ...curStudy, lastLedgerNotifDate: todayStr }
+          : s.study;
+        return { ...s, emails, tasks: nextTasks, study };
       });
     }, 60_000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Focus timer 1s tick
+  // Log completed focus sessions automatically into the calm Study Ink Heatmap
+  const logStudyActivity = useCallback(
+    (entry: {
+      minutes: number;
+      cardsReviewed: number;
+      courseId?: string;
+      kind: 'focus' | 'cards' | 'blurt' | 'cram' | 'plates';
+    }) => {
+      if (entry.minutes <= 0 && entry.cardsReviewed <= 0) return;
+      const dateKey = todayKey();
+      setState((s) => {
+        const cur = s.study ?? defaultStudyState();
+        const logs = [...cur.logs];
+        const existingIdx = logs.findIndex(
+          (l) => l.date === dateKey && l.kind === entry.kind && (l.courseId ?? '') === (entry.courseId ?? '')
+        );
+        if (existingIdx !== -1) {
+          logs[existingIdx] = {
+            ...logs[existingIdx],
+            minutes: logs[existingIdx].minutes + entry.minutes,
+            cardsReviewed: logs[existingIdx].cardsReviewed + entry.cardsReviewed,
+          };
+        } else {
+          logs.push({
+            id: uid('sl'),
+            date: dateKey,
+            minutes: entry.minutes,
+            cardsReviewed: entry.cardsReviewed,
+            courseId: entry.courseId,
+            kind: entry.kind,
+          });
+        }
+        return { ...s, study: { ...cur, logs } };
+      });
+    },
+    []
+  );
+
+  // Focus timer 1s tick (logs completed focus blocks outside updater to stay StrictMode-safe)
+  const loggedFocusRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusSession?.running) return;
     const id = window.setInterval(() => {
+      const cur = focusSessionRef.current;
+      if (cur && cur.running && cur.secondsLeft <= 1 && cur.phase !== 'break') {
+        const key = `${cur.taskTitle}:${cur.totalSeconds}`;
+        if (loggedFocusRef.current !== key) {
+          loggedFocusRef.current = key;
+          const focusedMin = Math.max(1, Math.round(cur.totalSeconds / 60));
+          logStudyActivity({ minutes: focusedMin, cardsReviewed: 0, kind: 'focus' });
+        }
+      } else if (cur && cur.secondsLeft > 2) {
+        loggedFocusRef.current = null;
+      }
       setFocusSession((prev) => {
         if (!prev || !prev.running) return prev;
         if (prev.secondsLeft <= 1) {
@@ -354,7 +455,7 @@ export const App: React.FC = () => {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [focusSession?.running]);
+  }, [focusSession?.running, logStudyActivity]);
 
   // Clean up pending debounce & task-completion timers on unmount
   useEffect(() => {
@@ -395,6 +496,7 @@ export const App: React.FC = () => {
         }
       } else if (e.key === 'Escape') {
         if (landingOpen) setLandingOpen(false);
+        else if (libraryStudyOpen) setLibraryStudyOpen(false);
         else if (paletteOpen) setPaletteOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
@@ -406,6 +508,7 @@ export const App: React.FC = () => {
         const studyModalOpen = studyOverlay !== 'closed' && !studyMinimized;
         const anyOverlay =
           landingOpen ||
+          libraryStudyOpen ||
           studyModalOpen ||
           paletteOpen || shortcutsOpen || settingsOpen || agentOpen || eventModal !== null || planDayDate !== null || peekTarget !== null;
         if (e.key === '?') {
@@ -418,6 +521,7 @@ export const App: React.FC = () => {
           else if (e.key === '4') { e.preventDefault(); setView('tasks'); }
           else if (e.key === '5') { e.preventDefault(); setView('notes'); }
           else if (e.key === '6') { e.preventDefault(); setView('mindmap'); }
+          else if (e.key === '7') { e.preventDefault(); setView('study'); }
           else if (e.shiftKey && key === 'v') {
             e.preventDefault();
             setView('notes');
@@ -441,12 +545,13 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [paletteOpen, shortcutsOpen, settingsOpen, agentOpen, eventModal, planDayDate, peekTarget, resolvedTheme, view, state.agentSettings.showAssistants]);
+  }, [landingOpen, libraryStudyOpen, studyOverlay, studyMinimized, paletteOpen, shortcutsOpen, settingsOpen, agentOpen, eventModal, planDayDate, peekTarget, resolvedTheme, view, state.agentSettings.showAssistants]);
 
   // Scroll to top when switching views and exit Notes focus mode when leaving Notes
   useEffect(() => {
     window.scrollTo(0, 0);
     if (view !== 'notes') setNotesFocusMode(false);
+    if (view !== 'mindmap') setLibraryStudyOpen(false);
   }, [view]);
 
   // Auto-dismiss toast
@@ -485,6 +590,170 @@ export const App: React.FC = () => {
     () => totalOpenMinutes(state.events, today, state.schedulePrefs, true),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state.events, today, state.schedulePrefs, nowTick]
+  );
+
+  // Study Suite derived state & handlers (Card Catalog)
+  const studyState: StudyState = state.study ?? defaultStudyState();
+  const studyDueCount = useMemo(
+    () => studyState.cards.filter((c) => isCardDue(c.fsrs)).length,
+    [studyState.cards, nowTick]
+  );
+  const ledgerClosedToday = studyState.lastCloseDate === today;
+  const ledgerMinutesToday = useMemo(
+    () => studyState.logs.filter((l) => l.date === today).reduce((sum, l) => sum + l.minutes, 0),
+    [studyState.logs, today]
+  );
+  const ledgerCardsToday = useMemo(
+    () => studyState.logs.filter((l) => l.date === today).reduce((sum, l) => sum + l.cardsReviewed, 0),
+    [studyState.logs, today]
+  );
+  const ledgerDueTomorrow = useMemo(() => {
+    const endTomorrow = new Date();
+    endTomorrow.setDate(endTomorrow.getDate() + 1);
+    endTomorrow.setHours(23, 59, 59, 999);
+    return studyState.cards.filter((c) => isCardDue(c.fsrs, endTomorrow)).length;
+  }, [studyState.cards, nowTick]);
+
+  const handleLogDailyLedger = useCallback(
+    (reflection: string) => {
+      playStampMark();
+      setState((s) => {
+        const cur = s.study ?? defaultStudyState();
+        return {
+          ...s,
+          study: {
+            ...cur,
+            lastCloseDate: todayKey(),
+            closeReflection: reflection || cur.closeReflection || '',
+          },
+        };
+      });
+      showToast('Desk Ledger logged for today — tucked away until tomorrow.');
+    },
+    [showToast]
+  );
+
+  const handleUpdateLedgerReminder = useCallback((time: string, enabled: boolean) => {
+    setState((s) => {
+      const cur = s.study ?? defaultStudyState();
+      return {
+        ...s,
+        study: {
+          ...cur,
+          ledgerReminderTime: time || '20:00',
+          ledgerReminderEnabled: enabled,
+          lastLedgerNotifDate: enabled ? undefined : cur.lastLedgerNotifDate,
+        },
+      };
+    });
+  }, []);
+
+  const handleAskArchivistCard = useCallback(
+    async (prompt: string, defaultCourseId?: string) => {
+      const clean = prompt.trim();
+      if (!clean) return;
+      const apiKey = state.agentSettings.aiApiKey;
+      let drafts = apiKey.trim()
+        ? await optionalGeminiFlashcards(apiKey, state.agentSettings.aiModel, clean, state.courses, defaultCourseId)
+        : null;
+      if (!drafts || drafts.length === 0) {
+        drafts = buildFlashcardsFromPrompt(clean, state.courses, defaultCourseId);
+      }
+      if (drafts.length === 0) {
+        showToast('Describe a term, concept, or question for Archivist.');
+        return;
+      }
+      const created: StudyCard[] = drafts.map((d, idx) => ({
+        id: uid('sc'),
+        front: d.front,
+        back: d.back,
+        courseId: d.courseId,
+        tags: d.tags,
+        kind: 'manual',
+        fsrs: createNewFsrs(),
+        starred: false,
+        orderIndex: idx,
+      }));
+      setState((s) => {
+        const cur = s.study ?? defaultStudyState();
+        return { ...s, study: { ...cur, cards: [...created, ...cur.cards] } };
+      });
+      showToast(
+        `Archivist created ${created.length} Markdown card${created.length === 1 ? '' : 's'} in Card Stacks.`
+      );
+    },
+    [state.agentSettings.aiApiKey, state.agentSettings.aiModel, state.courses, showToast]
+  );
+  const nextExamLabel = useMemo(() => {
+    const upcoming = studyState.exams
+      .map((ex) => ({ ex, days: diffDays(today, ex.date) }))
+      .filter((x) => x.days >= 0)
+      .sort((a, b) => a.days - b.days)[0];
+    if (!upcoming) return undefined;
+    return `${upcoming.ex.title} (${upcoming.days === 0 ? 'Today' : `${upcoming.days}d`})`;
+  }, [studyState.exams, today]);
+
+  const handleUpdateStudy = useCallback((updater: (prev: StudyState) => StudyState) => {
+    setState((s) => ({
+      ...s,
+      study: updater(s.study ?? defaultStudyState()),
+    }));
+  }, []);
+
+  const handleSyncCardsFromNotes = useCallback(() => {
+    setState((s) => {
+      const cur = s.study ?? defaultStudyState();
+      const res = syncCardsWithNotes(cur.cards, s.notes);
+      setToast({
+        text:
+          res.added === 0 && res.updated === 0
+            ? 'Card Catalog is already in sync with your Vault notes.'
+            : `Synced notes into Catalog (+${res.added} new, ${res.updated} updated).`,
+      });
+      return { ...s, study: { ...cur, cards: res.cards } };
+    });
+  }, []);
+
+  const handleAddStudyCards = useCallback((cards: StudyCard[]) => {
+    if (cards.length === 0) return;
+    setState((s) => {
+      const cur = s.study ?? defaultStudyState();
+      return { ...s, study: { ...cur, cards: [...cards, ...cur.cards] } };
+    });
+  }, []);
+
+  const handleTrackExamInCram = useCallback(
+    (ev: CalendarEvent) => {
+      setState((s) => {
+        const cur = s.study ?? defaultStudyState();
+        const exists = cur.exams.some(
+          (ex) => ex.date === ev.date && ex.title.toLowerCase() === ev.title.toLowerCase()
+        );
+        if (exists) return s;
+        return {
+          ...s,
+          study: {
+            ...cur,
+            exams: [
+              ...cur.exams,
+              {
+                id: uid('ex'),
+                title: ev.title,
+                date: ev.date,
+                courseId: ev.courseId,
+                dailyCap: 40,
+                pauseNew: false,
+              },
+            ],
+          },
+        };
+      });
+      setStudyTab('cram');
+      if (view === 'mindmap') setLibraryStudyOpen(true);
+      else setView('study');
+      showToast(`Added "${ev.title}" to Exam Cram Box.`);
+    },
+    [view, showToast]
   );
 
   // Top alert strip for unanswered emails
@@ -1958,21 +2227,45 @@ export const App: React.FC = () => {
           proposedBlocks: result.proposedBlocks,
         };
       } else {
-        const extracted = extractTasksFromText(userText, state.courses);
-        const summary = extracted
-          .map((t, i) => `${i + 1}. ${t.title} (${t.estMinutes}m${t.dueDate ? `, due ${t.dueDate}` : ''})`)
-          .join('\n');
-        replyMsg = {
-          id: uid('msg'),
-          agent: 'course',
-          role: 'agent',
-          text:
-            extracted.length > 0
-              ? `Parsed ${extracted.length} task${extracted.length === 1 ? '' : 's'}:\n\n${summary}`
-              : 'Paste one or more assignment lines with optional dates and durations.',
-          timestamp: new Date().toISOString(),
-          suggestedTasks: extracted.length > 0 ? extracted : undefined,
-        };
+        const wantsCard = /\b(flash\s*cards?|index\s*cards?|cards?|quiz me|deck)\b/i.test(userText);
+        if (wantsCard) {
+          let drafts = apiKey.trim()
+            ? await optionalGeminiFlashcards(apiKey, state.agentSettings.aiModel, userText, state.courses)
+            : null;
+          if (!drafts || drafts.length === 0) {
+            drafts = buildFlashcardsFromPrompt(userText, state.courses);
+          }
+          const preview = drafts
+            .map((c, i) => `${i + 1}. **Front:** ${c.front}\n   **Back:** ${c.back}`)
+            .join('\n\n');
+          replyMsg = {
+            id: uid('msg'),
+            agent: 'course',
+            role: 'agent',
+            text:
+              drafts.length > 0
+                ? `Drafted ${drafts.length} Markdown flashcard${drafts.length === 1 ? '' : 's'} for **Card Stacks**:\n\n${preview}`
+                : 'Describe a term, definition, or formula and I will format it into a Markdown index card.',
+            timestamp: new Date().toISOString(),
+            suggestedCards: drafts.length > 0 ? drafts : undefined,
+          };
+        } else {
+          const extracted = extractTasksFromText(userText, state.courses);
+          const summary = extracted
+            .map((t, i) => `${i + 1}. ${t.title} (${t.estMinutes}m${t.dueDate ? `, due ${t.dueDate}` : ''})`)
+            .join('\n');
+          replyMsg = {
+            id: uid('msg'),
+            agent: 'course',
+            role: 'agent',
+            text:
+              extracted.length > 0
+                ? `Parsed ${extracted.length} task${extracted.length === 1 ? '' : 's'}:\n\n${summary}`
+                : 'Paste assignment lines for tasks, or say "make a flashcard about…" to draft cards.',
+            timestamp: new Date().toISOString(),
+            suggestedTasks: extracted.length > 0 ? extracted : undefined,
+          };
+        }
       }
       setState((s) => ({ ...s, agentMessages: [...s.agentMessages, replyMsg!] }));
     } catch {
@@ -2013,6 +2306,32 @@ export const App: React.FC = () => {
       agentMessages: s.agentMessages.map((m) => (m.id === msgId ? { ...m, applied: true } : m)),
     }));
     showToast(`Added ${newTasks.length} tasks.`);
+  };
+
+  const handleAddSuggestedCards = (
+    msgId: string,
+    suggested: Array<{ front: string; back: string; courseId?: string; tags: string[] }>
+  ) => {
+    const created: StudyCard[] = suggested.map((d, idx) => ({
+      id: uid('sc'),
+      front: d.front,
+      back: d.back,
+      courseId: d.courseId,
+      tags: d.tags,
+      kind: 'manual',
+      fsrs: createNewFsrs(),
+      starred: false,
+      orderIndex: idx,
+    }));
+    setState((s) => {
+      const cur = s.study ?? defaultStudyState();
+      return {
+        ...s,
+        study: { ...cur, cards: [...created, ...cur.cards] },
+        agentMessages: s.agentMessages.map((m) => (m.id === msgId ? { ...m, applied: true } : m)),
+      };
+    });
+    showToast(`Saved ${created.length} flashcard${created.length === 1 ? '' : 's'} to Card Stacks.`);
   };
 
   return (
@@ -2112,6 +2431,18 @@ export const App: React.FC = () => {
           onDownloadFile={handleDownloadFile}
           onOpenAgent={openAgentWithPrompt}
           onOpenPlanDay={(dk) => setPlanDayDate(dk ?? today)}
+          ledgerClosedToday={ledgerClosedToday}
+          ledgerMinutesToday={ledgerMinutesToday}
+          ledgerCardsToday={ledgerCardsToday}
+          ledgerDueTomorrow={ledgerDueTomorrow}
+          ledgerReminderTime={studyState.ledgerReminderTime ?? '20:00'}
+          ledgerReminderEnabled={studyState.ledgerReminderEnabled !== false}
+          onLogDailyLedger={handleLogDailyLedger}
+          onUpdateLedgerReminder={handleUpdateLedgerReminder}
+          onOpenLedger={() => {
+            setStudyTab('ledger');
+            setView('study');
+          }}
         />
       )}
 
@@ -2274,13 +2605,16 @@ export const App: React.FC = () => {
             notes={state.notes}
             files={state.files}
             courses={state.courses}
+            events={state.events}
             vaultFolders={vaultFolders}
             vaultInfo={vaultInfo}
             resolvedTheme={resolvedTheme}
             themePack={activeThemePack}
             initialFolderFilter={mindMapFolder}
-            studyOverlayOpen={studyOverlay !== 'closed' && !studyMinimized}
+            studyOverlayOpen={(studyOverlay !== 'closed' && !studyMinimized) || libraryStudyOpen}
             standUpSignal={standUpSignal}
+            dueCardsCount={studyDueCount}
+            nextExamLabel={nextExamLabel}
             onOpenNote={(id, editMode) => {
               setSelectedNoteId(id);
               setNotePreferredMode(editMode ? 'edit' : 'read');
@@ -2296,8 +2630,71 @@ export const App: React.FC = () => {
             onExitLibrary={() => setView('desk')}
             onCreateFolder={(fp) => void handleCreateFolder(fp)}
             onOpenStudyDesk={handleOpenStudyDesk}
+            onOpenStudySuite={(tab) => {
+              if (tab) setStudyTab(tab);
+              setLibraryStudyOpen(true);
+            }}
+            onOpenFullCalendar={(dk) => {
+              if (dk) setCalendarDate(dk);
+              setView('calendar');
+            }}
+            onAddCalendarEvent={(preset) => setEventModal(preset ?? { date: today })}
+            onTrackExamInCram={handleTrackExamInCram}
           />
         </Suspense>
+      )}
+
+      {view === 'study' && (
+        <StudySuiteView
+          activeTab={studyTab}
+          onChangeTab={setStudyTab}
+          study={studyState}
+          courses={state.courses}
+          notes={state.notes}
+          events={state.events}
+          tasks={state.tasks}
+          mode="page"
+          onUpdateStudy={handleUpdateStudy}
+          onSyncFromNotes={handleSyncCardsFromNotes}
+          onAddCards={handleAddStudyCards}
+          onAskArchivistCard={handleAskArchivistCard}
+          onLogActivity={logStudyActivity}
+          onOpenNote={(id) => {
+            setSelectedNoteId(id);
+            setNotePreferredMode('read');
+            setVaultTab('notes');
+            setView('notes');
+          }}
+          onOpenLibrary={() => setView('mindmap')}
+          onShowToast={showToast}
+        />
+      )}
+
+      {view === 'mindmap' && libraryStudyOpen && (
+        <StudySuiteView
+          activeTab={studyTab}
+          onChangeTab={setStudyTab}
+          study={studyState}
+          courses={state.courses}
+          notes={state.notes}
+          events={state.events}
+          tasks={state.tasks}
+          mode="overlay"
+          onUpdateStudy={handleUpdateStudy}
+          onSyncFromNotes={handleSyncCardsFromNotes}
+          onAddCards={handleAddStudyCards}
+          onAskArchivistCard={handleAskArchivistCard}
+          onLogActivity={logStudyActivity}
+          onOpenNote={(id) => {
+            setLibraryStudyOpen(false);
+            setSelectedNoteId(id);
+            setNotePreferredMode('read');
+            setVaultTab('notes');
+            setView('notes');
+          }}
+          onClose={() => setLibraryStudyOpen(false)}
+          onShowToast={showToast}
+        />
       )}
 
       <SidePeekDrawer
@@ -2436,6 +2833,7 @@ export const App: React.FC = () => {
         onSendMessage={sendAgentMessage}
         onApplyBlocks={(msgId, blocks) => handleApplyProposedBlocks(blocks, msgId)}
         onAddSuggestedTasks={handleAddSuggestedTasks}
+        onAddSuggestedCards={handleAddSuggestedCards}
         onOpenEmail={(id) => {
           handleSelectEmail(id);
           setView('inbox');

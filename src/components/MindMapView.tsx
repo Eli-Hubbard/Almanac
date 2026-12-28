@@ -1,24 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { ClassFile, Course, LocalVaultInfo, NoteItem, ThemePackId } from '../types';
+import { CalendarEvent, ClassFile, Course, EventCategory, LocalVaultInfo, NoteItem, StudyTabId, ThemePackId } from '../types';
 import {
   buildMindMapGraph,
   expandAncestorFolders,
   GraphEdge,
   GraphNode,
 } from '../lib/vaultTree';
-import { formatBytes } from '../lib/date';
+import { formatBytes, formatDateShort, formatMin, formatRelativeDay, parseDateKey, todayKey, toDateKey } from '../lib/date';
 import { isSoundMuted, setSoundMuted } from '../lib/libraryAudio';
 import { LibraryItemRef, LibraryScene } from './LibraryScene';
 import {
   IconArrowLeft,
+  IconArrowRight,
+  IconBoard,
   IconBook,
+  IconCalendar,
+  IconChevronLeft,
+  IconChevronRight,
   IconEdit,
   IconFolder,
   IconGraph,
   IconHardDrive,
   IconNote,
+  IconPlus,
   IconRefresh,
   IconSearch,
   IconVolume,
@@ -31,6 +37,9 @@ interface MindMapViewProps {
   files: ClassFile[];
   courses: Course[];
   vaultFolders: string[];
+  events?: CalendarEvent[];
+  dueCardsCount?: number;
+  nextExamLabel?: string;
   vaultInfo: LocalVaultInfo;
   resolvedTheme: 'light' | 'dark';
   themePack: ThemePackId;
@@ -44,6 +53,10 @@ interface MindMapViewProps {
   onExitLibrary?: () => void;
   onCreateFolder?: (fullPath: string) => void;
   onOpenStudyDesk?: () => void;
+  onOpenStudySuite?: (tab?: StudyTabId) => void;
+  onOpenFullCalendar?: (dateKey?: string) => void;
+  onAddCalendarEvent?: (preset?: Partial<CalendarEvent>) => void;
+  onTrackExamInCram?: (ev: CalendarEvent) => void;
 }
 
 const ROMAN_NUMERALS = new Set(['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']);
@@ -166,11 +179,23 @@ function runForceLayout(nodes: GraphNode[], edges: GraphEdge[], seedSalt: number
   return positions;
 }
 
+const EVENT_CATEGORY_COLOR: Record<EventCategory, string> = {
+  exam: 'var(--accent)',
+  class: 'var(--ink)',
+  study: '#2f6b4f',
+  personal: 'var(--ink-faint)',
+  extracurricular: '#6b4c7a',
+  free: 'var(--rule)',
+};
+
 export const MindMapView: React.FC<MindMapViewProps> = ({
   notes,
   files,
   courses,
   vaultFolders,
+  events = [],
+  dueCardsCount = 0,
+  nextExamLabel,
   vaultInfo,
   resolvedTheme,
   themePack,
@@ -184,6 +209,10 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   onExitLibrary,
   onCreateFolder,
   onOpenStudyDesk,
+  onOpenStudySuite,
+  onOpenFullCalendar,
+  onAddCalendarEvent,
+  onTrackExamInCram,
 }) => {
   // Default to the signature 3D Almanac Library & Bookshelf!
   const [sceneMode, setSceneMode] = useState<'library' | 'graph'>('library');
@@ -206,9 +235,31 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [searchTargetLibId, setSearchTargetLibId] = useState<string | null>(null);
   const [reservePrompt, setReservePrompt] = useState<string | null>(null);
   const [reserveFolderName, setReserveFolderName] = useState('');
+  const [wallCalendarOpen, setWallCalendarOpen] = useState(false);
+  const [calMonthOffset, setCalMonthOffset] = useState(0);
+  const [calSelectedDate, setCalSelectedDate] = useState<string>(() => todayKey());
   const [hoveredProp, setHoveredProp] = useState<string | null>(null);
   const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
+  const [perfMode, setPerfMode] = useState<'eco' | 'smooth'>(() => {
+    try {
+      return localStorage.getItem('almanac-lib-perf') === 'smooth' ? 'smooth' : 'eco';
+    } catch {
+      return 'eco';
+    }
+  });
   const reserveInputRef = useRef<HTMLInputElement>(null);
+
+  const togglePerfMode = () => {
+    setPerfMode((prev) => {
+      const next = prev === 'eco' ? 'smooth' : 'eco';
+      try {
+        localStorage.setItem('almanac-lib-perf', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const toggleSound = () => {
     setSoundMutedState((prev) => {
@@ -221,8 +272,24 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const handleSelectDesk = useCallback(() => {
     setSelectedLibItem(null);
     setReservePrompt(null);
+    setWallCalendarOpen(false);
     onOpenStudyDesk?.();
   }, [onOpenStudyDesk]);
+
+  const handleSelectCalendar = useCallback(() => {
+    setSelectedLibItem(null);
+    setReservePrompt(null);
+    setCalMonthOffset(0);
+    setCalSelectedDate(todayKey());
+    setWallCalendarOpen(true);
+  }, []);
+
+  const handleOpenStudySuite = useCallback((tab?: StudyTabId) => {
+    setSelectedLibItem(null);
+    setReservePrompt(null);
+    setWallCalendarOpen(false);
+    onOpenStudySuite?.(tab);
+  }, [onOpenStudySuite]);
 
   useEffect(() => {
     if (reservePrompt !== null) {
@@ -265,6 +332,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
       if (e.key === 'Escape') {
         if (studyOverlayOpen) return;
+        if (wallCalendarOpen) {
+          setWallCalendarOpen(false);
+          if (isTyping && target instanceof HTMLElement) target.blur();
+          return;
+        }
         if (reservePrompt !== null || selectedLibItem || focusedBay) {
           setReservePrompt(null);
           setReserveFolderName('');
@@ -276,7 +348,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         return;
       }
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey || studyOverlayOpen) return;
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey || studyOverlayOpen || wallCalendarOpen) return;
       if (e.key.toLowerCase() === 'r' && sceneMode === 'library') {
         setReservePrompt(null);
         setReserveFolderName('');
@@ -287,7 +359,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sceneMode, selectedLibItem, focusedBay, reservePrompt, studyOverlayOpen]);
+  }, [sceneMode, selectedLibItem, focusedBay, reservePrompt, studyOverlayOpen, wallCalendarOpen]);
 
   // Graph selection state
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
@@ -635,6 +707,52 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     .replace(/^\/+|\/+$/g, '')
     .replace(/\/{2,}/g, '/');
 
+  // Precompute current/selected month mini-grid & upcoming list for Wall Calendar quick-view
+  const todayStr = todayKey();
+  const calEventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    for (const ev of events) {
+      if (!ev?.date) continue;
+      const arr = map.get(ev.date);
+      if (arr) arr.push(ev);
+      else map.set(ev.date, [ev]);
+    }
+    map.forEach((arr) => arr.sort((a, b) => a.startMin - b.startMin));
+    return map;
+  }, [events]);
+
+  const calDisplayDate = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + calMonthOffset, 1, 12, 0, 0);
+  }, [calMonthOffset]);
+
+  const calCells = useMemo(() => {
+    const y = calDisplayDate.getFullYear();
+    const m = calDisplayDate.getMonth();
+    const firstDow = new Date(y, m, 1).getDay();
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const cells: Array<{ key: string; day: number } | null> = [];
+    for (let i = 0; i < firstDow; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      cells.push({ key: toDateKey(new Date(y, m, d, 12, 0, 0)), day: d });
+    }
+    return cells;
+  }, [calDisplayDate]);
+
+  const selectedDayEvents = useMemo(
+    () => calEventsByDate.get(calSelectedDate) ?? [],
+    [calEventsByDate, calSelectedDate]
+  );
+
+  const upcomingWallEvents = useMemo(
+    () =>
+      events
+        .filter((ev) => ev?.date && ev.date >= todayStr)
+        .sort((a, b) => (a.date === b.date ? a.startMin - b.startMin : a.date.localeCompare(b.date)))
+        .slice(0, 6),
+    [events, todayStr]
+  );
+
   return (
     <div className="library-immersive view-enter">
       {/* Full-Bleed 3D Stage */}
@@ -645,6 +763,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             files={files}
             courses={courses}
             vaultFolders={vaultFolders}
+            events={events}
+            dueCardsCount={dueCardsCount}
+            nextExamLabel={nextExamLabel}
             resolvedTheme={resolvedTheme}
             themePack={themePack}
             folderFilter={folderFilter}
@@ -655,17 +776,23 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onSelectItem={(it) => {
               setSelectedLibItem(it);
               setSearchTargetLibId(null);
-              if (it) setReservePrompt(null);
+              if (it) {
+                setReservePrompt(null);
+                setWallCalendarOpen(false);
+              }
             }}
             onFocusBayChange={setFocusedBay}
             onSelectReserveBay={handleSelectReserveBay}
+            onSelectCalendar={handleSelectCalendar}
+            onOpenStudySuite={handleOpenStudySuite}
             onSelectDesk={handleSelectDesk}
             onSelectComputer={onExitLibrary}
             onHoverPropChange={setHoveredProp}
             onItemsBuilt={handleLibraryItemsBuilt}
-            overlayOpen={studyOverlayOpen || reservePrompt !== null}
+            overlayOpen={studyOverlayOpen || reservePrompt !== null || wallCalendarOpen}
             standUpSignal={standUpSignal}
             resetSignal={resetSignal}
+            perfMode={perfMode}
           />
         ) : webglFailed ? (
           <div className="mindmap-canvas" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
@@ -793,6 +920,44 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           >
             Threads
           </button>
+          {sceneMode === 'library' && (
+            <button
+              type="button"
+              className="library-hud-btn"
+              onClick={() => handleOpenStudySuite('cards')}
+              title={dueCardsCount > 0 ? `Open Card Catalog (${dueCardsCount} due)` : 'Open Almanac Card Catalog Study Suite'}
+            >
+              <IconBoard size={11} />
+              Catalog
+              {dueCardsCount > 0 && (
+                <span
+                  className="font-mono"
+                  style={{
+                    fontSize: 9.5,
+                    lineHeight: 1,
+                    padding: '2px 5px',
+                    borderRadius: 999,
+                    background: 'var(--accent)',
+                    color: '#fffaf2',
+                    marginLeft: 2,
+                  }}
+                >
+                  {dueCardsCount}
+                </span>
+              )}
+            </button>
+          )}
+          {sceneMode === 'library' && (
+            <button
+              type="button"
+              className={`library-hud-chip ${perfMode === 'eco' ? 'active' : ''}`}
+              onClick={togglePerfMode}
+              aria-pressed={perfMode === 'eco'}
+              title="Eco uses 0 FPS idle & 30 FPS moving for cool, quiet battery life"
+            >
+              {perfMode === 'eco' ? 'Eco' : 'Smooth'}
+            </button>
+          )}
           {sceneMode === 'library' && (
             <button
               type="button"
@@ -1107,8 +1272,322 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         </aside>
       )}
 
+      {/* Wall Calendar Quick-View Overlay (paused 3D loop at 0 FPS behind backdrop) */}
+      {sceneMode === 'library' && wallCalendarOpen && (
+        <div
+          className="study-zoom-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wall-cal-quick-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setWallCalendarOpen(false);
+          }}
+        >
+          <div className="study-zoom-card">
+            <div className="study-zoom-head">
+              <div>
+                <div className="eyebrow" style={{ fontSize: 10, color: 'var(--accent-ink)' }}>
+                  Wall Calendar · Reading Room
+                </div>
+                <h2
+                  id="wall-cal-quick-title"
+                  className="font-display"
+                  style={{ fontSize: 24, lineHeight: 1.15, marginTop: 2 }}
+                >
+                  {calDisplayDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                </h2>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-soft"
+                  aria-label="Previous month"
+                  onClick={() => setCalMonthOffset((o) => o - 1)}
+                  style={{ padding: '4px 6px' }}
+                >
+                  <IconChevronLeft size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-soft"
+                  onClick={() => {
+                    setCalMonthOffset(0);
+                    setCalSelectedDate(todayStr);
+                  }}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-soft"
+                  aria-label="Next month"
+                  onClick={() => setCalMonthOffset((o) => o + 1)}
+                  style={{ padding: '4px 6px' }}
+                >
+                  <IconChevronRight size={13} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close Wall Calendar"
+                  onClick={() => setWallCalendarOpen(false)}
+                  style={{ marginLeft: 4, padding: 5, color: 'var(--ink-muted)' }}
+                >
+                  <IconX size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="study-zoom-grid" style={{ alignItems: 'start' }}>
+              {/* Left: Mini Month Grid */}
+              <div>
+                <div
+                  className="font-mono"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                    gap: 4,
+                    textAlign: 'center',
+                    fontSize: 10,
+                    color: 'var(--ink-faint)',
+                    marginBottom: 8,
+                  }}
+                >
+                  {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
+                    <span key={idx}>{d}</span>
+                  ))}
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                    gap: 4,
+                  }}
+                >
+                  {calCells.map((cell, idx) => {
+                    if (!cell) return <div key={`empty-${idx}`} />;
+                    const dayEvs = calEventsByDate.get(cell.key) ?? [];
+                    const isToday = cell.key === todayStr;
+                    const isSelected = cell.key === calSelectedDate;
+                    return (
+                      <button
+                        key={cell.key}
+                        type="button"
+                        onClick={() => setCalSelectedDate(cell.key)}
+                        style={{
+                          position: 'relative',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 3,
+                          height: 44,
+                          borderRadius: 10,
+                          border: isSelected
+                            ? '1.5px solid var(--accent)'
+                            : '1px solid var(--rule-soft)',
+                          background: isToday
+                            ? 'var(--accent)'
+                            : isSelected
+                              ? 'var(--accent-wash)'
+                              : 'transparent',
+                          color: isToday ? '#fffaf2' : 'var(--ink)',
+                          cursor: 'pointer',
+                          transition: 'background-color 140ms ease, border-color 140ms ease',
+                        }}
+                      >
+                        <span style={{ fontSize: 13, fontWeight: isToday || isSelected ? 700 : 500 }}>
+                          {cell.day}
+                        </span>
+                        <span style={{ display: 'flex', gap: 2.5, height: 5, alignItems: 'center' }}>
+                          {dayEvs.slice(0, 3).map((ev) => (
+                            <span
+                              key={ev.id}
+                              style={{
+                                width: 4.5,
+                                height: 4.5,
+                                borderRadius: '50%',
+                                background: isToday ? '#fffaf2' : EVENT_CATEGORY_COLOR[ev.category],
+                              }}
+                            />
+                          ))}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Right: Selected Day + Upcoming Events & Exams */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div>
+                  <div className="eyebrow" style={{ fontSize: 9.5, marginBottom: 6 }}>
+                    {calSelectedDate === todayStr
+                      ? `Today · ${formatDateShort(calSelectedDate)}`
+                      : formatDateShort(calSelectedDate)}
+                  </div>
+                  {selectedDayEvents.length === 0 ? (
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        color: 'var(--ink-faint)',
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        border: '1px dashed var(--rule)',
+                      }}
+                    >
+                      No events scheduled on this day.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {selectedDayEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '8px 11px',
+                            borderRadius: 10,
+                            background: 'var(--paper-tint)',
+                            borderLeft: `3px solid ${EVENT_CATEGORY_COLOR[ev.category]}`,
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {ev.title}
+                            </div>
+                            <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                              {formatMin(ev.startMin, true)} – {formatMin(ev.endMin, true)}
+                              {ev.location ? ` · ${ev.location}` : ''}
+                            </div>
+                          </div>
+                          {ev.category === 'exam' && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              style={{ flexShrink: 0 }}
+                              onClick={() => {
+                                setWallCalendarOpen(false);
+                                onTrackExamInCram?.(ev);
+                              }}
+                            >
+                              Cram this exam
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--rule-soft)', paddingTop: 12 }}>
+                  <div className="eyebrow" style={{ fontSize: 9.5, marginBottom: 6 }}>
+                    Up next
+                  </div>
+                  {upcomingWallEvents.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-faint)' }}>
+                      Clear horizon — add a class, study block, or exam below.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 165, overflowY: 'auto' }}>
+                      {upcomingWallEvents.map((ev) => (
+                        <div
+                          key={ev.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '5px 8px',
+                            borderRadius: 8,
+                            border: '1px solid var(--rule-soft)',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = parseDateKey(ev.date);
+                              const now = new Date();
+                              setCalMonthOffset((d.getFullYear() - now.getFullYear()) * 12 + (d.getMonth() - now.getMonth()));
+                              setCalSelectedDate(ev.date);
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              minWidth: 0,
+                              textAlign: 'left',
+                              flex: 1,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: '50%',
+                                flexShrink: 0,
+                                background: EVENT_CATEGORY_COLOR[ev.category],
+                              }}
+                            />
+                            <span style={{ fontSize: 12.5, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {ev.title}
+                            </span>
+                            <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)', flexShrink: 0, marginLeft: 'auto' }}>
+                              {formatRelativeDay(ev.date)} · {formatMin(ev.startMin, true)}
+                            </span>
+                          </button>
+                          {ev.category === 'exam' && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-soft"
+                              style={{ flexShrink: 0, fontSize: 10.5, padding: '2px 7px' }}
+                              onClick={() => {
+                                setWallCalendarOpen(false);
+                                onTrackExamInCram?.(ev);
+                              }}
+                            >
+                              Cram this exam
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    onClick={() => {
+                      setWallCalendarOpen(false);
+                      onAddCalendarEvent?.({ date: calSelectedDate });
+                    }}
+                  >
+                    <IconPlus size={12} /> Add event
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-soft"
+                    onClick={() => {
+                      setWallCalendarOpen(false);
+                      onOpenFullCalendar?.(calSelectedDate);
+                    }}
+                  >
+                    <IconCalendar size={12} /> Open full Calendar
+                    <IconArrowRight size={11} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Subtle hover pill for interactive furniture */}
-      {sceneMode === 'library' && hoveredProp && !studyOverlayOpen && reservePrompt === null && (
+      {sceneMode === 'library' && hoveredProp && !studyOverlayOpen && reservePrompt === null && !wallCalendarOpen && (
         <div className="library-hud-hover font-mono" aria-live="polite">
           {hoveredProp}
         </div>

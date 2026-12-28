@@ -49,6 +49,7 @@ const NAV_ITEMS: Array<{ id: ViewId; idx: string; label: string; keyHint: string
   { id: 'tasks', idx: '04', label: 'Tasks', keyHint: '4' },
   { id: 'notes', idx: '05', label: 'Vault', keyHint: '5' },
   { id: 'mindmap', idx: '06', label: 'Library', keyHint: '6' },
+  { id: 'study', idx: '07', label: 'Catalog', keyHint: '7' },
 ];
 
 export const Shell: React.FC<ShellProps> = ({
@@ -463,6 +464,22 @@ export const Shell: React.FC<ShellProps> = ({
                 <span style={{ flex: 1, fontWeight: 500 }}>3D Library</span>
                 <span className="font-mono" style={{ fontSize: 11, color: 'var(--accent-ink)' }}>
                   3D
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="ledger-row"
+                style={{ width: '100%', alignItems: 'center' }}
+                onClick={() => {
+                  onChangeView('study');
+                  setMoreOpen(false);
+                }}
+              >
+                <IconNote size={16} />
+                <span style={{ flex: 1, fontWeight: 500 }}>Card Catalog · Study Suite</span>
+                <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  FSRS
                 </span>
               </button>
 

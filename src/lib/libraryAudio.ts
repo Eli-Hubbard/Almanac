@@ -254,3 +254,110 @@ export function playTimerComplete(): void {
     osc.stop(start + 1.5);
   });
 }
+
+export function playDrawerOpen(): void {
+  const ctx = getContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  // Soft oak drawer slide + brass latch tick
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(320, now);
+  filter.frequency.exponentialRampToValueAtTime(640, now + 0.22);
+  filter.Q.value = 2.6;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.06, now + 0.03);
+  gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.25);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start(now, 0.04, 0.27);
+
+  const latch = ctx.createOscillator();
+  const lGain = ctx.createGain();
+  latch.type = 'triangle';
+  latch.frequency.setValueAtTime(840, now);
+  latch.frequency.exponentialRampToValueAtTime(420, now + 0.04);
+  lGain.gain.setValueAtTime(0.035, now);
+  lGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.045);
+  latch.connect(lGain).connect(ctx.destination);
+  latch.start(now);
+  latch.stop(now + 0.05);
+}
+
+export function playDrawerClose(): void {
+  const ctx = getContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(520, now);
+  filter.frequency.exponentialRampToValueAtTime(210, now + 0.16);
+  filter.Q.value = 2.8;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.048, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start(now, 0.08, 0.19);
+}
+
+export function playCardFlip(): void {
+  const ctx = getContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'highpass';
+  filter.frequency.setValueAtTime(1900, now);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.032, now + 0.014);
+  gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start(now, Math.random() * 0.2, 0.09);
+}
+
+export function playPageFlip(): void {
+  const ctx = getContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(2200, now);
+  filter.frequency.exponentialRampToValueAtTime(1100, now + 0.15);
+  filter.Q.value = 1.2;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.038, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.17);
+  src.connect(filter).connect(gain).connect(ctx.destination);
+  src.start(now, Math.random() * 0.15, 0.18);
+}
+
+export function playStampMark(): void {
+  const ctx = getContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(360, now);
+  osc.frequency.exponentialRampToValueAtTime(140, now + 0.07);
+  gain.gain.setValueAtTime(0.045, now);
+  gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.08);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.085);
+}
