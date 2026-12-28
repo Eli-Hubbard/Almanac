@@ -138,6 +138,9 @@ export interface CalendarEvent {
   feedId?: string;
   sourceUid?: string;
   googleEventId?: string;
+  googleCalendarId?: string;
+  googleCalendarName?: string;
+  googleReadOnly?: boolean;
 }
 
 export type CalendarFeedKind = 'canvas' | 'google' | 'apple' | 'outlook' | 'other';

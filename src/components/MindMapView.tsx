@@ -240,26 +240,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const [calSelectedDate, setCalSelectedDate] = useState<string>(() => todayKey());
   const [hoveredProp, setHoveredProp] = useState<string | null>(null);
   const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
-  const [perfMode, setPerfMode] = useState<'eco' | 'smooth'>(() => {
-    try {
-      return localStorage.getItem('almanac-lib-perf') === 'smooth' ? 'smooth' : 'eco';
-    } catch {
-      return 'eco';
-    }
-  });
   const reserveInputRef = useRef<HTMLInputElement>(null);
-
-  const togglePerfMode = () => {
-    setPerfMode((prev) => {
-      const next = prev === 'eco' ? 'smooth' : 'eco';
-      try {
-        localStorage.setItem('almanac-lib-perf', next);
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
 
   const toggleSound = () => {
     setSoundMutedState((prev) => {
@@ -792,7 +773,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             overlayOpen={studyOverlayOpen || reservePrompt !== null || wallCalendarOpen}
             standUpSignal={standUpSignal}
             resetSignal={resetSignal}
-            perfMode={perfMode}
           />
         ) : webglFailed ? (
           <div className="mindmap-canvas" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
@@ -945,17 +925,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   {dueCardsCount}
                 </span>
               )}
-            </button>
-          )}
-          {sceneMode === 'library' && (
-            <button
-              type="button"
-              className={`library-hud-chip ${perfMode === 'eco' ? 'active' : ''}`}
-              onClick={togglePerfMode}
-              aria-pressed={perfMode === 'eco'}
-              title="Eco uses 0 FPS idle & 30 FPS moving for cool, quiet battery life"
-            >
-              {perfMode === 'eco' ? 'Eco' : 'Smooth'}
             </button>
           )}
           {sceneMode === 'library' && (

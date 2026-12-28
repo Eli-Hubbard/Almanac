@@ -19,6 +19,9 @@ export interface RawGmailItem {
 
 export interface RawGoogleEventItem {
   googleEventId: string;
+  googleCalendarId?: string;
+  calendarName?: string;
+  readOnly?: boolean;
   title: string;
   date: string;
   startMin: number;
@@ -94,11 +97,27 @@ export async function modifyGmailMessage(
   }
 }
 
-export async function syncGoogleCalendar(): Promise<{ events: RawGoogleEventItem[]; email: string }> {
+export async function syncGoogleCalendar(): Promise<{
+  events: RawGoogleEventItem[];
+  email: string;
+  calendarsSynced?: number;
+  sharedCalendarsUnavailable?: boolean;
+}> {
   const r = await fetch('/api/google/calendar', { credentials: 'include' });
-  const data = (await r.json().catch(() => ({}))) as { events?: RawGoogleEventItem[]; email?: string; error?: string };
+  const data = (await r.json().catch(() => ({}))) as {
+    events?: RawGoogleEventItem[];
+    email?: string;
+    calendarsSynced?: number;
+    sharedCalendarsUnavailable?: boolean;
+    error?: string;
+  };
   if (!r.ok) throw new Error(data.error || `Google Calendar sync failed (HTTP ${r.status}).`);
-  return { events: data.events ?? [], email: data.email ?? '' };
+  return {
+    events: data.events ?? [],
+    email: data.email ?? '',
+    calendarsSynced: data.calendarsSynced,
+    sharedCalendarsUnavailable: data.sharedCalendarsUnavailable,
+  };
 }
 
 export async function upsertGoogleEvent(
@@ -111,7 +130,8 @@ export async function upsertGoogleEvent(
     location?: string;
     notes?: string;
   },
-  googleEventId?: string
+  googleEventId?: string,
+  googleCalendarId?: string
 ): Promise<string | undefined> {
   const r = await fetch('/api/google/calendar', {
     method: 'POST',
@@ -120,6 +140,7 @@ export async function upsertGoogleEvent(
     body: JSON.stringify({
       action,
       googleEventId,
+      googleCalendarId,
       timeZone: browserTimeZone(),
       event,
     }),
@@ -129,12 +150,15 @@ export async function upsertGoogleEvent(
   return data.googleEventId;
 }
 
-export async function deleteGoogleEvent(googleEventId: string): Promise<void> {
+export async function deleteGoogleEvent(
+  googleEventId: string,
+  googleCalendarId?: string
+): Promise<void> {
   const r = await fetch('/api/google/calendar', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'delete', googleEventId }),
+    body: JSON.stringify({ action: 'delete', googleEventId, googleCalendarId }),
   });
   if (!r.ok) {
     const data = (await r.json().catch(() => ({}))) as { error?: string };

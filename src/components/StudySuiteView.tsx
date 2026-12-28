@@ -45,7 +45,7 @@ const CATALOG_TABS: Array<{ id: StudyTabId; label: string; drawerNo: string; des
   { id: 'cram', label: 'Cram Folio', drawerNo: 'II', desc: 'Exam countdown, practice sprints & 1-page printable cheat sheet' },
   { id: 'blurt', label: 'Recall Sheet', drawerNo: 'III', desc: 'Hide a note, type what you remember & check gaps in red ink' },
   { id: 'plates', label: 'Trace Plates', drawerNo: 'IV', desc: 'Diagram hide-and-quiz: cover labels on any image & test yourself' },
-  { id: 'ledger', label: 'Desk Ledger', drawerNo: 'V', desc: 'Grade calculator, study heatmap & daily wrap-up log' },
+  { id: 'ledger', label: 'Desk Ledger', drawerNo: 'V', desc: 'Study heatmap, course hours & daily wrap-up log' },
 ];
 
 export const StudySuiteView: React.FC<StudySuiteViewProps> = ({
