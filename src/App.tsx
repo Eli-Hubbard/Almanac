@@ -48,6 +48,7 @@ import {
   getBaseName,
   getFileVaultPath,
   getNoteVaultPath,
+  getParentFolder,
   joinPath,
   normalizeFolderPath,
   stripMdExt,
@@ -208,6 +209,14 @@ export const App: React.FC = () => {
   const focusSessionRef = useRef<FocusSession | null>(null);
   const coursesRef = useRef(state.courses);
   const mutedSendersRef = useRef<string[]>(state.mutedSenders ?? []);
+  const googleConnectedRef = useRef(googleStatus.connected);
+  googleConnectedRef.current = googleStatus.connected;
+  const calendarFeedsRef = useRef(state.calendarFeeds ?? []);
+  calendarFeedsRef.current = state.calendarFeeds ?? [];
+  const lastGoogleAutoSyncRef = useRef<number>(Date.now());
+  const syncGmailFnRef = useRef<(silent?: boolean) => Promise<void>>(async () => {});
+  const syncGcalFnRef = useRef<(silent?: boolean) => Promise<void>>(async () => {});
+  const syncFeedFnRef = useRef<(feed: CalendarFeed, silent?: boolean) => Promise<void>>(async () => {});
   const quotaWarnedRef = useRef(false);
   const latestStateRef = useRef(state);
   const pendingSaveRef = useRef<number | null>(null);
@@ -888,6 +897,7 @@ export const App: React.FC = () => {
     } catch (err) {
       if (!silent) showToast(err instanceof Error ? err.message : 'Could not sync Gmail.');
     } finally {
+      lastGoogleAutoSyncRef.current = Date.now();
       setGmailSyncing(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -970,6 +980,7 @@ export const App: React.FC = () => {
     } catch (err) {
       if (!silent) showToast(err instanceof Error ? err.message : 'Could not sync Google Calendar.');
     } finally {
+      lastGoogleAutoSyncRef.current = Date.now();
       setGcalSyncing(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1802,6 +1813,11 @@ export const App: React.FC = () => {
     showToast('Removed calendar feed and its synced events.');
   };
 
+  // Keep hourly auto-sync refs pointed at latest closures without resetting the timer
+  syncGmailFnRef.current = handleSyncGmail;
+  syncGcalFnRef.current = handleSyncGoogleCalendar;
+  syncFeedFnRef.current = syncFeed;
+
   // Auto-sync enabled feeds on launch if stale (> 15 min)
   useEffect(() => {
     const stale = (state.calendarFeeds ?? []).filter((f) => {
@@ -1816,6 +1832,41 @@ export const App: React.FC = () => {
     }
     // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Silent hourly auto-sync for Gmail, Google Calendar, and enabled .ics feeds while tab is open
+  useEffect(() => {
+    const HOURLY_SYNC_MS = 60 * 60 * 1000;
+    const STALE_ICS_MS = 55 * 60 * 1000;
+
+    const runSilentAutoSync = () => {
+      if (document.hidden) return;
+      lastGoogleAutoSyncRef.current = Date.now();
+      if (googleConnectedRef.current) {
+        void syncGmailFnRef.current(true);
+        void syncGcalFnRef.current(true);
+      }
+      const staleFeeds = calendarFeedsRef.current.filter((f) => {
+        if (!f.enabled) return false;
+        if (!f.lastSyncedAt) return true;
+        return Date.now() - new Date(f.lastSyncedAt).getTime() > STALE_ICS_MS;
+      });
+      staleFeeds.forEach((f) => {
+        void syncFeedFnRef.current(f, true);
+      });
+    };
+
+    const timer = window.setInterval(runSilentAutoSync, HOURLY_SYNC_MS);
+    const onVisibility = () => {
+      if (!document.hidden && Date.now() - lastGoogleAutoSyncRef.current >= HOURLY_SYNC_MS) {
+        runSilentAutoSync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const clearAllWriteTimers = () => {
@@ -1960,6 +2011,100 @@ export const App: React.FC = () => {
       }
     }
     showToast(`Created folder "/${clean}".`);
+  };
+
+  const handleMoveFolder = async (rawSrc: string, rawTargetParent: string) => {
+    const src = normalizeFolderPath(rawSrc);
+    const targetParent = normalizeFolderPath(rawTargetParent);
+    if (!src) return;
+    if (targetParent === src || targetParent.startsWith(`${src}/`)) return;
+    if (getParentFolder(src) === targetParent) return;
+
+    const folderName = getBaseName(src);
+    const newPath = joinPath(targetParent, folderName);
+    const existingFolders = expandAncestorFolders([
+      ...(state.vaultFolders ?? []),
+      ...state.notes.map((n) => n.folderPath ?? ''),
+      ...state.files.map((f) => f.folderPath ?? ''),
+    ]);
+    if (existingFolders.some((f) => f.toLowerCase() === newPath.toLowerCase())) {
+      showToast(`Folder "/${newPath}" already exists.`);
+      return;
+    }
+
+    const isUnder = (fp?: string) => {
+      const norm = normalizeFolderPath(fp);
+      return norm === src || norm.startsWith(`${src}/`);
+    };
+    const remapFolder = (fp?: string) => {
+      const norm = normalizeFolderPath(fp);
+      if (norm === src) return newPath;
+      if (norm.startsWith(`${src}/`)) return `${newPath}${norm.slice(src.length)}`;
+      return norm;
+    };
+
+    const affectedSubfolders = existingFolders.filter(isUnder).map(remapFolder);
+    const affectedNotes = state.notes.filter((n) => isUnder(n.folderPath));
+    const affectedFiles = state.files.filter((f) => isUnder(f.folderPath));
+
+    for (const rn of affectedNotes) {
+      const pending = writeTimersRef.current.get(rn.id);
+      if (pending) {
+        window.clearTimeout(pending);
+        writeTimersRef.current.delete(rn.id);
+      }
+    }
+
+    if (vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
+      const root = vaultHandleRef.current;
+      try {
+        await createVaultFolder(root, newPath);
+        for (const sf of affectedSubfolders) {
+          if (sf !== newPath) await createVaultFolder(root, sf);
+        }
+        for (const n of affectedNotes) {
+          const nextFolder = remapFolder(n.folderPath);
+          const nextVaultPath = joinPath(nextFolder, getBaseName(getNoteVaultPath(n)));
+          await writeVaultTextFile(root, nextVaultPath, n.content);
+        }
+        const newHandles = new Map<string, FileSystemFileHandle>();
+        for (const f of affectedFiles) {
+          const nextFolder = remapFolder(f.folderPath);
+          const nextVaultPath = joinPath(nextFolder, f.name);
+          const blob = await handleReadFileBlob(f);
+          if (blob) {
+            const fh = await writeVaultBinaryFile(root, nextVaultPath, blob);
+            newHandles.set(f.id, fh);
+          }
+        }
+        newHandles.forEach((fh, id) => fileHandlesRef.current.set(id, fh));
+        await deleteVaultEntry(root, src, true);
+      } catch {
+        showToast('Could not move folder on disk.');
+        return;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    setState((s) => ({
+      ...s,
+      vaultFolders: expandAncestorFolders([
+        ...(s.vaultFolders ?? []).filter((f) => !isUnder(f)),
+        ...affectedSubfolders,
+      ]),
+      notes: s.notes.map((n) => {
+        if (!isUnder(n.folderPath)) return n;
+        const nextFolder = remapFolder(n.folderPath);
+        const nextVaultPath = joinPath(nextFolder, getBaseName(getNoteVaultPath(n)));
+        return { ...n, folderPath: nextFolder, vaultPath: nextVaultPath, updatedAt: nowIso };
+      }),
+      files: s.files.map((f) => {
+        if (!isUnder(f.folderPath)) return f;
+        const nextFolder = remapFolder(f.folderPath);
+        return { ...f, folderPath: nextFolder, vaultPath: joinPath(nextFolder, f.name) };
+      }),
+    }));
+    showToast(`Moved folder "${folderName}" to ${targetParent ? `/${targetParent}` : '/ (root)'}.`);
   };
 
   const handleDeleteFolder = async (rawPath: string) => {
@@ -2695,6 +2840,7 @@ export const App: React.FC = () => {
           }
           onDeleteFile={(id) => void handleDeleteFile(id)}
           onCreateFolder={(fp) => void handleCreateFolder(fp)}
+          onMoveFolder={(src, target) => void handleMoveFolder(src, target)}
           onDeleteFolder={(fp) => void handleDeleteFolder(fp)}
           onConnectVault={() => void handleConnectVault()}
           onReconnectVault={() => void handleReconnectVault()}

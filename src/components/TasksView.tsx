@@ -90,7 +90,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const today = todayKey();
   const courseById = (id?: string) => courses.find((c) => c.id === id);
 
-  const filtered = tasks.filter((t) => courseFilter === 'all' || t.courseId === courseFilter);
+  const filtered = tasks.filter((t) =>
+    courseFilter === 'all'
+      ? true
+      : courseFilter === 'personal'
+        ? !t.courseId
+        : t.courseId === courseFilter
+  );
   const doneCount = filtered.filter((t) => t.status === 'done').length;
   const remainingMin = filtered
     .filter((t) => t.status !== 'done')
@@ -249,6 +255,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
             onClick={() => setCourseFilter('all')}
           >
             All courses
+          </button>
+          <button
+            type="button"
+            className={`chip-btn ${courseFilter === 'personal' ? 'active' : ''}`}
+            onClick={() => setCourseFilter('personal')}
+          >
+            Personal
           </button>
           {courses.map((c) => (
             <button
@@ -410,7 +423,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                               </span>
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
-                              {course && <span className="tag">{course.code}</span>}
+                              {course ? (
+                                <span className="tag">{course.code}</span>
+                              ) : (
+                                <span className="tag" style={{ color: 'var(--ink-faint)' }}>Personal</span>
+                              )}
                               {task.priority === 'high' && !visualDone && (
                                 <span className="tag tag-accent">High</span>
                               )}
@@ -522,7 +539,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                     value={task.courseId ?? ''}
                                     onChange={(e) => onUpdateTask({ ...task, courseId: e.target.value || undefined })}
                                   >
-                                    <option value="">General</option>
+                                    <option value="">Personal</option>
                                     {courses.map((c) => (
                                       <option key={c.id} value={c.id}>
                                         {c.code}

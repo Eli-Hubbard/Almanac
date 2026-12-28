@@ -585,12 +585,11 @@ export const DeskView: React.FC<DeskViewProps> = ({
               role="status"
               aria-live="polite"
               style={{
-                marginBottom: 28,
-                padding: '13px 18px',
-                borderRadius: 'var(--radius-lg)',
-                borderTop: '2px solid color-mix(in srgb, var(--accent) 55%, transparent)',
-                background: 'var(--paper-card)',
-                boxShadow: 'var(--shadow-soft)',
+                marginBottom: 24,
+                padding: '12px 0',
+                borderTop: '1px solid var(--rule-soft)',
+                borderBottom: '1px solid var(--rule-soft)',
+                background: 'transparent',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 9,
@@ -620,12 +619,11 @@ export const DeskView: React.FC<DeskViewProps> = ({
             !ledgerClosedToday && onLogDailyLedger && (
               <div
                 style={{
-                  marginBottom: 28,
-                  padding: '16px 18px',
-                  borderRadius: 'var(--radius-lg)',
-                  borderTop: '2px solid color-mix(in srgb, var(--accent) 55%, transparent)',
-                  background: 'var(--paper-card)',
-                  boxShadow: 'var(--shadow-soft)',
+                  marginBottom: 24,
+                  padding: '14px 0',
+                  borderTop: '1px solid var(--rule-soft)',
+                  borderBottom: '1px solid var(--rule-soft)',
+                  background: 'transparent',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,

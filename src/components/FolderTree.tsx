@@ -1,6 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LocalVaultInfo } from '../types';
-import { buildFolderTree, FolderTreeNode, joinPath, sanitizeSegment } from '../lib/vaultTree';
+import { buildFolderTree, FolderTreeNode, getBaseName, getParentFolder, joinPath, sanitizeSegment } from '../lib/vaultTree';
 import {
   IconChevronRight,
   IconFolder,
@@ -12,6 +12,8 @@ import {
   IconUpload,
 } from './Icons';
 
+export const FOLDER_DRAG_MIME = 'application/x-almanac-folder';
+
 interface FolderTreeProps {
   label: string; // "Notes" or "Files"
   folders: string[];
@@ -19,6 +21,7 @@ interface FolderTreeProps {
   selectedFolder: string | null; // null = All, "" = Root only, "a/b" = folder & subfolders
   onSelectFolder: (folder: string | null) => void;
   onCreateFolder: (fullPath: string) => void;
+  onMoveFolder?: (srcFolder: string, targetParent: string) => void;
   onDeleteFolder?: (fullPath: string) => void;
   onDropItemOnFolder: (dragPayload: string, targetFolder: string) => void;
   dragMimeType: string; // e.g. 'application/x-almanac-note' or 'application/x-almanac-file'
@@ -39,6 +42,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   selectedFolder,
   onSelectFolder,
   onCreateFolder,
+  onMoveFolder,
   onDeleteFolder,
   onDropItemOnFolder,
   dragMimeType,
@@ -63,9 +67,22 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   const [newFolderName, setNewFolderName] = useState('');
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const isDiskConnected = vaultInfo.mode === 'disk' && !vaultInfo.needsPermission;
+  const [vaultExpanded, setVaultExpanded] = useState<boolean>(() => !isDiskConnected);
+  const prevDiskConnectedRef = useRef(isDiskConnected);
+  const draggingFolderRef = useRef<string | null>(null);
   const cancelledRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!prevDiskConnectedRef.current && isDiskConnected) {
+      setVaultExpanded(false);
+    } else if (prevDiskConnectedRef.current && !isDiskConnected) {
+      setVaultExpanded(true);
+    }
+    prevDiskConnectedRef.current = isDiskConnected;
+  }, [isDiskConnected]);
 
   const tree = useMemo(() => buildFolderTree(folders, itemFolders), [folders, itemFolders]);
   const rootOnlyCount = useMemo(() => itemFolders.filter((f) => !f || !f.trim()).length, [itemFolders]);
@@ -103,8 +120,22 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
     setCreatingParent(null);
   };
 
+  const isValidFolderDrop = (src: string | null, targetPath: string): boolean => {
+    if (!src) return false;
+    if (targetPath === src || targetPath.startsWith(`${src}/`)) return false;
+    if (getParentFolder(src) === targetPath) return false;
+    return true;
+  };
+
   const handleDragOver = (e: React.DragEvent, targetPath: string) => {
-    if (Array.from(e.dataTransfer.types).includes(dragMimeType)) {
+    const types = Array.from(e.dataTransfer.types);
+    if (types.includes(dragMimeType)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (dragOverPath !== targetPath) setDragOverPath(targetPath);
+      return;
+    }
+    if (onMoveFolder && types.includes(FOLDER_DRAG_MIME) && isValidFolderDrop(draggingFolderRef.current, targetPath)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       if (dragOverPath !== targetPath) setDragOverPath(targetPath);
@@ -112,8 +143,29 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   };
 
   const handleDrop = (e: React.DragEvent, targetPath: string) => {
-    const id = e.dataTransfer.getData(dragMimeType);
+    const srcFolder = e.dataTransfer.getData(FOLDER_DRAG_MIME);
+    draggingFolderRef.current = null;
     setDragOverPath(null);
+    if (srcFolder && onMoveFolder) {
+      e.preventDefault();
+      if (isValidFolderDrop(srcFolder, targetPath)) {
+        const nextFolder = joinPath(targetPath, getBaseName(srcFolder));
+        const hasCollision = [...folders, ...itemFolders]
+          .filter((f): f is string => Boolean(f))
+          .some((f) => f.toLowerCase() === nextFolder.toLowerCase() || f.toLowerCase().startsWith(`${nextFolder.toLowerCase()}/`));
+        if (targetPath) setExpanded((prev) => new Set(prev).add(targetPath));
+        onMoveFolder(srcFolder, targetPath);
+        if (!hasCollision) {
+          if (selectedFolder === srcFolder) {
+            onSelectFolder(nextFolder);
+          } else if (selectedFolder?.startsWith(`${srcFolder}/`)) {
+            onSelectFolder(`${nextFolder}${selectedFolder.slice(srcFolder.length)}`);
+          }
+        }
+      }
+      return;
+    }
+    const id = e.dataTransfer.getData(dragMimeType);
     if (id) {
       e.preventDefault();
       onDropItemOnFolder(id, targetPath);
@@ -130,6 +182,18 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
         <div
           className={`vault-tree-row ${isSelected ? 'active' : ''} ${isDropTarget ? 'drop-target' : ''}`}
           style={{ paddingLeft: 10 + node.depth * 14 }}
+          draggable={Boolean(onMoveFolder)}
+          onDragStart={(e) => {
+            if (!onMoveFolder) return;
+            e.stopPropagation();
+            draggingFolderRef.current = node.path;
+            e.dataTransfer.setData(FOLDER_DRAG_MIME, node.path);
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragEnd={() => {
+            draggingFolderRef.current = null;
+            setDragOverPath(null);
+          }}
           onDragOver={(e) => handleDragOver(e, node.path)}
           onDragLeave={() => setDragOverPath((p) => (p === node.path ? null : p))}
           onDrop={(e) => handleDrop(e, node.path)}
@@ -245,46 +309,46 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
 
   return (
     <div className="vault-panel">
-      {/* Local Vault Status Card */}
+      {/* Local Vault Status Bar (collapses cleanly once local access is granted) */}
       <div className="vault-status-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-          <span
-            className="vault-status-dot"
-            style={{
-              background:
-                vaultInfo.mode === 'disk' && !vaultInfo.needsPermission
-                  ? 'var(--tone-ok)'
-                  : vaultInfo.needsPermission
-                    ? 'var(--accent)'
-                    : 'var(--ink-faint)',
-            }}
-          />
-          <IconHardDrive size={13} />
-          <span
-            style={{
-              fontSize: 12,
-              fontWeight: 600,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-            title={vaultInfo.name}
-          >
-            {vaultInfo.connected ? vaultInfo.name : 'Browser Vault'}
+        <button
+          type="button"
+          className="vault-status-toggle"
+          aria-expanded={vaultExpanded}
+          onClick={() => setVaultExpanded((v) => !v)}
+          title={vaultExpanded ? 'Collapse vault controls' : 'Expand vault controls'}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+            <span
+              className="vault-status-dot"
+              style={{
+                background:
+                  vaultInfo.mode === 'disk' && !vaultInfo.needsPermission
+                    ? 'var(--tone-ok)'
+                    : vaultInfo.needsPermission
+                      ? 'var(--accent)'
+                      : 'var(--ink-faint)',
+              }}
+            />
+            <IconHardDrive size={12} />
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                color: 'var(--ink)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={vaultInfo.name}
+            >
+              {vaultInfo.connected ? vaultInfo.name : 'Browser Vault'}
+            </span>
           </span>
-        </div>
-
-        <div className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)', marginTop: 3 }}>
-          {vaultInfo.mode === 'disk'
-            ? vaultInfo.needsPermission
-              ? 'Permission needed to sync disk'
-              : 'Synced locally · Obsidian-compatible'
-            : vaultInfo.mode === 'imported'
-              ? 'Imported copy · stored in browser'
-              : vaultInfo.supported
-                ? 'Local-only in browser · link a folder'
-                : 'Nested folders saved in browser'}
-        </div>
+          <span className={`vault-status-chevron ${vaultExpanded ? 'open' : ''}`} aria-hidden="true">
+            <IconChevronRight size={12} />
+          </span>
+        </button>
 
         <input
           ref={importInputRef}
@@ -316,56 +380,72 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
           }}
         />
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, marginTop: 9 }}>
-          {vaultInfo.mode === 'disk' && vaultInfo.needsPermission ? (
-            <button type="button" className="btn btn-xs btn-primary" style={{ gridColumn: '1 / -1' }} onClick={onReconnectVault} disabled={vaultBusy}>
-              Grant access
-            </button>
-          ) : vaultInfo.mode === 'disk' ? (
-            <button type="button" className="btn btn-xs btn-soft" onClick={onSyncVault} disabled={vaultBusy}>
-              <IconRefresh size={11} /> {vaultBusy ? 'Sync…' : 'Sync'}
-            </button>
-          ) : vaultInfo.supported ? (
-            <button type="button" className="btn btn-xs btn-primary" onClick={onConnectVault} disabled={vaultBusy} title="Connect a local Obsidian vault folder for two-way sync">
-              <IconHardDrive size={11} /> Open
-            </button>
-          ) : null}
+        {vaultExpanded && (
+          <div style={{ marginTop: 6 }}>
+            <div className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)' }}>
+              {vaultInfo.mode === 'disk'
+                ? vaultInfo.needsPermission
+                  ? 'Permission needed to sync disk'
+                  : 'Synced locally · Obsidian-compatible'
+                : vaultInfo.mode === 'imported'
+                  ? 'Imported copy · stored in browser'
+                  : vaultInfo.supported
+                    ? 'Local-only in browser · link a folder'
+                    : 'Nested folders saved in browser'}
+            </div>
 
-          <button
-            type="button"
-            className="btn btn-xs btn-soft"
-            style={vaultInfo.mode !== 'disk' && !vaultInfo.supported ? { gridColumn: '1 / -1' } : undefined}
-            onClick={() => importInputRef.current?.click()}
-            disabled={vaultBusy}
-            title="Import a folder copy into Almanac"
-          >
-            <IconFolder size={11} /> Import
-          </button>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5, marginTop: 9 }}>
+              {vaultInfo.mode === 'disk' && vaultInfo.needsPermission ? (
+                <button type="button" className="btn btn-xs btn-primary" style={{ gridColumn: '1 / -1' }} onClick={onReconnectVault} disabled={vaultBusy}>
+                  Grant access
+                </button>
+              ) : vaultInfo.mode === 'disk' ? (
+                <button type="button" className="btn btn-xs btn-soft" onClick={onSyncVault} disabled={vaultBusy}>
+                  <IconRefresh size={11} /> {vaultBusy ? 'Sync…' : 'Sync'}
+                </button>
+              ) : vaultInfo.supported ? (
+                <button type="button" className="btn btn-xs btn-primary" onClick={onConnectVault} disabled={vaultBusy} title="Connect a local Obsidian vault folder for two-way sync">
+                  <IconHardDrive size={11} /> Open
+                </button>
+              ) : null}
 
-          {onUploadFiles && (
-            <button
-              type="button"
-              className="btn btn-xs btn-soft"
-              style={{ gridColumn: '1 / -1' }}
-              onClick={() => uploadInputRef.current?.click()}
-              disabled={vaultBusy}
-              title={`Upload files into ${selectedFolder ? `/${selectedFolder}` : '/ (root)'}`}
-            >
-              <IconUpload size={11} /> Upload files
-            </button>
-          )}
-        </div>
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                style={vaultInfo.mode !== 'disk' && !vaultInfo.supported ? { gridColumn: '1 / -1' } : undefined}
+                onClick={() => importInputRef.current?.click()}
+                disabled={vaultBusy}
+                title="Import a folder copy into Almanac"
+              >
+                <IconFolder size={11} /> Import
+              </button>
 
-        {vaultInfo.connected && (
-          <button
-            type="button"
-            className="btn btn-xs btn-ghost"
-            style={{ width: '100%', marginTop: 4, fontSize: 10.5, color: 'var(--ink-faint)', justifyContent: 'center' }}
-            onClick={onDisconnectVault}
-            title="Disconnect local folder"
-          >
-            Unlink “{vaultInfo.name}”
-          </button>
+              {onUploadFiles && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-soft"
+                  style={{ gridColumn: '1 / -1' }}
+                  onClick={() => uploadInputRef.current?.click()}
+                  disabled={vaultBusy}
+                  title={`Upload files into ${selectedFolder ? `/${selectedFolder}` : '/ (root)'}`}
+                >
+                  <IconUpload size={11} /> Upload files
+                </button>
+              )}
+            </div>
+
+            {vaultInfo.connected && (
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                style={{ width: '100%', marginTop: 4, fontSize: 10.5, color: 'var(--ink-faint)', justifyContent: 'center' }}
+                onClick={onDisconnectVault}
+                title="Disconnect local folder"
+              >
+                Unlink “{vaultInfo.name}”
+              </button>
+            )}
+          </div>
         )}
       </div>
 
