@@ -3,8 +3,28 @@ import { AlmanacState } from '../types';
 const STORAGE_KEY = 'almanac_state_v1';
 const DB_NAME = 'almanac_files_db';
 const STORE_NAME = 'blobs';
+const MAX_AGENT_MESSAGES = 60;
+const MAX_DISMISSED_ALERTS = 40;
+const MAX_STUDY_LOGS = 365;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+
+function compactStateForStorage(state: AlmanacState): AlmanacState {
+  const needsMsgCap = Array.isArray(state.agentMessages) && state.agentMessages.length > MAX_AGENT_MESSAGES;
+  const needsAlertCap = Array.isArray(state.dismissedAlerts) && state.dismissedAlerts.length > MAX_DISMISSED_ALERTS;
+  const needsLogCap = Boolean(state.study && Array.isArray(state.study.logs) && state.study.logs.length > MAX_STUDY_LOGS);
+  if (!needsMsgCap && !needsAlertCap && !needsLogCap) return state;
+
+  return {
+    ...state,
+    agentMessages: needsMsgCap ? state.agentMessages.slice(-MAX_AGENT_MESSAGES) : state.agentMessages,
+    dismissedAlerts: needsAlertCap ? state.dismissedAlerts.slice(-MAX_DISMISSED_ALERTS) : state.dismissedAlerts,
+    study:
+      needsLogCap && state.study
+        ? { ...state.study, logs: state.study.logs.slice(-MAX_STUDY_LOGS) }
+        : state.study,
+  };
+}
 
 export function loadState(): AlmanacState | null {
   try {
@@ -20,7 +40,8 @@ export function loadState(): AlmanacState | null {
 
 export function saveState(state: AlmanacState, onQuotaError?: () => void): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const compacted = compactStateForStorage(state);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(compacted));
     return true;
   } catch {
     onQuotaError?.();

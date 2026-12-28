@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AgentId,
   CalendarEvent,
@@ -94,8 +94,31 @@ export const DeskView: React.FC<DeskViewProps> = ({
 }) => {
   const [quickTask, setQuickTask] = useState('');
   const [ledgerDraft, setLedgerDraft] = useState('');
+  const [sealedReceipt, setSealedReceipt] = useState<{ minutes: number; cards: number } | null>(null);
+  const receiptTimerRef = useRef<number | null>(null);
   const today = todayKey();
   const nowMin = nowMinutes();
+
+  useEffect(() => {
+    return () => {
+      if (receiptTimerRef.current !== null) {
+        window.clearTimeout(receiptTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCloseDesk = () => {
+    setSealedReceipt({ minutes: ledgerMinutesToday, cards: ledgerCardsToday });
+    if (receiptTimerRef.current !== null) {
+      window.clearTimeout(receiptTimerRef.current);
+    }
+    receiptTimerRef.current = window.setTimeout(() => {
+      setSealedReceipt(null);
+      receiptTimerRef.current = null;
+    }, 2600);
+    onLogDailyLedger?.(ledgerDraft.trim());
+    setLedgerDraft('');
+  };
 
   const courseById = (id?: string) => courses.find((c) => c.id === id);
 
@@ -538,109 +561,143 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 14, fontSize: 10.5 }} className="font-mono">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
-                <span style={{ width: 10, height: 10, background: 'var(--paper-tint)', borderLeft: '3px solid var(--ink)', display: 'inline-block' }} />
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--paper-tint)', borderLeft: '3px solid var(--ink)', display: 'inline-block' }} />
                 Class
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
-                <span style={{ width: 10, height: 10, border: '1px dashed var(--ink)', display: 'inline-block' }} />
+                <span style={{ width: 10, height: 10, borderRadius: 2, backgroundColor: 'var(--paper-card)', backgroundImage: 'repeating-linear-gradient(-45deg, var(--hatch-ink), var(--hatch-ink) 2px, transparent 2px, transparent 5px)', borderLeft: '2.5px solid var(--ink-muted)', boxShadow: 'inset 0 0 0 1px var(--rule-soft)', display: 'inline-block' }} />
                 Club/Sport
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
-                <span style={{ width: 10, height: 10, background: 'var(--accent-wash)', borderLeft: '3px solid var(--accent)', display: 'inline-block' }} />
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--accent-wash)', borderLeft: '3px solid var(--accent)', display: 'inline-block' }} />
                 Study
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--ink-muted)' }}>
-                <span style={{ width: 10, height: 10, border: '1px dotted var(--ink-faint)', display: 'inline-block' }} />
+                <span style={{ width: 10, height: 10, borderRadius: 2, border: '1px dashed var(--rule-strong)', display: 'inline-block' }} />
                 Free
               </span>
             </div>
           </div>
 
-          {/* Daily Desk Ledger Check-in (hides automatically once logged today) */}
-          {!ledgerClosedToday && onLogDailyLedger && (
+          {/* Daily Desk Ledger Check-in (shows brief waxed-ink receipt, then hides until tomorrow) */}
+          {sealedReceipt ? (
             <div
+              role="status"
+              aria-live="polite"
               style={{
                 marginBottom: 28,
-                padding: '15px 16px',
-                borderRadius: 'var(--radius)',
-                border: '1px solid var(--rule)',
-                borderTop: '3px solid var(--accent)',
+                padding: '13px 18px',
+                borderRadius: 'var(--radius-lg)',
+                borderTop: '2px solid color-mix(in srgb, var(--accent) 55%, transparent)',
                 background: 'var(--paper-card)',
+                boxShadow: 'var(--shadow-soft)',
                 display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
+                alignItems: 'center',
+                gap: 9,
+                animation: 'fadeIn 220ms var(--ease-lux) both',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="eyebrow" style={{ color: 'var(--accent-ink)' }}>
-                  Desk Ledger · Daily Check-in
-                </span>
-                {onOpenLedger && (
+              <span
+                style={{
+                  width: 18,
+                  height: 18,
+                  borderRadius: '50%',
+                  background: 'var(--accent-wash)',
+                  color: 'var(--accent-ink)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <IconCheck size={11} />
+              </span>
+              <span className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Desk closed · {sealedReceipt.minutes}m focused · {sealedReceipt.cards} cards — see you tomorrow
+              </span>
+            </div>
+          ) : (
+            !ledgerClosedToday && onLogDailyLedger && (
+              <div
+                style={{
+                  marginBottom: 28,
+                  padding: '16px 18px',
+                  borderRadius: 'var(--radius-lg)',
+                  borderTop: '2px solid color-mix(in srgb, var(--accent) 55%, transparent)',
+                  background: 'var(--paper-card)',
+                  boxShadow: 'var(--shadow-soft)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="eyebrow" style={{ color: 'var(--accent-ink)' }}>
+                    Desk Ledger · Daily Check-in
+                  </span>
+                  {onOpenLedger && (
+                    <button
+                      type="button"
+                      className="font-mono"
+                      style={{ fontSize: 10.5, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                      onClick={onOpenLedger}
+                    >
+                      Open full ledger
+                    </button>
+                  )}
+                </div>
+
+                <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  {ledgerMinutesToday}m focused · {ledgerCardsToday} cards · {ledgerDueTomorrow} due tomorrow
+                </div>
+
+                <input
+                  className="field-input"
+                  style={{ fontSize: 13 }}
+                  placeholder="One line: what you finished or want to recall…"
+                  value={ledgerDraft}
+                  onChange={(e) => setLedgerDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCloseDesk();
+                    }
+                  }}
+                />
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {onUpdateLedgerReminder ? (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      <input
+                        type="checkbox"
+                        checked={ledgerReminderEnabled}
+                        onChange={(e) => onUpdateLedgerReminder(ledgerReminderTime, e.target.checked)}
+                      />
+                      <span className="font-mono" style={{ fontSize: 10.5 }}>Remind</span>
+                      <input
+                        type="time"
+                        aria-label="Daily Desk Ledger reminder time"
+                        className="field-input"
+                        style={{ width: 'auto', padding: '2px 6px', fontSize: 11 }}
+                        value={ledgerReminderTime}
+                        disabled={!ledgerReminderEnabled}
+                        onChange={(e) => onUpdateLedgerReminder(e.target.value, ledgerReminderEnabled)}
+                      />
+                    </label>
+                  ) : (
+                    <span />
+                  )}
+
                   <button
                     type="button"
-                    className="font-mono"
-                    style={{ fontSize: 10.5, color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: 2 }}
-                    onClick={onOpenLedger}
+                    className="btn btn-xs btn-primary"
+                    onClick={handleCloseDesk}
                   >
-                    Open full ledger
+                    Log &amp; close desk
                   </button>
-                )}
+                </div>
               </div>
-
-              <div className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                {ledgerMinutesToday}m focused · {ledgerCardsToday} cards · {ledgerDueTomorrow} due tomorrow
-              </div>
-
-              <input
-                className="field-input"
-                style={{ fontSize: 13 }}
-                placeholder="One line: what you finished or want to recall tomorrow…"
-                value={ledgerDraft}
-                onChange={(e) => setLedgerDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    onLogDailyLedger(ledgerDraft.trim());
-                    setLedgerDraft('');
-                  }
-                }}
-              />
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {onUpdateLedgerReminder ? (
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    <input
-                      type="checkbox"
-                      checked={ledgerReminderEnabled}
-                      onChange={(e) => onUpdateLedgerReminder(ledgerReminderTime, e.target.checked)}
-                    />
-                    <span className="font-mono" style={{ fontSize: 10.5 }}>Remind</span>
-                    <input
-                      type="time"
-                      aria-label="Daily Desk Ledger reminder time"
-                      className="field-input"
-                      style={{ width: 'auto', padding: '2px 6px', fontSize: 11 }}
-                      value={ledgerReminderTime}
-                      disabled={!ledgerReminderEnabled}
-                      onChange={(e) => onUpdateLedgerReminder(e.target.value, ledgerReminderEnabled)}
-                    />
-                  </label>
-                ) : (
-                  <span />
-                )}
-
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={() => {
-                    onLogDailyLedger(ledgerDraft.trim());
-                    setLedgerDraft('');
-                  }}
-                >
-                  Log &amp; close desk
-                </button>
-              </div>
-            </div>
+            )
           )}
 
           {/* Pinned Class Downloads */}

@@ -74,7 +74,7 @@ export const Shell: React.FC<ShellProps> = ({
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
 
-  // Close mobile More sheet when resizing to desktop width
+  // Close mobile More sheet when resizing to desktop width or pressing Escape
   useEffect(() => {
     const onResize = () => {
       if (window.innerWidth > 860) setMoreOpen(false);
@@ -82,6 +82,15 @@ export const Shell: React.FC<ShellProps> = ({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
 
   const today = todayKey();
   const nowMin = nowMinutes();
@@ -342,6 +351,7 @@ export const Shell: React.FC<ShellProps> = ({
         <button
           type="button"
           className={`mobile-nav-btn ${view === 'desk' ? 'active' : ''}`}
+          aria-current={view === 'desk' ? 'page' : undefined}
           onClick={() => {
             onChangeView('desk');
             setMoreOpen(false);
@@ -353,6 +363,7 @@ export const Shell: React.FC<ShellProps> = ({
         <button
           type="button"
           className={`mobile-nav-btn ${view === 'calendar' ? 'active' : ''}`}
+          aria-current={view === 'calendar' ? 'page' : undefined}
           onClick={() => {
             onChangeView('calendar');
             setMoreOpen(false);
@@ -364,6 +375,7 @@ export const Shell: React.FC<ShellProps> = ({
         <button
           type="button"
           className={`mobile-nav-btn ${view === 'inbox' ? 'active' : ''}`}
+          aria-current={view === 'inbox' ? 'page' : undefined}
           onClick={() => {
             onChangeView('inbox');
             setMoreOpen(false);
@@ -383,6 +395,7 @@ export const Shell: React.FC<ShellProps> = ({
         <button
           type="button"
           className={`mobile-nav-btn ${view === 'tasks' ? 'active' : ''}`}
+          aria-current={view === 'tasks' ? 'page' : undefined}
           onClick={() => {
             onChangeView('tasks');
             setMoreOpen(false);
@@ -393,7 +406,9 @@ export const Shell: React.FC<ShellProps> = ({
         </button>
         <button
           type="button"
-          className={`mobile-nav-btn ${view === 'notes' || view === 'files' || view === 'mindmap' || moreOpen ? 'active' : ''}`}
+          className={`mobile-nav-btn ${view === 'notes' || view === 'files' || view === 'mindmap' || view === 'study' || moreOpen ? 'active' : ''}`}
+          aria-current={view === 'notes' || view === 'files' || view === 'mindmap' || view === 'study' ? 'page' : undefined}
+          aria-expanded={moreOpen}
           onClick={() => setMoreOpen((v) => !v)}
         >
           <IconMore size={17} />
@@ -408,7 +423,13 @@ export const Shell: React.FC<ShellProps> = ({
           className="backdrop"
           onClick={() => setMoreOpen(false)}
         >
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="More navigation"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <span className="font-display" style={{ fontSize: 22 }}>
                 More
@@ -479,7 +500,7 @@ export const Shell: React.FC<ShellProps> = ({
                 <IconNote size={16} />
                 <span style={{ flex: 1, fontWeight: 500 }}>Card Catalog · Study Suite</span>
                 <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  FSRS
+                  Study
                 </span>
               </button>
 

@@ -743,10 +743,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         key={tag}
                         type="button"
                         className="chip-btn font-mono"
-                        style={{ padding: '2px 7px', fontSize: 10 }}
+                        style={{ padding: '2px 7px', fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                         onClick={() => setSelectedTag(tag)}
                       >
-                        #{tag} <span style={{ opacity: 0.6 }}>{count}</span>
+                        <span>#{tag}</span>
+                        <span style={{ opacity: 0.6 }}>{count}</span>
                       </button>
                     ))}
                 </div>
@@ -1039,28 +1040,30 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </button>
                 {selectedIsKanban && <span className="tag tag-accent">Obsidian Kanban</span>}
                 {tagsForNote(selected).map((t) => (
-                  <button
+                  <span
                     key={t}
-                    type="button"
-                    className={`tag font-mono ${selectedTag === t ? 'tag-accent' : ''}`}
-                    style={{ fontSize: 10.5 }}
-                    onClick={() => setSelectedTag((cur) => (cur === t ? null : t))}
-                    title="Click to filter by tag"
+                    className={`tag-chip-group font-mono ${selectedTag === t ? 'tag-accent' : ''}`}
                   >
-                    #{t}
+                    <button
+                      type="button"
+                      className="tag-chip-filter"
+                      onClick={() => setSelectedTag((cur) => (cur === t ? null : t))}
+                      title={`Filter by #${t}`}
+                    >
+                      #{t}
+                    </button>
                     {(selected.tags ?? []).includes(t) && (
-                      <span
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeTagFromSelected(t);
-                        }}
-                        style={{ marginLeft: 4, opacity: 0.65 }}
+                      <button
+                        type="button"
+                        className="tag-chip-remove"
+                        onClick={() => removeTagFromSelected(t)}
                         aria-label={`Remove tag ${t}`}
+                        title={`Remove #${t}`}
                       >
                         ×
-                      </span>
+                      </button>
                     )}
-                  </button>
+                  </span>
                 ))}
                 <form
                   onSubmit={(e) => {

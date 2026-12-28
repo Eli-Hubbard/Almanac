@@ -1,9 +1,9 @@
-// GET /api/google/gmail — fetches recent inbox messages for Postmaster triage.
-// POST /api/google/gmail — sends real replies, archives threads, or marks messages read.
-import { getValidSession, jsonResponse } from '../_googleAuth.js';
+// GET /api/google/gmail — fetches recent inbox messages across ALL connected Google accounts.
+// POST /api/google/gmail — sends real replies, archives threads, or marks messages read from the matching account.
+import { getAllValidSessions, getValidSession, jsonResponse } from '../_googleAuth.js';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]+$/;
-const MAX_MESSAGES = 25;
+const MAX_MESSAGES_PER_ACCOUNT = 25;
 
 interface GmailHeader {
   name?: string;
@@ -82,7 +82,6 @@ function extractBody(part: GmailPart | undefined): string {
     return decodeBase64Url(part.body.data).trim();
   }
   if (part.parts && part.parts.length > 0) {
-    // Prefer text/plain over text/html recursively
     for (const sub of part.parts) {
       if (sub.mimeType === 'text/plain' && sub.body?.data) {
         return decodeBase64Url(sub.body.data).trim();
@@ -104,103 +103,106 @@ function extractBody(part: GmailPart | undefined): string {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const auth = await getValidSession(request);
-  if (!auth) {
-    return jsonResponse({ error: 'Not connected to Google.' }, 401);
+  const { sessions, setCookies } = await getAllValidSessions(request);
+  if (sessions.length === 0) {
+    return jsonResponse({ error: 'Not connected to Google.' }, 401, setCookies);
   }
-  const cookies = auth.setCookie ? [auth.setCookie] : [];
-  const bearer = { Authorization: `Bearer ${auth.session.accessToken}` };
 
   try {
-    const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
-    listUrl.searchParams.set('q', 'in:inbox');
-    listUrl.searchParams.set('maxResults', String(MAX_MESSAGES));
+    const perAccount = await Promise.all(
+      sessions.map(async (acct) => {
+        const bearer = { Authorization: `Bearer ${acct.session.accessToken}` };
+        const listUrl = new URL('https://gmail.googleapis.com/gmail/v1/users/me/messages');
+        listUrl.searchParams.set('q', 'in:inbox');
+        listUrl.searchParams.set('maxResults', String(MAX_MESSAGES_PER_ACCOUNT));
 
-    const listResp = await fetch(listUrl.toString(), { headers: bearer });
-    if (!listResp.ok) {
-      const msg = listResp.status === 403 ? 'Gmail API access denied. Check enabled scopes in Google Cloud.' : `Gmail returned HTTP ${listResp.status}.`;
-      return jsonResponse({ error: msg }, listResp.status === 401 ? 401 : 502, cookies);
-    }
+        const listResp = await fetch(listUrl.toString(), { headers: bearer });
+        if (!listResp.ok) return [];
+        const listJson = (await listResp.json()) as { messages?: Array<{ id: string }> };
+        const ids = (listJson.messages ?? []).map((m) => m.id).filter((id) => SAFE_ID_RE.test(id));
 
-    const listJson = (await listResp.json()) as { messages?: Array<{ id: string }> };
-    const ids = (listJson.messages ?? []).map((m) => m.id).filter((id) => SAFE_ID_RE.test(id));
-
-    const details = await Promise.all(
-      ids.map(async (id) => {
-        const r = await fetch(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`,
-          { headers: bearer }
+        const details = await Promise.all(
+          ids.map(async (id) => {
+            const r = await fetch(
+              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`,
+              { headers: bearer }
+            );
+            if (!r.ok) return null;
+            return (await r.json()) as GmailMessagePayload;
+          })
         );
-        if (!r.ok) return null;
-        return (await r.json()) as GmailMessagePayload;
+
+        return details
+          .filter((m): m is GmailMessagePayload => Boolean(m))
+          .map((m) => {
+            const headers = m.payload?.headers;
+            const { from, fromEmail } = parseFromHeader(getHeader(headers, 'From'));
+            const subject = getHeader(headers, 'Subject') || '(no subject)';
+            const rfcId = getHeader(headers, 'Message-ID');
+            const dateHeader = getHeader(headers, 'Date');
+            const internalMs = Number(m.internalDate || 0);
+            const receivedAt = internalMs
+              ? new Date(internalMs).toISOString()
+              : dateHeader && !Number.isNaN(Date.parse(dateHeader))
+                ? new Date(dateHeader).toISOString()
+                : new Date().toISOString();
+            const body = (extractBody(m.payload) || m.snippet || '').slice(0, 6000);
+            const labelIds = m.labelIds ?? [];
+            const unread = labelIds.includes('UNREAD');
+            const listUnsub = getHeader(headers, 'List-Unsubscribe');
+            const precedence = getHeader(headers, 'Precedence').toLowerCase();
+            const autoSub = getHeader(headers, 'Auto-Submitted').toLowerCase();
+            const isBulk =
+              Boolean(listUnsub) ||
+              /bulk|list|junk/.test(precedence) ||
+              Boolean(autoSub && autoSub !== 'no') ||
+              labelIds.some((l) =>
+                l === 'CATEGORY_PROMOTIONS' ||
+                l === 'CATEGORY_SOCIAL' ||
+                l === 'CATEGORY_UPDATES' ||
+                l === 'CATEGORY_FORUMS' ||
+                l === 'SPAM'
+              );
+
+            return {
+              gmailMessageId: m.id,
+              gmailThreadId: m.threadId,
+              gmailRfcMessageId: rfcId || undefined,
+              accountEmail: acct.session.email,
+              from,
+              fromEmail,
+              subject,
+              body,
+              receivedAt,
+              unread,
+              isBulk,
+            };
+          });
       })
     );
 
-    const emails = details
-      .filter((m): m is GmailMessagePayload => Boolean(m))
-      .map((m) => {
-        const headers = m.payload?.headers;
-        const { from, fromEmail } = parseFromHeader(getHeader(headers, 'From'));
-        const subject = getHeader(headers, 'Subject') || '(no subject)';
-        const rfcId = getHeader(headers, 'Message-ID');
-        const dateHeader = getHeader(headers, 'Date');
-        const internalMs = Number(m.internalDate || 0);
-        const receivedAt = internalMs
-          ? new Date(internalMs).toISOString()
-          : dateHeader && !Number.isNaN(Date.parse(dateHeader))
-            ? new Date(dateHeader).toISOString()
-            : new Date().toISOString();
-        const body = (extractBody(m.payload) || m.snippet || '').slice(0, 6000);
-        const labelIds = m.labelIds ?? [];
-        const unread = labelIds.includes('UNREAD');
-        const listUnsub = getHeader(headers, 'List-Unsubscribe');
-        const precedence = getHeader(headers, 'Precedence').toLowerCase();
-        const autoSub = getHeader(headers, 'Auto-Submitted').toLowerCase();
-        const isBulk =
-          Boolean(listUnsub) ||
-          /bulk|list|junk/.test(precedence) ||
-          Boolean(autoSub && autoSub !== 'no') ||
-          labelIds.some((l) =>
-            l === 'CATEGORY_PROMOTIONS' ||
-            l === 'CATEGORY_SOCIAL' ||
-            l === 'CATEGORY_UPDATES' ||
-            l === 'CATEGORY_FORUMS' ||
-            l === 'SPAM'
-          );
+    const emails = perAccount
+      .flat()
+      .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
 
-        return {
-          gmailMessageId: m.id,
-          gmailThreadId: m.threadId,
-          gmailRfcMessageId: rfcId || undefined,
-          from,
-          fromEmail,
-          subject,
-          body,
-          receivedAt,
-          unread,
-          isBulk,
-        };
-      });
-
-    return jsonResponse({ emails, email: auth.session.email }, 200, cookies);
+    return jsonResponse(
+      {
+        emails,
+        email: sessions[0].session.email,
+        accounts: sessions.map((s) => ({ slot: s.slot, email: s.session.email })),
+      },
+      200,
+      setCookies
+    );
   } catch {
-    return jsonResponse({ error: 'Could not reach Gmail right now.' }, 502, cookies);
+    return jsonResponse({ error: 'Could not reach Gmail right now.' }, 502, setCookies);
   }
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const auth = await getValidSession(request);
-  if (!auth) {
-    return jsonResponse({ error: 'Not connected to Google.' }, 401);
-  }
-  const cookies = auth.setCookie ? [auth.setCookie] : [];
-  const bearer = {
-    Authorization: `Bearer ${auth.session.accessToken}`,
-    'Content-Type': 'application/json',
-  };
-
   let body: {
     action?: string;
+    accountEmail?: string;
     gmailMessageId?: string;
     gmailThreadId?: string;
     to?: string;
@@ -212,8 +214,18 @@ export async function POST(request: Request): Promise<Response> {
   try {
     body = (await request.json()) as typeof body;
   } catch {
-    return jsonResponse({ error: 'Invalid JSON request.' }, 400, cookies);
+    return jsonResponse({ error: 'Invalid JSON request.' }, 400);
   }
+
+  const auth = await getValidSession(request, body.accountEmail);
+  if (!auth) {
+    return jsonResponse({ error: 'Connected Google account not found.' }, 401);
+  }
+  const cookies = auth.setCookies;
+  const bearer = {
+    Authorization: `Bearer ${auth.session.accessToken}`,
+    'Content-Type': 'application/json',
+  };
 
   const action = body.action;
 
@@ -283,7 +295,6 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    // Archive original message cleanly if requested
     if (body.archiveAfter !== false && body.gmailMessageId && SAFE_ID_RE.test(body.gmailMessageId)) {
       void fetch(
         `https://gmail.googleapis.com/gmail/v1/users/me/messages/${body.gmailMessageId}/modify`,
@@ -295,7 +306,7 @@ export async function POST(request: Request): Promise<Response> {
       ).catch(() => undefined);
     }
 
-    return jsonResponse({ ok: true }, 200, cookies);
+    return jsonResponse({ ok: true, accountEmail: auth.session.email }, 200, cookies);
   }
 
   return jsonResponse({ error: 'Unsupported Gmail action.' }, 400, cookies);

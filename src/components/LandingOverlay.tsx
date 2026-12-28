@@ -162,7 +162,7 @@ export const LandingOverlay: React.FC<LandingOverlayProps> = ({
                 <li><IconCheck size={12} /> 5–10 GB cloud storage for PDFs &amp; slides</li>
                 <li><IconCheck size={12} /> Hosted AI parsing &amp; drafting (no API key needed)</li>
                 <li><IconCheck size={12} /> Flashcards &amp; spaced repetition (from Vault notes)</li>
-                <li><IconCheck size={12} /> Exam Cram Mode &amp; semester grade tracker</li>
+                <li><IconCheck size={12} /> Exam Cram Mode &amp; Study Ledger</li>
               </ul>
               <button
                 type="button"

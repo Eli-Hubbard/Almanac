@@ -1,21 +1,26 @@
-// GET /api/google/status — returns connection state without exposing tokens or secrets.
+// GET /api/google/status — returns connection state for up to 3 connected Google accounts.
 import {
-  getValidSession,
+  getAllValidSessions,
   isGoogleConfigured,
   jsonResponse,
 } from '../_googleAuth.js';
 
 export async function GET(request: Request): Promise<Response> {
   if (!isGoogleConfigured()) {
-    return jsonResponse({ configured: false, connected: false });
+    return jsonResponse({ configured: false, connected: false, accounts: [] });
   }
-  const auth = await getValidSession(request);
-  if (!auth) {
-    return jsonResponse({ configured: true, connected: false });
+  const { sessions, setCookies } = await getAllValidSessions(request);
+  if (sessions.length === 0) {
+    return jsonResponse({ configured: true, connected: false, accounts: [] }, 200, setCookies);
   }
   return jsonResponse(
-    { configured: true, connected: true, email: auth.session.email },
+    {
+      configured: true,
+      connected: true,
+      email: sessions[0].session.email,
+      accounts: sessions.map((s) => ({ slot: s.slot, email: s.session.email })),
+    },
     200,
-    auth.setCookie ? [auth.setCookie] : []
+    setCookies
   );
 }

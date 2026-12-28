@@ -3825,6 +3825,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     };
 
     const onPointerDown = (ev: PointerEvent) => {
+      if (overlayOpenRef.current) return;
       if (ev.button !== 0 && ev.pointerType === 'mouse') return;
       activePointerId = ev.pointerId;
       isDragging = true;
@@ -4181,7 +4182,9 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     // Scroll wheel gently walks forward/backward along camera horizontal view direction
     const onWheel = (ev: WheelEvent) => {
+      if (overlayOpenRef.current) return;
       ev.preventDefault();
+      if (Math.abs(ev.deltaY) < 0.01) return;
       walkAnimRef.current = null;
       const fp = fpStateRef.current;
       fp.keepElevated = false;
@@ -4224,7 +4227,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     renderer.domElement.style.cursor = 'grab';
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });

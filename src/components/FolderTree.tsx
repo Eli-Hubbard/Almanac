@@ -162,6 +162,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               type="button"
               className="vault-icon-btn"
               title={`New subfolder in ${node.name}`}
+              aria-label={`New subfolder in ${node.name}`}
               onClick={() => {
                 cancelledRef.current = false;
                 setExpanded((prev) => new Set(prev).add(node.path));
@@ -176,6 +177,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
                 type="button"
                 className="vault-icon-btn danger"
                 title={`Delete folder ${node.name}`}
+                aria-label={`Delete folder ${node.name}`}
                 onClick={() => setConfirmDelete(confirmDelete === node.path ? null : node.path)}
               >
                 <IconTrash size={11} />
@@ -251,7 +253,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
             style={{
               background:
                 vaultInfo.mode === 'disk' && !vaultInfo.needsPermission
-                  ? '#3E8E5A'
+                  ? 'var(--tone-ok)'
                   : vaultInfo.needsPermission
                     ? 'var(--accent)'
                     : 'var(--ink-faint)',
@@ -376,6 +378,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
           type="button"
           className="vault-icon-btn"
           title="New folder"
+          aria-label="New folder"
           onClick={() => {
             cancelledRef.current = false;
             setCreatingParent('');
@@ -388,38 +391,24 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
 
       {/* All & Root Entries */}
       <div className="vault-tree-scroll">
-        <div
+        <button
+          type="button"
           className={`vault-tree-row ${selectedFolder === null ? 'active' : ''}`}
           style={{ paddingLeft: 12 }}
           onClick={() => onSelectFolder(null)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelectFolder(null);
-            }
-          }}
         >
           <span className="vault-tree-name">All {label}</span>
           <span className="vault-tree-count font-mono tabular">{itemFolders.length}</span>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`vault-tree-row ${selectedFolder === '' ? 'active' : ''} ${dragOverPath === '' ? 'drop-target' : ''}`}
           style={{ paddingLeft: 12 }}
           onClick={() => onSelectFolder('')}
           onDragOver={(e) => handleDragOver(e, '')}
           onDragLeave={() => setDragOverPath((p) => (p === '' ? null : p))}
           onDrop={(e) => handleDrop(e, '')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelectFolder('');
-            }
-          }}
         >
           <span className="vault-tree-icon" aria-hidden="true">
             <IconFolder size={12} />
@@ -428,7 +417,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
             Unfiled (root)
           </span>
           <span className="vault-tree-count font-mono tabular">{rootOnlyCount}</span>
-        </div>
+        </button>
 
         {creatingParent === '' && (
           <form

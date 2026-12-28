@@ -65,6 +65,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onOpenInboxAgent,
 }) => {
   const [bucket, setBucket] = useState<EmailBucket>('reply');
+  const [accountFilter, setAccountFilter] = useState<string>('all');
   const [tone, setTone] = useState<ReplyTone>('brief');
   const [draft, setDraft] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -75,10 +76,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [impBody, setImpBody] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const countBucket = (b: EmailBucket) =>
-    emails.filter((e) => (b === 'done' ? e.done : !e.done && e.bucket === b)).length;
+  const connectedAccounts = googleStatus?.accounts ?? [];
+  const multiAccountEmails = Array.from(
+    new Set([
+      ...connectedAccounts.map((a) => a.email),
+      ...emails.map((e) => e.accountEmail).filter((x): x is string => Boolean(x)),
+    ])
+  );
+  const showAccountFilter = multiAccountEmails.length > 1;
+  const scopedEmails =
+    accountFilter === 'all'
+      ? emails
+      : emails.filter((e) => (e.accountEmail ?? '').toLowerCase() === accountFilter.toLowerCase());
 
-  const list = emails
+  const countBucket = (b: EmailBucket) =>
+    scopedEmails.filter((e) => (b === 'done' ? e.done : !e.done && e.bucket === b)).length;
+
+  const list = scopedEmails
     .filter((e) => (bucket === 'done' ? e.done : !e.done && e.bucket === bucket))
     .sort((a, b) => (b.urgencyScore ?? 0) - (a.urgencyScore ?? 0));
 
@@ -199,16 +213,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {googleStatus?.connected ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-soft"
-              disabled={gmailSyncing}
-              onClick={onSyncGmail}
-              title={`Connected: ${googleStatus.email ?? 'Gmail'}`}
-            >
-              <IconRefresh size={13} />
-              {gmailSyncing ? 'Syncing…' : 'Sync Gmail'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                disabled={gmailSyncing}
+                onClick={onSyncGmail}
+                title={`Connected: ${multiAccountEmails.join(', ') || googleStatus.email || 'Gmail'}`}
+              >
+                <IconRefresh size={13} />
+                {gmailSyncing ? 'Syncing…' : 'Sync Gmail'}
+              </button>
+              {(connectedAccounts.length || 1) < 3 && (
+                <a href="/api/google/auth?mode=add" className="btn btn-sm btn-soft" title="Connect a second Gmail or Google Workspace inbox">
+                  + Inbox
+                </a>
+              )}
+            </>
           ) : googleStatus?.configured ? (
             <a href="/api/google/auth" className="btn btn-sm btn-accent">
               Connect Gmail
@@ -232,6 +253,29 @@ export const InboxView: React.FC<InboxViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Account filter chips when 2+ Gmail inboxes are connected */}
+      {showAccountFilter && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '0 clamp(16px, 3vw, 36px) 10px' }}>
+          <button
+            type="button"
+            className={`chip-btn ${accountFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setAccountFilter('all')}
+          >
+            All inboxes ({emails.length})
+          </button>
+          {multiAccountEmails.map((addr) => (
+            <button
+              key={addr}
+              type="button"
+              className={`chip-btn ${accountFilter === addr ? 'active' : ''}`}
+              onClick={() => setAccountFilter(addr)}
+            >
+              {addr}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Split Inbox Tabs */}
       <div className="tab-strip" style={{ paddingLeft: 'clamp(8px, 2vw, 24px)' }}>
@@ -368,6 +412,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
                     {selected.needsReply && !selected.done && <span className="tag tag-solid-accent">Reply needed</span>}
                     {courseLabel(selected.courseId) && <span className="tag">{courseLabel(selected.courseId)}</span>}
+                    {selected.accountEmail && <span className="tag font-mono">{selected.accountEmail}</span>}
                     <span className="tag">Priority {selected.urgencyScore ?? 20}/100</span>
                   </div>
                   <h2 className="display-md" style={{ maxWidth: '28ch', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
@@ -557,7 +602,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, gap: 10, flexWrap: 'wrap' }}>
                     <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>
                       {selected.gmailMessageId && googleStatus?.connected
-                        ? `Sends live via Gmail (${googleStatus.email ?? 'connected'}) & archives thread.`
+                        ? `Sends live via Gmail (${selected.accountEmail ?? googleStatus.email ?? 'connected'}) & archives thread.`
                         : 'Logs locally & archives thread. Connect Gmail to send live.'}
                     </span>
                     <div style={{ display: 'flex', gap: 8 }}>

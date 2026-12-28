@@ -29,6 +29,7 @@ interface CommandPaletteProps {
   onRunAgent: (agent: AgentId, prompt: string) => void;
   onOpenPlanDay: () => void;
   onOpenShortcuts: () => void;
+  onOpenSettings?: (tab?: 'appearance' | 'calendars' | 'courses' | 'plans') => void;
   onToggleTheme: () => void;
   resolvedTheme: 'light' | 'dark';
 }
@@ -52,12 +53,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onRunAgent,
   onOpenPlanDay,
   onOpenShortcuts,
+  onOpenSettings,
   onToggleTheme,
   resolvedTheme,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -66,6 +69,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const t = window.setTimeout(() => inputRef.current?.focus(), 20);
     return () => window.clearTimeout(t);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const activeEl = listRef.current.querySelector<HTMLElement>(`[data-cmd-idx="${activeIndex}"]`);
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex, query]);
 
   if (!open) return null;
 
@@ -119,9 +128,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         { id: 'go_files', group: 'Jump', title: 'Vault Attachments', sub: 'PDFs, slides, images & local files', run: () => { onNavigate('notes', true); onClose(); } },
         { id: 'go_map', group: 'Jump', title: '3D Library', sub: 'Bookshelf & constellation graph', run: () => { onNavigate('mindmap'); onClose(); } },
         { id: 'go_study', group: 'Jump', title: 'Card Catalog (Study Suite)', sub: 'Card Stacks, Cram Folio, Recall Sheet, Trace Plates & Desk Ledger', run: () => { onNavigate('study'); onClose(); } },
+        ...(onOpenSettings
+          ? [{
+              id: 'go_settings_google',
+              group: 'Jump',
+              title: 'Google Accounts & Calendars',
+              sub: 'Connect Gmail, shared calendars & .ics feeds',
+              run: () => { onOpenSettings('calendars'); onClose(); },
+            }]
+          : []),
         { id: 'act_plan', group: 'Ritual', title: 'Plan my day (daily ritual)', sub: 'Rollover, reality check & meals (P)', run: () => { onOpenPlanDay(); onClose(); } },
         { id: 'act_shortcuts', group: 'Help', title: 'Keyboard shortcuts index', sub: 'Press ? or ⌘/', run: () => { onOpenShortcuts(); onClose(); } },
         { id: 'act_theme', group: 'Display', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`, sub: 'Toggle appearance (⇧D)', run: () => { onToggleTheme(); onClose(); } },
+        ...(onOpenSettings
+          ? [{
+              id: 'go_settings_theme',
+              group: 'Display',
+              title: 'Settings & Theme',
+              sub: 'Appearance, color packs & preferences',
+              run: () => { onOpenSettings('appearance'); onClose(); },
+            }]
+          : []),
       ];
 
   const searchHits: Item[] = q
@@ -248,38 +275,56 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </button>
         </div>
 
-        <div id="cmd-palette-list" role="listbox" style={{ overflowY: 'auto', padding: '8px 0' }}>
-          {allItems.map((item, idx) => (
-            <button
-              key={item.id}
-              id={`cmd-opt-${item.id}`}
-              role="option"
-              aria-selected={idx === clampedIdx}
-              type="button"
-              onClick={item.run}
-              onMouseEnter={() => setActiveIndex(idx)}
-              style={{
-                width: '100%',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 12,
-                padding: '10px 18px',
-                borderBottom: '1px solid var(--paper-tint)',
-                background: idx === clampedIdx ? 'var(--paper-tint)' : 'transparent',
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {item.title}
-                </div>
-                <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                  {item.sub}
-                </div>
-              </div>
-              <span className="tag">{item.group}</span>
-            </button>
-          ))}
+        <div ref={listRef} id="cmd-palette-list" role="listbox" style={{ overflowY: 'auto', padding: '6px 0 8px' }}>
+          {allItems.map((item, idx) => {
+            const showGroup = idx === 0 || allItems[idx - 1].group !== item.group;
+            return (
+              <React.Fragment key={item.id}>
+                {showGroup && (
+                  <div
+                    role="presentation"
+                    className="eyebrow"
+                    style={{
+                      padding: idx === 0 ? '6px 18px 4px' : '12px 18px 4px',
+                      fontSize: 9.5,
+                      letterSpacing: '0.1em',
+                      color: 'var(--ink-faint)',
+                    }}
+                  >
+                    {item.group}
+                  </div>
+                )}
+                <button
+                  id={`cmd-opt-${item.id}`}
+                  data-cmd-idx={idx}
+                  role="option"
+                  aria-selected={idx === clampedIdx}
+                  type="button"
+                  onClick={item.run}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '9px 18px',
+                    borderBottom: '1px solid var(--paper-tint)',
+                    background: idx === clampedIdx ? 'var(--paper-tint)' : 'transparent',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {item.title}
+                    </div>
+                    <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                      {item.sub}
+                    </div>
+                  </div>
+                </button>
+              </React.Fragment>
+            );
+          })}
         </div>
       </div>
     </div>

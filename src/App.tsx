@@ -61,6 +61,7 @@ import { playStampMark, playTimerComplete, playTimerStart } from './lib/libraryA
 import {
   deleteGoogleEvent,
   disconnectGoogle,
+  DiscoveredGoogleCalendar,
   getGoogleStatus,
   GoogleConnectionStatus,
   modifyGmailMessage,
@@ -182,7 +183,8 @@ export const App: React.FC = () => {
     return params.get('home') === '1' || params.get('welcome') === '1';
   });
   const [syncingFeedIds, setSyncingFeedIds] = useState<Set<string>>(() => new Set());
-  const [googleStatus, setGoogleStatus] = useState<GoogleConnectionStatus>({ configured: false, connected: false });
+  const [googleStatus, setGoogleStatus] = useState<GoogleConnectionStatus>({ configured: false, connected: false, accounts: [] });
+  const [googleCalendars, setGoogleCalendars] = useState<DiscoveredGoogleCalendar[]>([]);
   const [gmailSyncing, setGmailSyncing] = useState(false);
   const [gcalSyncing, setGcalSyncing] = useState(false);
   const [replySending, setReplySending] = useState(false);
@@ -207,9 +209,13 @@ export const App: React.FC = () => {
   const coursesRef = useRef(state.courses);
   const mutedSendersRef = useRef<string[]>(state.mutedSenders ?? []);
   const quotaWarnedRef = useRef(false);
+  const latestStateRef = useRef(state);
+  const pendingSaveRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
   focusSessionRef.current = focusSession;
   coursesRef.current = state.courses;
   mutedSendersRef.current = state.mutedSenders ?? [];
+  latestStateRef.current = state;
 
   // Local Obsidian-compatible Vault state
   const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -313,25 +319,67 @@ export const App: React.FC = () => {
     setState((s) => ({ ...s, agentSettings: { ...s.agentSettings, theme: next } }));
   };
 
-  // Persist every state change with quota warning
-  useEffect(() => {
-    saveState(state, () => {
-      if (!quotaWarnedRef.current) {
+  const flushPendingSave = useCallback(() => {
+    if (pendingSaveRef.current === null) return;
+    window.clearTimeout(pendingSaveRef.current);
+    pendingSaveRef.current = null;
+    saveState(latestStateRef.current, () => {
+      if (!quotaWarnedRef.current && !unmountedRef.current) {
         quotaWarnedRef.current = true;
         setToast({
           text: 'Browser storage is full — export a backup or connect a local folder to avoid losing edits.',
         });
       }
     });
+  }, []);
+
+  // Debounced localStorage persistence (450ms) to avoid synchronous JSON.stringify on every keystroke/tick
+  useEffect(() => {
+    latestStateRef.current = state;
+    if (pendingSaveRef.current !== null) {
+      window.clearTimeout(pendingSaveRef.current);
+    }
+    pendingSaveRef.current = window.setTimeout(() => {
+      pendingSaveRef.current = null;
+      saveState(latestStateRef.current, () => {
+        if (!quotaWarnedRef.current && !unmountedRef.current) {
+          quotaWarnedRef.current = true;
+          setToast({
+            text: 'Browser storage is full — export a backup or connect a local folder to avoid losing edits.',
+          });
+        }
+      });
+    }, 450);
   }, [state]);
 
-  // 60-second clock tick + resurface expired snoozed emails + midnight completed-task sweep
+  // Flush any pending save immediately on tab hide, page exit, or unmount (zero data loss)
   useEffect(() => {
-    const id = window.setInterval(() => {
+    unmountedRef.current = false;
+    const onVisibilityChange = () => {
+      if (document.hidden) flushPendingSave();
+    };
+    window.addEventListener('beforeunload', flushPendingSave);
+    window.addEventListener('pagehide', flushPendingSave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      unmountedRef.current = true;
+      window.removeEventListener('beforeunload', flushPendingSave);
+      window.removeEventListener('pagehide', flushPendingSave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flushPendingSave();
+    };
+  }, [flushPendingSave]);
+
+  // 60-second clock tick + resurface expired snoozed emails + midnight completed-task sweep
+  // Pauses entirely while tab is hidden and catches up immediately when returning if >= 60s elapsed
+  useEffect(() => {
+    let lastTickAt = Date.now();
+    const runClockTick = () => {
+      lastTickAt = Date.now();
       setNowTick((t) => t + 1);
-      const nowMs = Date.now();
+      const nowMs = lastTickAt;
       const todayStr = todayKey();
-      const nowDate = new Date();
+      const nowDate = new Date(nowMs);
       const nowHHMM = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`;
       setState((s) => {
         const hasExpired = s.emails.some((e) => e.snoozedUntil && new Date(e.snoozedUntil).getTime() <= nowMs);
@@ -368,8 +416,21 @@ export const App: React.FC = () => {
           : s.study;
         return { ...s, emails, tasks: nextTasks, study };
       });
+    };
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      runClockTick();
     }, 60_000);
-    return () => window.clearInterval(id);
+    const onVisibilityChange = () => {
+      if (!document.hidden && Date.now() - lastTickAt >= 60_000) {
+        runClockTick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   // Log completed focus sessions automatically into the calm Study Ink Heatmap
@@ -770,15 +831,25 @@ export const App: React.FC = () => {
   const handleSyncGmail = useCallback(async (silent = false) => {
     setGmailSyncing(true);
     try {
-      const { emails: incoming, email } = await syncGmailInbox();
-      if (email) setGoogleStatus({ configured: true, connected: true, email });
+      const { emails: incoming, email, accounts } = await syncGmailInbox();
+      if (email) setGoogleStatus({ configured: true, connected: true, email, accounts });
       let addedCount = 0;
       let replyAddedCount = 0;
       setState((s) => {
-        const existingIds = new Set(s.emails.map((e) => e.gmailMessageId).filter(Boolean));
+        const existingKeys = new Set(
+          s.emails
+            .filter((e) => e.gmailMessageId)
+            .map((e) => `${(e.accountEmail ?? '').toLowerCase()}::${e.gmailMessageId}`)
+        );
+        const existingBare = new Set(
+          s.emails.filter((e) => e.gmailMessageId && !e.accountEmail).map((e) => e.gmailMessageId!)
+        );
         const newItems: EmailMessage[] = [];
         for (const raw of incoming) {
-          if (existingIds.has(raw.gmailMessageId)) continue;
+          const acctKey = (raw.accountEmail ?? '').toLowerCase();
+          if (existingKeys.has(`${acctKey}::${raw.gmailMessageId}`) || existingBare.has(raw.gmailMessageId)) {
+            continue;
+          }
           const analyzed = analyzeEmail(
             {
               id: uid('gm'),
@@ -789,6 +860,7 @@ export const App: React.FC = () => {
               receivedAt: raw.receivedAt,
               unread: raw.unread,
               source: 'gmail',
+              accountEmail: raw.accountEmail,
               gmailMessageId: raw.gmailMessageId,
               gmailThreadId: raw.gmailThreadId,
               gmailRfcMessageId: raw.gmailRfcMessageId,
@@ -824,41 +896,52 @@ export const App: React.FC = () => {
   const handleSyncGoogleCalendar = useCallback(async (silent = false) => {
     setGcalSyncing(true);
     try {
-      const { events: incoming, email, calendarsSynced, sharedCalendarsUnavailable } = await syncGoogleCalendar();
-      if (email) setGoogleStatus({ configured: true, connected: true, email });
+      const { events: incoming, calendars, email, accounts, calendarsSynced, sharedCalendarsUnavailable } = await syncGoogleCalendar();
+      if (email) setGoogleStatus({ configured: true, connected: true, email, accounts });
+      setGoogleCalendars(calendars);
       setState((s) => {
-        const byGoogleId = new Map<string, CalendarEvent>();
+        const activeAccountEmails = new Set(accounts.map((a) => a.email.toLowerCase()));
+        const seenRemoteKeys = new Set<string>();
+        const byKey = new Map<string, CalendarEvent>();
         for (const e of s.events) {
           if (e.googleEventId) {
-            byGoogleId.set(`${e.googleCalendarId || 'primary'}::${e.googleEventId}`, e);
-            if (!e.googleCalendarId) byGoogleId.set(e.googleEventId, e);
+            const k = `${(e.accountEmail ?? '').toLowerCase()}::${e.googleCalendarId || 'primary'}::${e.googleEventId}`;
+            byKey.set(k, e);
+            if (!e.accountEmail) byKey.set(`${e.googleCalendarId || 'primary'}::${e.googleEventId}`, e);
           }
         }
-        const merged = [...s.events];
+        // Keep non-google events, plus google events from accounts not synced right now
+        const kept = s.events.filter((e) => {
+          if (!e.googleEventId) return true;
+          if (!e.accountEmail) return false; // replaced cleanly by fresh synced list
+          return !activeAccountEmails.has(e.accountEmail.toLowerCase());
+        });
         for (const raw of incoming) {
-          const key = `${raw.googleCalendarId || 'primary'}::${raw.googleEventId}`;
-          const existing = byGoogleId.get(key) ?? byGoogleId.get(raw.googleEventId);
+          const acctLower = (raw.accountEmail ?? '').toLowerCase();
+          const calId = raw.googleCalendarId || 'primary';
+          const key = `${acctLower}::${calId}::${raw.googleEventId}`;
+          if (seenRemoteKeys.has(key)) continue;
+          seenRemoteKeys.add(key);
+          const existing = byKey.get(key) ?? byKey.get(`${calId}::${raw.googleEventId}`);
           const calNotes = raw.calendarName
             ? [raw.calendarName, raw.notes].filter(Boolean).join(' · ')
             : raw.notes;
           if (existing) {
-            const idx = merged.findIndex((x) => x.id === existing.id);
-            if (idx !== -1) {
-              merged[idx] = {
-                ...existing,
-                title: raw.title,
-                date: raw.date,
-                startMin: raw.startMin,
-                endMin: raw.endMin,
-                location: raw.location,
-                notes: calNotes,
-                googleCalendarId: raw.googleCalendarId ?? existing.googleCalendarId,
-                googleCalendarName: raw.calendarName ?? existing.googleCalendarName,
-                googleReadOnly: raw.readOnly ?? existing.googleReadOnly,
-              };
-            }
+            kept.push({
+              ...existing,
+              title: raw.title,
+              date: raw.date,
+              startMin: raw.startMin,
+              endMin: raw.endMin,
+              location: raw.location,
+              notes: calNotes,
+              accountEmail: raw.accountEmail ?? existing.accountEmail,
+              googleCalendarId: calId,
+              googleCalendarName: raw.calendarName,
+              googleReadOnly: raw.readOnly,
+            });
           } else {
-            merged.push({
+            kept.push({
               id: uid('gev'),
               title: raw.title,
               date: raw.date,
@@ -868,14 +951,15 @@ export const App: React.FC = () => {
               location: raw.location,
               notes: calNotes,
               source: 'google',
+              accountEmail: raw.accountEmail,
               googleEventId: raw.googleEventId,
-              googleCalendarId: raw.googleCalendarId,
+              googleCalendarId: calId,
               googleCalendarName: raw.calendarName,
               googleReadOnly: raw.readOnly,
             });
           }
         }
-        return { ...s, events: merged };
+        return { ...s, events: kept };
       });
       if (sharedCalendarsUnavailable) {
         showToast(`Synced ${incoming.length} primary events — disconnect & reconnect Google once to include shared calendars.`);
@@ -891,10 +975,12 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleDisconnectGoogle = async () => {
-    await disconnectGoogle();
-    setGoogleStatus((prev) => ({ configured: prev.configured, connected: false }));
-    showToast('Disconnected Google account.');
+  const handleDisconnectGoogle = async (email?: string) => {
+    await disconnectGoogle(email);
+    const updated = await getGoogleStatus();
+    setGoogleStatus(updated);
+    if (!updated.connected) setGoogleCalendars([]);
+    showToast(email ? `Disconnected ${email}.` : 'Disconnected all Google accounts.');
   };
 
   // Check Google connection status on mount & handle OAuth redirect query params
@@ -939,7 +1025,7 @@ export const App: React.FC = () => {
     if (!id) return;
     const target = state.emails.find((e) => e.id === id);
     if (target?.unread && target.gmailMessageId && googleStatus.connected) {
-      void modifyGmailMessage('markRead', target.gmailMessageId).catch(() => undefined);
+      void modifyGmailMessage('markRead', target.gmailMessageId, target.accountEmail).catch(() => undefined);
     }
     setState((s) => ({
       ...s,
@@ -963,7 +1049,7 @@ export const App: React.FC = () => {
       ),
     }));
     if (target.gmailMessageId && googleStatus.connected) {
-      void modifyGmailMessage('archive', target.gmailMessageId).catch(() => {
+      void modifyGmailMessage('archive', target.gmailMessageId, target.accountEmail).catch(() => {
         showToast('Archived locally — could not archive in Gmail.');
       });
     }
@@ -1029,6 +1115,7 @@ export const App: React.FC = () => {
     if (target.gmailMessageId && googleStatus.connected) {
       setReplySending(true);
       void sendGmailReply({
+        accountEmail: target.accountEmail,
         gmailMessageId: target.gmailMessageId,
         gmailThreadId: target.gmailThreadId,
         to: target.fromEmail,
@@ -1431,21 +1518,31 @@ export const App: React.FC = () => {
       if (isEdit && newEvents[0]) {
         const ev = newEvents[0];
         if (ev.googleEventId && !ev.googleReadOnly) {
-          void upsertGoogleEvent('update', ev, ev.googleEventId, ev.googleCalendarId).catch(() => {
+          void upsertGoogleEvent('update', ev, ev.googleEventId, ev.googleCalendarId, ev.accountEmail).catch(() => {
             showToast('Updated locally — Google Calendar sync failed.');
           });
         }
       } else {
         for (const ev of newEvents) {
-          void upsertGoogleEvent('create', ev)
-            .then((gid) => {
-              if (!gid) return;
+          void upsertGoogleEvent('create', ev, undefined, ev.googleCalendarId, ev.accountEmail)
+            .then((saved) => {
+              if (!saved.googleEventId) return;
               setState((s) => ({
                 ...s,
-                events: s.events.map((e) => (e.id === ev.id ? { ...e, googleEventId: gid, source: 'google' } : e)),
+                events: s.events.map((e) =>
+                  e.id === ev.id
+                    ? {
+                        ...e,
+                        googleEventId: saved.googleEventId,
+                        googleCalendarId: saved.googleCalendarId ?? 'primary',
+                        accountEmail: saved.accountEmail,
+                        source: 'google',
+                      }
+                    : e
+                ),
               }));
             })
-            .catch(() => undefined);
+            .catch(() => showToast('Saved locally — could not push event to Google Calendar.'));
         }
       }
     }
@@ -1483,7 +1580,8 @@ export const App: React.FC = () => {
           notes: existing.notes,
         },
         existing.googleEventId,
-        existing.googleCalendarId
+        existing.googleCalendarId,
+        existing.accountEmail
       ).catch(() => showToast('Moved locally — Google Calendar sync failed.'));
     }
 
@@ -1521,7 +1619,7 @@ export const App: React.FC = () => {
       tasks: s.tasks.map((t) => (t.scheduledEventId === id ? { ...t, scheduledEventId: undefined } : t)),
     }));
     if (removed.googleEventId && !removed.googleReadOnly && googleStatus.connected) {
-      void deleteGoogleEvent(removed.googleEventId, removed.googleCalendarId).catch(() => {
+      void deleteGoogleEvent(removed.googleEventId, removed.googleCalendarId, removed.accountEmail).catch(() => {
         showToast('Deleted locally — could not remove from Google Calendar.');
       });
     }
@@ -2886,6 +2984,10 @@ export const App: React.FC = () => {
         onRunAgent={openAgentWithPrompt}
         onOpenPlanDay={() => setPlanDayDate(today)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenSettings={(tab = 'appearance') => {
+          setSettingsInitialTab(tab);
+          setSettingsOpen(true);
+        }}
         onToggleTheme={handleToggleTheme}
         resolvedTheme={resolvedTheme}
       />
@@ -2962,8 +3064,15 @@ export const App: React.FC = () => {
           setStudyOverlay('closed');
           setStudyMinimized(false);
           setPeekTarget(null);
+          if (pendingSaveRef.current !== null) {
+            window.clearTimeout(pendingSaveRef.current);
+            pendingSaveRef.current = null;
+          }
+          quotaWarnedRef.current = false;
+          const nextSeed = buildSeedState();
+          latestStateRef.current = nextSeed;
           clearState();
-          setState(buildSeedState());
+          setState(nextSeed);
           setSelectedEmailId(null);
           setSelectedNoteId(null);
           showToast('Reset to sample semester data and unlinked local folder.');
@@ -2971,11 +3080,12 @@ export const App: React.FC = () => {
         onOpenLanding={() => setLandingOpen(true)}
         onShowToast={showToast}
         googleStatus={googleStatus}
+        googleCalendars={googleCalendars}
         gmailSyncing={gmailSyncing}
         gcalSyncing={gcalSyncing}
         onSyncGmail={() => void handleSyncGmail(false)}
         onSyncGoogleCalendar={() => void handleSyncGoogleCalendar(false)}
-        onDisconnectGoogle={() => void handleDisconnectGoogle()}
+        onDisconnectGoogle={(email) => void handleDisconnectGoogle(email)}
       />
 
       <LandingOverlay

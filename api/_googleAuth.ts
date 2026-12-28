@@ -1,8 +1,16 @@
-// Shared Google OAuth + AES-256-GCM encrypted HttpOnly cookie helper (Node.js runtime).
+// Shared Google OAuth + multi-account AES-256-GCM encrypted HttpOnly cookie helper (Node.js runtime).
 // Leading underscore prevents Vercel from exposing this file as a public HTTP route.
+// Supports up to 3 connected Google accounts in separate HttpOnly cookies (stays well under the 4 KB cookie cap).
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE = 'almanac_g_session';
+export const SESSION_SLOTS = [
+  'almanac_g_session',
+  'almanac_g_session_2',
+  'almanac_g_session_3',
+] as const;
+export type SessionSlotName = (typeof SESSION_SLOTS)[number];
+
 export const STATE_COOKIE = 'almanac_oauth_state';
 
 export const GOOGLE_SCOPES = [
@@ -19,6 +27,12 @@ export interface GoogleSessionData {
   refreshToken: string;
   expiresAt: number; // ms epoch
   email: string;
+}
+
+export interface ValidAccountSession {
+  slot: SessionSlotName;
+  session: GoogleSessionData;
+  setCookie?: string;
 }
 
 export function isGoogleConfigured(): boolean {
@@ -40,8 +54,14 @@ function getEncryptionKey(): Buffer {
 
 export function getRequestOrigin(request: Request): string {
   const url = new URL(request.url);
-  const proto = request.headers.get('x-forwarded-proto')?.split(',')[0].trim() || url.protocol.replace(':', '');
-  const host = request.headers.get('x-forwarded-host')?.split(',')[0].trim() || request.headers.get('host') || url.host;
+  const rawProto = request.headers.get('x-forwarded-proto')?.split(',')[0].trim() || url.protocol.replace(':', '');
+  const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'https';
+  const rawHost =
+    request.headers.get('x-forwarded-host')?.split(',')[0].trim() ||
+    request.headers.get('host') ||
+    url.host;
+  // Strip any unexpected characters from forwarded host headers
+  const host = rawHost.replace(/[^A-Za-z0-9.:-]/g, '') || url.host;
   return `${proto}://${host}`;
 }
 
@@ -144,20 +164,15 @@ export function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ab, bb);
 }
 
-export async function getValidSession(
-  request: Request
-): Promise<{ session: GoogleSessionData; setCookie?: string } | null> {
-  if (!isGoogleConfigured()) return null;
-  const cookies = parseCookies(request);
-  const session = decryptSession(cookies[SESSION_COOKIE]);
-  if (!session) return null;
-
-  // Still valid with 60s safety margin
+async function refreshSlotSession(
+  slot: SessionSlotName,
+  session: GoogleSessionData,
+  secure: boolean
+): Promise<{ valid: ValidAccountSession | null; clearCookie?: string }> {
   if (session.expiresAt > Date.now() + 60_000) {
-    return { session };
+    return { valid: { slot, session } };
   }
 
-  // Refresh access token seamlessly using stored refresh_token
   const { clientId, clientSecret } = getClientCreds();
   try {
     const resp = await fetch('https://oauth2.googleapis.com/token', {
@@ -170,27 +185,93 @@ export async function getValidSession(
         grant_type: 'refresh_token',
       }),
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      // Clear stale/revoked session cookie cleanly so future requests stop failing silently
+      return {
+        valid: null,
+        clearCookie: buildCookieHeader(slot, '', 0, secure),
+      };
+    }
     const tok = (await resp.json()) as {
       access_token?: string;
       expires_in?: number;
       refresh_token?: string;
     };
-    if (!tok.access_token) return null;
+    if (!tok.access_token) {
+      return { valid: null, clearCookie: buildCookieHeader(slot, '', 0, secure) };
+    }
     const updated: GoogleSessionData = {
       accessToken: tok.access_token,
       refreshToken: tok.refresh_token || session.refreshToken,
       expiresAt: Date.now() + (tok.expires_in ?? 3600) * 1000,
       email: session.email,
     };
-    const setCookie = buildCookieHeader(
-      SESSION_COOKIE,
-      encryptSession(updated),
-      60 * 60 * 24 * 30,
-      isHttpsRequest(request)
-    );
-    return { session: updated, setCookie };
+    const setCookie = buildCookieHeader(slot, encryptSession(updated), 60 * 60 * 24 * 30, secure);
+    return { valid: { slot, session: updated, setCookie } };
   } catch {
-    return null;
+    return { valid: null };
   }
+}
+
+export async function getAllValidSessions(
+  request: Request
+): Promise<{ sessions: ValidAccountSession[]; setCookies: string[] }> {
+  if (!isGoogleConfigured()) return { sessions: [], setCookies: [] };
+  const cookies = parseCookies(request);
+  const secure = isHttpsRequest(request);
+  const results = await Promise.all(
+    SESSION_SLOTS.map(async (slot) => {
+      const dec = decryptSession(cookies[slot]);
+      if (!dec) return null;
+      return refreshSlotSession(slot, dec, secure);
+    })
+  );
+
+  const sessions: ValidAccountSession[] = [];
+  const setCookies: string[] = [];
+  const seenEmails = new Set<string>();
+  for (const res of results) {
+    if (!res) continue;
+    if (res.clearCookie) setCookies.push(res.clearCookie);
+    if (res.valid) {
+      const key = res.valid.session.email.toLowerCase();
+      if (seenEmails.has(key)) continue;
+      seenEmails.add(key);
+      if (res.valid.setCookie) setCookies.push(res.valid.setCookie);
+      sessions.push(res.valid);
+    }
+  }
+  return { sessions, setCookies };
+}
+
+export async function getValidSession(
+  request: Request,
+  preferredEmail?: string
+): Promise<{ session: GoogleSessionData; setCookie?: string; setCookies: string[] } | null> {
+  const { sessions, setCookies } = await getAllValidSessions(request);
+  if (sessions.length === 0) return null;
+  const pick = preferredEmail
+    ? sessions.find((s) => s.session.email.toLowerCase() === preferredEmail.toLowerCase())
+    : sessions[0];
+  if (!pick) return null;
+  return { session: pick.session, setCookie: pick.setCookie, setCookies };
+}
+
+export function pickTargetSlotForEmail(
+  request: Request,
+  email: string
+): SessionSlotName {
+  const cookies = parseCookies(request);
+  const target = email.toLowerCase();
+  // Reuse existing slot if re-connecting same account
+  for (const slot of SESSION_SLOTS) {
+    const dec = decryptSession(cookies[slot]);
+    if (dec && dec.email.toLowerCase() === target) return slot;
+  }
+  // Otherwise take first empty slot
+  for (const slot of SESSION_SLOTS) {
+    if (!decryptSession(cookies[slot])) return slot;
+  }
+  // All 3 full — replace the last slot
+  return SESSION_SLOTS[SESSION_SLOTS.length - 1];
 }

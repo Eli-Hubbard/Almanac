@@ -349,12 +349,25 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   const selectedIdRef = useRef<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const showLabelsRef = useRef(showLabels);
+  const graphOverlayOpen = studyOverlayOpen || reservePrompt !== null || wallCalendarOpen;
+  const graphOverlayOpenRef = useRef(graphOverlayOpen);
+  const graphLoopCtrlRef = useRef<{ pause: () => void; wake: () => void } | null>(null);
   const autoRotateRef = useRef(true);
   const cameraGoalRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const nodePosMapRef = useRef<Map<string, THREE.Vector3>>(new Map());
 
   selectedIdRef.current = selectedGraphId;
   showLabelsRef.current = showLabels;
+  graphOverlayOpenRef.current = graphOverlayOpen;
+
+  useEffect(() => {
+    if (graphOverlayOpen) {
+      hoveredIdRef.current = null;
+      graphLoopCtrlRef.current?.pause();
+    } else {
+      graphLoopCtrlRef.current?.wake();
+    }
+  }, [graphOverlayOpen]);
 
   const handleLibraryItemsBuilt = useCallback((items: LibraryItemRef[], bayNames: string[]) => {
     setLibItems(items);
@@ -446,7 +459,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
       setWebglFailed(false);
     } catch {
       setWebglFailed(true);
@@ -462,7 +475,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 560;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
     renderer.setSize(width, height);
     renderer.setClearColor(bgHex, 1);
     container.innerHTML = '';
@@ -570,6 +583,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     };
     const onMove = (ev: PointerEvent) => {
+      if (graphOverlayOpenRef.current) return;
       updatePt(ev);
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(positioned.map((p) => p.mesh), false);
@@ -578,6 +592,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       hoveredIdRef.current = id;
     };
     const onDown = (ev: PointerEvent) => {
+      if (graphOverlayOpenRef.current) return;
       downPt.x = ev.clientX;
       downPt.y = ev.clientY;
       cameraGoalRef.current = null;
@@ -585,6 +600,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       controls.autoRotate = false;
     };
     const onUp = (ev: PointerEvent) => {
+      if (graphOverlayOpenRef.current) return;
       if (Math.hypot(ev.clientX - downPt.x, ev.clientY - downPt.y) > 5) return;
       updatePt(ev);
       raycaster.setFromCamera(pointer, camera);
@@ -598,22 +614,14 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
     let stageW = width;
     let stageH = height;
-    const onResize = () => {
-      stageW = container.clientWidth || 800;
-      stageH = container.clientHeight || 560;
-      camera.aspect = stageW / stageH;
-      camera.updateProjectionMatrix();
-      renderer.setSize(stageW, stageH);
-    };
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
-    ro?.observe(container);
-    window.addEventListener('resize', onResize);
+    let disposed = false;
+    let animId = 0;
+    let lastRenderAt = 0;
+    let forceRender = true;
+    const minFrameMs = 33;
 
     const proj = new THREE.Vector3();
-    let animId = 0;
-    const tick = () => {
-      animId = requestAnimationFrame(tick);
-      if (document.hidden) return;
+    const renderFrame = () => {
       controls.autoRotate = autoRotateRef.current;
       if (cameraGoalRef.current) {
         camera.position.lerp(cameraGoalRef.current.pos, 0.08);
@@ -666,10 +674,74 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         el.dataset.active = item.node.id === focusId ? '1' : '0';
       }
     };
-    tick();
+
+    const pauseLoop = () => {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+    };
+
+    const tick = (now: number) => {
+      animId = 0;
+      if (disposed || document.hidden || graphOverlayOpenRef.current) return;
+      if (!forceRender && lastRenderAt > 0 && now - lastRenderAt < minFrameMs) {
+        animId = requestAnimationFrame(tick);
+        return;
+      }
+      forceRender = false;
+      lastRenderAt = now;
+      renderFrame();
+      if (!disposed && !document.hidden && !graphOverlayOpenRef.current) {
+        animId = requestAnimationFrame(tick);
+      }
+    };
+
+    const wakeLoop = () => {
+      if (disposed || document.hidden || graphOverlayOpenRef.current) return;
+      if (!animId) {
+        forceRender = true;
+        animId = requestAnimationFrame(tick);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) pauseLoop();
+      else wakeLoop();
+    };
+
+    const onResize = () => {
+      stageW = container.clientWidth || 800;
+      stageH = container.clientHeight || 560;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      camera.aspect = stageW / stageH;
+      camera.updateProjectionMatrix();
+      renderer.setSize(stageW, stageH);
+      forceRender = true;
+      if (document.hidden || graphOverlayOpenRef.current) {
+        if (!disposed) renderFrame();
+      } else {
+        wakeLoop();
+      }
+    };
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    ro?.observe(container);
+    window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    graphLoopCtrlRef.current = { pause: pauseLoop, wake: wakeLoop };
+
+    // Paint initial frame so canvas isn't blank even if mounted behind an overlay
+    renderFrame();
+    lastRenderAt = performance.now();
+    forceRender = false;
+    wakeLoop();
 
     return () => {
-      cancelAnimationFrame(animId);
+      disposed = true;
+      pauseLoop();
+      graphLoopCtrlRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       ro?.disconnect();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointermove', onMove);
@@ -770,7 +842,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             onSelectComputer={onExitLibrary}
             onHoverPropChange={setHoveredProp}
             onItemsBuilt={handleLibraryItemsBuilt}
-            overlayOpen={studyOverlayOpen || reservePrompt !== null || wallCalendarOpen}
+            overlayOpen={graphOverlayOpen}
             standUpSignal={standUpSignal}
             resetSignal={resetSignal}
           />

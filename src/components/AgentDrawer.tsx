@@ -183,6 +183,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                         style={{
                           background: 'var(--paper)',
                           border: '1px solid var(--rule-soft)',
+                          borderRadius: 'var(--radius)',
                           padding: '6px 9px',
                           fontSize: 12,
                         }}
@@ -254,8 +255,13 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
             </div>
           ))}
           {busy && (
-            <div className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Thinking…
+            <div className="thinking-dots" role="status" aria-live="polite" aria-label="Thinking">
+              <span className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Thinking
+              </span>
+              <span className="thinking-dot" aria-hidden="true" />
+              <span className="thinking-dot" aria-hidden="true" />
+              <span className="thinking-dot" aria-hidden="true" />
             </div>
           )}
           <div ref={endRef} />
