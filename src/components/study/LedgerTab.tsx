@@ -21,99 +21,6 @@ export interface LedgerTabProps {
   onShowToast: (text: string) => void;
 }
 
-const LEDGER_FALLBACK_CSS = `
-@layer ledger-fallback {
-  .ledger-tab {
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
-    padding: 4px 0 36px;
-    min-width: 0;
-  }
-
-  .ledger-section {
-    background: var(--paper-card);
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius-lg);
-    padding: clamp(18px, 3vw, 28px);
-    box-shadow: var(--shadow-soft);
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .ledger-section-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 14px;
-    flex-wrap: wrap;
-    padding-bottom: 16px;
-    border-bottom: 1px solid var(--rule-soft);
-  }
-
-  .ledger-kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 12px;
-  }
-
-  .ledger-kpi {
-    background: var(--paper-tint);
-    border: 1px solid var(--rule-soft);
-    border-radius: var(--radius);
-    padding: 14px 16px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .ledger-tone-sage {
-    --ledger-tone-fg: #265942;
-    --ledger-tone-bg: #e4efe9;
-    --ledger-tone-border: rgba(38, 89, 66, 0.22);
-  }
-  :root[data-theme='dark'] .ledger-tone-sage {
-    --ledger-tone-fg: #7fd1a6;
-    --ledger-tone-bg: rgba(74, 158, 114, 0.14);
-    --ledger-tone-border: rgba(127, 209, 166, 0.26);
-  }
-
-  .ledger-bar-track {
-    width: 100%;
-    height: 8px;
-    border-radius: 999px;
-    background: var(--paper-deep);
-    overflow: hidden;
-  }
-
-  .ledger-bar-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--accent);
-    transition: width 360ms var(--ease-lux);
-  }
-
-  .ledger-stamp {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 13px;
-    border-radius: 6px;
-    border: 1.5px solid var(--ledger-tone-border);
-    outline: 1px dashed var(--ledger-tone-border);
-    outline-offset: 2px;
-    background: var(--ledger-tone-bg);
-    color: var(--ledger-tone-fg);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    transform: rotate(-1.5deg);
-    white-space: nowrap;
-  }
-}
-`;
-
 export const LedgerTab: React.FC<LedgerTabProps> = ({
   study,
   courses,
@@ -182,8 +89,6 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
 
   return (
     <div className="ledger-tab pane-enter">
-      <style>{LEDGER_FALLBACK_CSS}</style>
-
       {/* Section 1: 91-Day Ink Heatmap & Subject Hours */}
       <section className="ledger-section" aria-labelledby="ledger-heatmap-heading">
         <div className="ledger-section-head">

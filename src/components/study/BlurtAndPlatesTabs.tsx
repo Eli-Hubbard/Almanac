@@ -29,11 +29,11 @@ import {
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-const RATING_OPTIONS: Array<{ rating: FsrsRating; label: string; hint: string; color: string }> = [
-  { rating: 1, label: 'Again', hint: 'Missed', color: '#c24930' },
-  { rating: 2, label: 'Hard', hint: 'Shaky', color: '#b3731f' },
-  { rating: 3, label: 'Good', hint: 'Solid', color: '#3e8a64' },
-  { rating: 4, label: 'Easy', hint: 'Instant', color: '#2f6b9a' },
+const RATING_OPTIONS: Array<{ rating: FsrsRating; label: string; hint: string; toneClass: string; color: string }> = [
+  { rating: 1, label: 'Again', hint: 'Missed', toneClass: 'is-again', color: 'var(--tone-danger)' },
+  { rating: 2, label: 'Hard', hint: 'Shaky', toneClass: 'is-hard', color: 'var(--tone-warn)' },
+  { rating: 3, label: 'Good', hint: 'Solid', toneClass: 'is-good', color: 'var(--tone-ok)' },
+  { rating: 4, label: 'Easy', hint: 'Instant', toneClass: 'is-easy', color: 'var(--accent-ink)' },
 ];
 
 function formatElapsed(seconds: number): string {
@@ -309,16 +309,6 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
         margin: '0 auto',
       }}
     >
-      {/* Compact Header */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 }}>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 500, margin: 0, color: 'var(--ink)' }}>
-          Recall Sheet
-        </h2>
-        <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-          Hide a note, type what you remember &amp; check gaps in red ink
-        </span>
-      </div>
-
       {/* Top Toolbar */}
       <div
         className="study-blurt-toolbar"
@@ -408,7 +398,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
               color: mode === 'blank' ? 'var(--ink)' : 'var(--ink-muted)',
               boxShadow: mode === 'blank' ? 'var(--shadow-soft)' : 'none',
               cursor: 'pointer',
-              transition: 'all 160ms var(--ease)',
+              transition: 'background-color 160ms var(--ease-lux), color 160ms var(--ease-lux), box-shadow 160ms var(--ease-lux)',
             }}
           >
             Blank Sheet
@@ -426,7 +416,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
               color: mode === 'cues' ? 'var(--ink)' : 'var(--ink-muted)',
               boxShadow: mode === 'cues' ? 'var(--shadow-soft)' : 'none',
               cursor: 'pointer',
-              transition: 'all 160ms var(--ease)',
+              transition: 'background-color 160ms var(--ease-lux), color 160ms var(--ease-lux), box-shadow 160ms var(--ease-lux)',
             }}
           >
             Heading Cues
@@ -490,13 +480,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
       {/* Main Writing Sheet (before grading) */}
       {!result && (
         <div
-          className="study-blurt-stage"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: mode === 'cues' ? 'minmax(220px, 280px) minmax(0, 1fr)' : 'minmax(0, 1fr)',
-            gap: 16,
-            alignItems: 'stretch',
-          }}
+          className={`study-blurt-stage${mode === 'cues' ? ' has-cues' : ''}`}
         >
           {mode === 'cues' && (
             <aside
@@ -666,7 +650,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                 style={{
                   border: 'none',
                   background: draft.trim() ? 'var(--accent)' : 'var(--paper-deep)',
-                  color: draft.trim() ? '#fffaf6' : 'var(--ink-faint)',
+                  color: draft.trim() ? '#fff' : 'var(--ink-faint)',
                   borderRadius: 'var(--radius-sm)',
                   padding: '9px 18px',
                   fontFamily: 'var(--font-sans)',
@@ -674,7 +658,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                   fontWeight: 600,
                   letterSpacing: '0.01em',
                   cursor: draft.trim() ? 'pointer' : 'not-allowed',
-                  transition: 'all 160ms var(--ease)',
+                  transition: 'background-color 160ms var(--ease-lux), color 160ms var(--ease-lux), transform 140ms var(--ease-lux)',
                 }}
               >
                 Check Gaps in Red Ink
@@ -715,8 +699,8 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                   minWidth: 108,
                   padding: '12px 16px',
                   borderRadius: 'var(--radius)',
-                  border: '1.5px solid rgba(194, 73, 48, 0.45)',
-                  background: 'rgba(194, 73, 48, 0.08)',
+                  border: '1.5px solid var(--tone-danger-border)',
+                  background: 'var(--tone-danger-bg)',
                   textAlign: 'center',
                 }}
               >
@@ -737,7 +721,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                     fontSize: 10.5,
                     letterSpacing: '0.09em',
                     textTransform: 'uppercase',
-                    color: '#c24930',
+                    color: 'var(--tone-danger)',
                     marginTop: 5,
                   }}
                 >
@@ -792,8 +776,8 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                     border: 'none',
                     borderRadius: 'var(--radius-sm)',
                     padding: '9px 15px',
-                    background: savedForAttempt ? 'rgba(62, 138, 100, 0.16)' : 'var(--accent)',
-                    color: savedForAttempt ? '#3e8a64' : '#fffaf6',
+                    background: savedForAttempt ? 'var(--tone-ok-bg)' : 'var(--accent)',
+                    color: savedForAttempt ? 'var(--tone-ok)' : '#fff',
                     fontSize: 13,
                     fontWeight: 600,
                     cursor: savedForAttempt ? 'default' : 'pointer',
@@ -882,7 +866,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                 fontSize: 11,
                 letterSpacing: '0.08em',
                 textTransform: 'uppercase',
-                color: '#3e8a64',
+                color: 'var(--tone-ok)',
               }}
             >
               <IconCheck size={13} />
@@ -901,8 +885,8 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                       gap: 6,
                       padding: '5px 11px',
                       borderRadius: 'var(--radius-pill)',
-                      background: 'rgba(62, 138, 100, 0.13)',
-                      border: '1px solid rgba(62, 138, 100, 0.36)',
+                      background: 'var(--tone-ok-bg)',
+                      border: '1px solid var(--tone-ok-border)',
                       color: 'var(--ink)',
                       fontSize: 13,
                     }}
@@ -912,7 +896,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                         width: 6,
                         height: 6,
                         borderRadius: '50%',
-                        background: '#3e8a64',
+                        background: 'var(--tone-ok)',
                         flexShrink: 0,
                       }}
                     />
@@ -931,7 +915,7 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
           <div
             style={{
               background: 'var(--paper-card)',
-              border: '1px solid rgba(194, 73, 48, 0.28)',
+              border: '1px solid var(--tone-danger-border)',
               borderRadius: 'var(--radius)',
               padding: '18px 20px',
             }}
@@ -952,13 +936,13 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                   fontSize: 11,
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
-                  color: '#c24930',
+                  color: 'var(--tone-danger)',
                 }}
               >
                 Red-Pen Missed Concepts ({missedConcepts.length})
               </div>
               {missedConcepts.length === 0 && result.totalCount > 0 && (
-                <span style={{ fontSize: 12.5, color: '#3e8a64', fontWeight: 500 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--tone-ok)', fontWeight: 500 }}>
                   Clean sweep — every tracked concept recalled.
                 </span>
               )}
@@ -977,8 +961,8 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                     key={`${c.label}-${idx}`}
                     className="study-blurt-pill missed"
                     style={{
-                      background: 'rgba(194, 73, 48, 0.08)',
-                      border: '1px solid rgba(194, 73, 48, 0.34)',
+                      background: 'var(--tone-danger-bg)',
+                      border: '1px solid var(--tone-danger-border)',
                       borderRadius: 'var(--radius-sm)',
                       padding: '11px 13px',
                       display: 'flex',
@@ -1003,10 +987,10 @@ export const BlurtTab: React.FC<BlurtTabProps> = ({
                           fontSize: 10,
                           textTransform: 'uppercase',
                           letterSpacing: '0.06em',
-                          color: '#c24930',
+                          color: 'var(--tone-danger)',
                           padding: '2px 6px',
                           borderRadius: 'var(--radius-pill)',
-                          border: '1px solid rgba(194, 73, 48, 0.35)',
+                          border: '1px solid var(--tone-danger-border)',
                           flexShrink: 0,
                         }}
                       >
@@ -1741,7 +1725,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
         display: 'flex',
         flexDirection: 'column',
         gap: 14,
-        transition: 'all 160ms var(--ease)',
+        transition: 'background-color 160ms var(--ease-lux), border-color 160ms var(--ease-lux)',
       }}
     >
       <div
@@ -1900,7 +1884,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
             borderRadius: 'var(--radius-sm)',
             padding: '8px 16px',
             background: 'var(--accent)',
-            color: '#fffaf6',
+            color: '#fff',
             fontSize: 13.5,
             fontWeight: 600,
             cursor: uploading ? 'wait' : 'pointer',
@@ -1956,16 +1940,6 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
         margin: '0 auto',
       }}
     >
-      {/* Compact Header */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 }}>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 500, margin: 0, color: 'var(--ink)' }}>
-          Trace Plates
-        </h2>
-        <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-          Diagram hide-and-quiz: cover labels on any photo, chart, or anatomy image and test yourself
-        </span>
-      </div>
-
       {/* Top Plate Bar */}
       <div
         className="study-plates-toolbar"
@@ -1994,7 +1968,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
               borderRadius: 'var(--radius-sm)',
               padding: '7px 13px',
               background: 'var(--accent)',
-              color: '#fffaf6',
+              color: '#fff',
               fontSize: 13,
               fontWeight: 600,
               cursor: 'pointer',
@@ -2112,15 +2086,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
 
       {/* Main Plate Workspace */}
       {plates.length > 0 && activePlate && (
-        <div
-          className="study-plates-layout"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(200px, 248px) minmax(0, 1fr)',
-            gap: 16,
-            alignItems: 'start',
-          }}
-        >
+        <div className="study-plates-layout">
           {/* Left Plate Library List */}
           <aside
             className="study-plates-list"
@@ -2166,7 +2132,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 3,
-                    transition: 'all 140ms var(--ease)',
+                    transition: 'background-color 140ms var(--ease-lux), border-color 140ms var(--ease-lux), color 140ms var(--ease-lux), transform 140ms var(--ease-lux)',
                   }}
                 >
                   <span
@@ -2260,8 +2226,8 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                           border: 'none',
                           borderRadius: 'var(--radius-sm)',
                           padding: '6px 11px',
-                          background: '#c24930',
-                          color: '#fffaf6',
+                          background: 'var(--tone-danger)',
+                          color: '#fff',
                           fontSize: 12.5,
                           fontWeight: 600,
                           cursor: 'pointer',
@@ -2402,7 +2368,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                                 top: `${rect.y * 100}%`,
                                 width: `${rect.w * 100}%`,
                                 height: `${rect.h * 100}%`,
-                                border: '1px dashed rgba(92, 86, 78, 0.35)',
+                                border: '1px dashed var(--rule-strong)',
                                 borderRadius: 4,
                                 pointerEvents: 'none',
                                 boxSizing: 'border-box',
@@ -2435,23 +2401,23 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                               cursor: isTarget && !revealed ? 'pointer' : 'default',
                               border: isTarget
                                 ? isRevealedTarget
-                                  ? '2px dashed #3e8a64'
+                                  ? '2px dashed var(--tone-ok)'
                                   : '2px solid var(--accent)'
-                                : '1px solid rgba(128, 96, 52, 0.52)',
+                                : '1px solid var(--rule-strong)',
                               background: isRevealedTarget
-                                ? 'rgba(62, 138, 100, 0.08)'
+                                ? 'var(--tone-ok-bg)'
                                 : isTarget
-                                ? '#f7e0ce'
-                                : '#e8dcc2',
-                              color: isTarget ? '#8f2e12' : '#3d3326',
+                                ? 'var(--accent-wash)'
+                                : 'var(--paper-deep)',
+                              color: isTarget ? 'var(--accent-ink)' : 'var(--ink)',
                               fontFamily: 'var(--font-mono)',
                               fontSize: 11,
                               fontWeight: isTarget ? 700 : 500,
                               boxShadow: isTarget && !isRevealedTarget
-                                ? '0 0 0 3px rgba(201, 74, 34, 0.22)'
-                                : 'inset 0 0 0 1px rgba(255, 252, 244, 0.55)',
+                                ? '0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent)'
+                                : 'inset 0 0 0 1px var(--paper-card)',
                               transform: isRevealedTarget ? 'translateY(-2px)' : 'none',
-                              transition: 'all 200ms var(--ease)',
+                              transition: 'background-color 180ms var(--ease-lux), border-color 180ms var(--ease-lux), color 180ms var(--ease-lux), transform 180ms var(--ease-lux)',
                             }}
                           >
                             {isRevealedTarget ? null : isTarget ? '?' : ''}
@@ -2478,19 +2444,22 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                             borderRadius: 4,
                             boxSizing: 'border-box',
                             background: isSelected
-                              ? 'rgba(247, 228, 208, 0.84)'
-                              : 'rgba(236, 222, 192, 0.72)',
+                              ? 'color-mix(in srgb, var(--accent-wash) 88%, transparent)'
+                              : 'color-mix(in srgb, var(--paper-deep) 80%, transparent)',
                             border: isSelected
                               ? '2px solid var(--accent)'
-                              : '1px solid rgba(128, 96, 52, 0.62)',
+                              : '1px solid var(--rule-strong)',
                             boxShadow: isSelected
-                              ? '0 0 0 2px rgba(201, 74, 34, 0.25)'
-                              : 'inset 0 0 0 1px rgba(255, 252, 244, 0.5)',
-                            color: '#2d2419',
+                              ? '0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent)'
+                              : 'inset 0 0 0 1px color-mix(in srgb, var(--paper-card) 50%, transparent)',
+                            color: 'var(--ink)',
                             fontFamily: 'var(--font-mono)',
-                            fontSize: 10.5,
+                            fontSize: 'clamp(7px, 2vw, 10.5px)',
                             fontWeight: 600,
-                            padding: '2px 5px',
+                            lineHeight: 1,
+                            padding: '0 2px',
+                            maxWidth: '100%',
+                            minWidth: 0,
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
@@ -2501,7 +2470,17 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                           }}
                           title={`${rect.label} (click to rename or delete)`}
                         >
-                          {rect.label || idx + 1}
+                          <span
+                            style={{
+                              maxWidth: '100%',
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {rect.w < 0.09 ? `#${idx + 1}` : rect.label || idx + 1}
+                          </span>
                         </button>
                       );
                     })}
@@ -2515,7 +2494,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                           top: `${draftPreview.y * 100}%`,
                           width: `${draftPreview.w * 100}%`,
                           height: `${draftPreview.h * 100}%`,
-                          background: 'rgba(242, 222, 184, 0.6)',
+                          background: 'color-mix(in srgb, var(--accent-wash) 65%, transparent)',
                           border: '1.5px dashed var(--accent)',
                           borderRadius: 4,
                           pointerEvents: 'none',
@@ -2597,7 +2576,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                         <strong style={{ color: 'var(--ink)' }}>
                           Cover {Math.min(quizCursor + 1, quizQueue.length)} of {quizQueue.length}
                         </strong>{' '}
-                        · Recall the highlighted terracotta cover before revealing.
+                        · Recall the highlighted accent cover before revealing.
                       </div>
                       <button
                         type="button"
@@ -2611,7 +2590,7 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                           borderRadius: 'var(--radius-sm)',
                           padding: '9px 18px',
                           background: 'var(--accent)',
-                          color: '#fffaf6',
+                          color: '#fff',
                           fontSize: 13.5,
                           fontWeight: 600,
                           cursor: 'pointer',
@@ -2663,20 +2642,12 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                           <button
                             key={opt.rating}
                             type="button"
+                            className={`study-rate-btn ${opt.toneClass}`}
                             onClick={() => handleRateRect(opt.rating)}
                             style={{
-                              border: `1px solid ${opt.color}55`,
-                              background: 'var(--paper-card)',
-                              color: 'var(--ink)',
-                              borderRadius: 'var(--radius-sm)',
-                              padding: '7px 14px',
                               minWidth: 80,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'center',
-                              gap: 2,
-                              transition: 'all 140ms var(--ease)',
+                              minHeight: 48,
+                              padding: '7px 14px',
                             }}
                           >
                             <span style={{ fontSize: 13, fontWeight: 600, color: opt.color }}>
@@ -2806,9 +2777,9 @@ export const PlatesTab: React.FC<PlatesTabProps> = ({
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 5,
-                        border: '1px solid rgba(194, 73, 48, 0.45)',
+                        border: '1px solid var(--tone-danger-border)',
                         background: 'var(--paper-elevated)',
-                        color: '#c24930',
+                        color: 'var(--tone-danger)',
                         borderRadius: 'var(--radius-sm)',
                         padding: '6px 11px',
                         fontSize: 12.5,

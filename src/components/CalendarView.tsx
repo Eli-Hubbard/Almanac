@@ -131,6 +131,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [agentBarOpen, setAgentBarOpen] = useState(false);
   const [dragEventId, setDragEventId] = useState<string | null>(null);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverSlot, setDragOverSlot] = useState<string | null>(null);
   const [calMenuOpen, setCalMenuOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const calMenuRef = useRef<HTMLDivElement>(null);
@@ -191,6 +192,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const handleSlotDrop = (e: React.DragEvent, dateKey: string, hour: number) => {
     e.preventDefault();
+    setDragOverSlot(null);
     const startMin = hour * 60;
     if (dragEventId) {
       onMoveEvent(dragEventId, dateKey, startMin);
@@ -299,6 +301,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               className={`btn btn-sm ${agentBarOpen ? 'btn-soft' : 'btn-ghost'}`}
               onClick={() => setAgentBarOpen((v) => !v)}
               title="Ask Timekeeper"
+              aria-label="Ask Timekeeper"
+              aria-expanded={agentBarOpen}
             >
               ✦
             </button>
@@ -457,6 +461,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button
               key={dk}
               type="button"
+              className="cal-mobile-day-btn"
               onClick={() => onChangeAnchorDate(dk)}
               style={{
                 padding: '6px 2px',
@@ -644,29 +649,38 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       }}
                     >
                       {/* Clickable hour slots */}
-                      {hours.map((h) => (
-                        <div
-                          key={h}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Add block on ${dk} at ${formatMin(h * 60)}`}
-                          onClick={() => onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
+                      {hours.map((h) => {
+                        const slotKey = `${dk}_${h}`;
+                        const isDragOver = dragOverSlot === slotKey;
+                        return (
+                          <div
+                            key={h}
+                            role="button"
+                            tabIndex={0}
+                            className={`cal-hour-slot${isDragOver ? ' drag-over' : ''}`}
+                            aria-label={`Add block on ${dk} at ${formatMin(h * 60)}`}
+                            onClick={() => onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 });
+                              }
+                            }}
+                            onDragOver={(e) => {
                               e.preventDefault();
-                              onCreateEvent({ date: dk, startMin: h * 60, endMin: h * 60 + 60 });
-                            }
-                          }}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={(e) => handleSlotDrop(e, dk, h)}
-                          style={{
-                            height: HOUR_H,
-                            borderBottom: '1px solid var(--rule-soft)',
-                            cursor: 'crosshair',
-                          }}
-                          title={`Add block at ${formatMin(h * 60)}`}
-                        />
-                      ))}
+                              if (dragOverSlot !== slotKey) setDragOverSlot(slotKey);
+                            }}
+                            onDragLeave={() => setDragOverSlot((prev) => (prev === slotKey ? null : prev))}
+                            onDrop={(e) => handleSlotDrop(e, dk, h)}
+                            style={{
+                              height: HOUR_H,
+                              borderBottom: '1px solid var(--rule-soft)',
+                              cursor: 'crosshair',
+                            }}
+                            title={`Add block at ${formatMin(h * 60)}`}
+                          />
+                        );
+                      })}
 
                       {/* Scheduled Events */}
                       {layoutOverlappingEvents(
@@ -686,7 +700,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             type="button"
                             draggable
                             onDragStart={() => setDragEventId(ev.id)}
-                            onDragEnd={() => setDragEventId(null)}
+                            onDragEnd={() => {
+                              setDragEventId(null);
+                              setDragOverSlot(null);
+                            }}
                             onClick={(e) => {
                               e.stopPropagation();
                               onEditEvent(ev);
@@ -825,7 +842,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 key={t.id}
                 draggable
                 onDragStart={() => setDragTaskId(t.id)}
-                onDragEnd={() => setDragTaskId(null)}
+                onDragEnd={() => {
+                  setDragTaskId(null);
+                  setDragOverSlot(null);
+                }}
                 style={{
                   borderRadius: 'var(--radius-sm)',
                   padding: '10px 12px',

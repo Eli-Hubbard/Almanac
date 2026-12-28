@@ -8,7 +8,7 @@ import {
   sendLocalNotification,
 } from '../lib/notifications';
 import { triggerTextDownload } from '../lib/ics';
-import type { GoogleConnectionStatus } from '../lib/google';
+import type { DiscoveredGoogleCalendar, GoogleConnectionStatus } from '../lib/google';
 import { isIosSafari, isStandaloneInstalled, subscribePwaInstall, triggerPwaInstall } from '../lib/pwa';
 import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
 
@@ -32,11 +32,12 @@ interface SettingsModalProps {
   onOpenLanding?: () => void;
   onShowToast?: (text: string) => void;
   googleStatus?: GoogleConnectionStatus;
+  googleCalendars?: DiscoveredGoogleCalendar[];
   gmailSyncing?: boolean;
   gcalSyncing?: boolean;
   onSyncGmail?: () => void;
   onSyncGoogleCalendar?: () => void;
-  onDisconnectGoogle?: () => void;
+  onDisconnectGoogle?: (email?: string) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -59,6 +60,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenLanding,
   onShowToast,
   googleStatus,
+  googleCalendars = [],
   gmailSyncing = false,
   gcalSyncing = false,
   onSyncGmail,
@@ -85,6 +87,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [maxDraft, setMaxDraft] = useState(String(state.schedulePrefs.maxBlockMin));
   const [freeDraft, setFreeDraft] = useState(String(state.schedulePrefs.dailyFreeTargetMin));
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
 
   useEffect(() => {
     const unsub = subscribePwaInstall(setInstallReady);
@@ -233,11 +239,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <label className="field-label" style={{ marginBottom: 10 }}>
                 Theme
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+              <div className="settings-grid-3">
                 {([
-                  { id: 'light' as ThemeMode, label: 'Light', desc: 'Warm paper', bg: '#f9f8f6', ink: '#141414', rule: '#cfcac0' },
-                  { id: 'dark' as ThemeMode, label: 'Dark', desc: 'Lamp-lit desk', bg: '#131210', ink: '#f1eee7', rule: '#3c3730' },
-                  { id: 'system' as ThemeMode, label: 'System', desc: 'Match device', bg: 'linear-gradient(135deg, #f9f8f6 50%, #131210 50%)', ink: '#d94e1f', rule: '#888176' },
+                  { id: 'light' as ThemeMode, label: 'Light', desc: 'Warm paper', bg: '#f6f4ef', ink: '#181614', rule: 'rgba(24, 22, 20, 0.14)' },
+                  { id: 'dark' as ThemeMode, label: 'Dark', desc: 'Lamp-lit desk', bg: '#12110f', ink: '#f0ede6', rule: 'rgba(240, 237, 230, 0.14)' },
+                  { id: 'system' as ThemeMode, label: 'System', desc: 'Match device', bg: 'linear-gradient(135deg, #f6f4ef 50%, #12110f 50%)', ink: '#c94a22', rule: 'rgba(24, 22, 20, 0.2)' },
                 ]).map((opt) => {
                   const selected = activeTheme === opt.id;
                   return (
@@ -271,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {opt.id === 'light' && <IconSun size={18} />}
                         {opt.id === 'dark' && <IconMoon size={18} />}
                         {opt.id === 'system' && (
-                          <span className="font-mono" style={{ fontSize: 11, fontWeight: 600, background: 'var(--paper)', padding: '1px 5px', borderRadius: 2 }}>
+                          <span className="font-mono" style={{ fontSize: 11, fontWeight: 600, background: 'var(--paper)', padding: '1px 6px', borderRadius: 4 }}>
                             AUTO
                           </span>
                         )}
@@ -292,12 +298,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <label className="field-label" style={{ marginBottom: 10 }}>
                 Color Pack
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+              <div className="settings-grid-packs">
                 {([
                   { id: 'almanac' as ThemePackId, label: 'Almanac', desc: 'Linen & terracotta', swatch: '#C94A22', paper: '#F6F4EF', dark: '#12110F' },
                   { id: 'oxford' as ThemePackId, label: 'Oxford', desc: 'Slate navy & brass', swatch: '#284B7A', paper: '#F4F5F8', dark: '#0F131A' },
                   { id: 'botanical' as ThemePackId, label: 'Botanical', desc: 'Ivory & forest sage', swatch: '#2F6B4F', paper: '#F3F6F2', dark: '#0F1511' },
-                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Vellum & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
+                  { id: 'plum' as ThemePackId, label: 'Oxblood', desc: 'Parchment & burgundy', swatch: '#8B2E46', paper: '#F7F3F4', dark: '#171012' },
                   { id: 'amber' as ThemePackId, label: 'Amber', desc: 'Folio & walnut gold', swatch: '#B3731F', paper: '#F7F2E8', dark: '#16120C' },
                   { id: 'mono' as ThemePackId, label: 'Mono', desc: 'Gallery graphite', swatch: '#3A3A3D', paper: '#F5F5F5', dark: '#111112' },
                 ]).map((pack) => {
@@ -335,7 +341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="settings-grid-2">
               <div>
                 <label className="field-label">Your name</label>
                 <input
@@ -358,7 +364,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'schedule' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="settings-grid-2">
               <div>
                 <label className="field-label">Day starts</label>
                 <input
@@ -390,7 +396,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="settings-grid-2">
               <div>
                 <label className="field-label">Default lunch start</label>
                 <input
@@ -419,7 +425,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+            <div className="settings-grid-3" style={{ gap: 12 }}>
               <div>
                 <label className="field-label">Buffer (min)</label>
                 <input
@@ -495,35 +501,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'calendars' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            {/* Real Google Account (Gmail + 2-Way Calendar) */}
+            {/* Real Google Accounts (Multi-Gmail + Shared & 2-Way Calendars) */}
             <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--accent-wash)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
                 <span className="eyebrow" style={{ color: 'var(--accent-ink)' }}>
-                  Google Account · Real Gmail &amp; 2-Way Calendar
+                  Google Accounts · Gmail &amp; Shared Calendars
                 </span>
-                {googleStatus?.connected && (
-                  <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink)' }}>
-                    {googleStatus.email}
-                  </span>
-                )}
+                <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                  {googleStatus?.connected
+                    ? `${googleStatus.accounts?.length || 1} of 3 connected`
+                    : 'Up to 3 accounts'}
+                </span>
               </div>
 
               {googleStatus?.connected ? (
                 <>
-                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
-                    Your session stays in an encrypted cookie on this browser. Replies sent from Inbox go live via Gmail, and calendar edits sync both ways.
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                    {(googleStatus.accounts && googleStatus.accounts.length > 0
+                      ? googleStatus.accounts
+                      : googleStatus.email
+                      ? [{ slot: 'almanac_g_session', email: googleStatus.email }]
+                      : []
+                    ).map((acct) => (
+                      <div
+                        key={acct.slot}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 10px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--paper-card)',
+                          border: '1px solid var(--rule-soft)',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span className="font-mono" style={{ fontSize: 11.5, color: 'var(--ink)', overflowWrap: 'anywhere' }}>
+                          {acct.email}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          onClick={() => onDisconnectGoogle?.(acct.email)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 12 }}>
+                    Connect up to 3 Gmail / Google Workspace accounts. Replies send from the matching inbox, and primary + shared calendars merge automatically.
                   </p>
+
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button type="button" className="btn btn-xs btn-primary" disabled={gmailSyncing} onClick={onSyncGmail}>
                       {gmailSyncing ? 'Syncing Gmail…' : 'Sync Gmail'}
                     </button>
                     <button type="button" className="btn btn-xs btn-soft" disabled={gcalSyncing} onClick={onSyncGoogleCalendar}>
-                      {gcalSyncing ? 'Syncing Calendar…' : 'Sync Google Calendar'}
+                      {gcalSyncing ? 'Syncing Calendar…' : 'Sync Calendars'}
                     </button>
-                    <button type="button" className="btn btn-xs btn-ghost" onClick={onDisconnectGoogle}>
-                      Disconnect
+                    {(googleStatus.accounts?.length || 1) < 3 && (
+                      <a href="/api/google/auth?mode=add" className="btn btn-xs btn-soft">
+                        + Add another inbox
+                      </a>
+                    )}
+                    <button type="button" className="btn btn-xs btn-ghost" onClick={() => onDisconnectGoogle?.()}>
+                      Disconnect all
                     </button>
                   </div>
+
+                  {googleCalendars.length > 0 && (
+                    <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid color-mix(in srgb, var(--ink) 12%, transparent)' }}>
+                      <div className="eyebrow" style={{ marginBottom: 6, fontSize: 9.5 }}>
+                        Discovered Google Calendars ({googleCalendars.length})
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {googleCalendars.map((cal) => (
+                          <div
+                            key={`${cal.accountEmail}::${cal.id}`}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                              fontSize: 11.5,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <span style={{ color: 'var(--ink)', overflowWrap: 'anywhere' }}>
+                              {cal.name}
+                              {cal.hidden ? ' (hidden in Google)' : ''}
+                            </span>
+                            <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                              {cal.eventCount} events{cal.readOnly ? ' · view only' : ''} · {cal.accountEmail.split('@')[0]}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               ) : googleStatus?.configured ? (
                 <>
@@ -561,8 +639,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Paste a private <code>.ics</code> or <code>webcal://</code> link to sync automatically.
               </p>
 
-              <form onSubmit={handleAddFeed} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 8 }}>
+              <form onSubmit={handleAddFeed} className="settings-feed-form" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="settings-feed-grid">
                   <select
                     className="field-select"
                     value={feedKind}
@@ -738,7 +816,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ))}
             </div>
 
-            <form onSubmit={addCourse} style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: 8, paddingTop: 6 }}>
+            <form onSubmit={addCourse} className="settings-feed-grid" style={{ paddingTop: 6 }}>
               <input className="field-input" placeholder="Code (e.g. PHYS 120)" value={newCode} onChange={(e) => setNewCode(e.target.value)} required />
               <input className="field-input" placeholder="Course name" value={newName} onChange={(e) => setNewName(e.target.value)} required />
               <input className="field-input" placeholder="Instructor" value={newInstructor} onChange={(e) => setNewInstructor(e.target.value)} />
@@ -938,7 +1016,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Almanac Pro (Coming soon)
               </div>
               <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5, marginBottom: 8 }}>
-                Core local notes, folders, 3D Library, study timer, and read-only <code>.ics</code> feeds stay <strong>$0 forever</strong>. Planned Pro ($4/mo · <strong>$2.99/mo .edu</strong> · $12–$15/semester · $29–$39/yr) adds encrypted cloud sync across devices, two-way Google Calendar, 5–10 GB cloud attachments, hosted AI, <strong>Flashcards &amp; Spaced Repetition</strong> (auto-built from Vault notes), and <strong>Exam Cram Mode &amp; Grade Tracker</strong>.
+                Core local notes, folders, 3D Library, study timer, and read-only <code>.ics</code> feeds stay <strong>$0 forever</strong>. Planned Pro ($4/mo · <strong>$2.99/mo .edu</strong> · $12–$15/semester · $29–$39/yr) adds encrypted cloud sync across devices, two-way Google Calendar, 5–10 GB cloud attachments, hosted AI, <strong>Flashcards &amp; Spaced Repetition</strong> (auto-built from Vault notes), and <strong>Exam Cram Mode &amp; Study Ledger</strong>.
               </p>
               <button
                 type="button"

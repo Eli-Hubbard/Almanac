@@ -223,7 +223,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 height: '100%',
                 background: 'var(--accent)',
                 borderRadius: 999,
-                transition: 'width 420ms var(--ease-out)',
+                transition: 'width 420ms var(--ease-lux)',
               }}
             />
           </div>
@@ -363,7 +363,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       )}
 
       {layout === 'list' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+        <div key="list" className="pane-enter" style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
           {groups.map((g) =>
             g.items.length === 0 ? null : (
               <section key={g.title}>
@@ -371,21 +371,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   <span className="eyebrow" style={{ color: g.accent ? 'var(--accent-ink)' : 'var(--ink)' }}>
                     {g.title}
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    {g.title === 'Completed' && onClearCompleted && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-ghost"
-                        style={{ padding: '2px 6px', minHeight: 22, fontSize: 11 }}
-                        onClick={onClearCompleted}
-                      >
-                        Clear done
-                      </button>
-                    )}
-                    <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                      {g.items.length}
-                    </span>
-                  </div>
+                  <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {g.items.length}
+                  </span>
                 </div>
 
                 <div>
@@ -664,8 +652,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
           )}
         </div>
       ) : (
-        /* 3-Column Kanban Board: Not Started / Started / Completed */
-        <div className="board-grid">
+        /* 4-Column Kanban Board: Not Started / Started / Waiting / Completed */
+        <div key="kanban" className="board-grid pane-enter">
           {KANBAN_COLS.map((col, colIdx) => {
             const colItems = filtered.filter((t) => colForStatus(t.status) === col.id);
             const isOver = dragOverCol === col.id;
@@ -789,7 +777,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
                               <IconArrowLeft size={12} />
                             </button>
 
-                            <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-faint)' }}>
+                            <span
+                              className="font-mono"
+                              style={{
+                                fontSize: 9.5,
+                                color: 'var(--ink-faint)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
                               {col.label}
                             </span>
 

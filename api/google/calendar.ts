@@ -1,14 +1,17 @@
-// GET /api/google/calendar — fetches events from primary AND shared/secondary Google Calendars.
-// POST /api/google/calendar — creates, updates, or deletes events (two-way sync!).
-import { getValidSession, jsonResponse } from '../_googleAuth.js';
+// GET /api/google/calendar — fetches events across ALL connected Google accounts & ALL shared/secondary calendars.
+// POST /api/google/calendar — creates, updates, or deletes events (two-way sync!) on the matching account/calendar.
+import { getAllValidSessions, getValidSession, jsonResponse } from '../_googleAuth.js';
 
-const SAFE_ID_RE = /^[A-Za-z0-9_@.-]+$/;
+const SAFE_EVENT_ID_RE = /^[A-Za-z0-9_@.-]+$/;
+const SAFE_CAL_ID_RE = /^[^/\\?#]+$/;
 
 interface GoogleCalendarListItem {
   id: string;
   summary?: string;
+  summaryOverride?: string;
   primary?: boolean;
   hidden?: boolean;
+  selected?: boolean;
   deleted?: boolean;
   accessRole?: 'freeBusyReader' | 'reader' | 'writer' | 'owner';
 }
@@ -19,8 +22,8 @@ interface GoogleEventItem {
   summary?: string;
   description?: string;
   location?: string;
-  start?: { dateTime?: string; date?: string };
-  end?: { dateTime?: string; date?: string };
+  start?: { dateTime?: string; date?: string; timeZone?: string };
+  end?: { dateTime?: string; date?: string; timeZone?: string };
 }
 
 function minToHhMm(min: number): string {
@@ -50,103 +53,166 @@ function parseGoogleDateTime(
   return null;
 }
 
-export async function GET(request: Request): Promise<Response> {
-  const auth = await getValidSession(request);
-  if (!auth) {
-    return jsonResponse({ error: 'Not connected to Google.' }, 401);
+async function listAllCalendars(
+  bearer: Record<string, string>
+): Promise<{ calendars: GoogleCalendarListItem[]; unavailable: boolean }> {
+  const collected: GoogleCalendarListItem[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 4; page++) {
+    const url = new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList');
+    url.searchParams.set('showHidden', 'true');
+    url.searchParams.set('maxResults', '250');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+
+    const resp = await fetch(url.toString(), { headers: bearer });
+    if (!resp.ok) {
+      if (page === 0) {
+        return {
+          calendars: [{ id: 'primary', summary: 'Primary', primary: true, accessRole: 'owner' }],
+          unavailable: resp.status === 403,
+        };
+      }
+      break;
+    }
+    const data = (await resp.json()) as {
+      items?: GoogleCalendarListItem[];
+      nextPageToken?: string;
+    };
+    for (const c of data.items ?? []) {
+      if (!c.deleted && c.id && c.accessRole !== 'freeBusyReader') {
+        collected.push(c);
+      }
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
   }
-  const cookies = auth.setCookie ? [auth.setCookie] : [];
-  const bearer = { Authorization: `Bearer ${auth.session.accessToken}` };
+
+  if (collected.length === 0) {
+    return {
+      calendars: [{ id: 'primary', summary: 'Primary', primary: true, accessRole: 'owner' }],
+      unavailable: false,
+    };
+  }
+  return { calendars: collected.slice(0, 25), unavailable: false };
+}
+
+export async function GET(request: Request): Promise<Response> {
+  const { sessions, setCookies } = await getAllValidSessions(request);
+  if (sessions.length === 0) {
+    return jsonResponse({ error: 'Not connected to Google.' }, 401, setCookies);
+  }
 
   try {
     const now = Date.now();
     const timeMin = new Date(now - 7 * 86400000).toISOString();
-    const timeMax = new Date(now + 45 * 86400000).toISOString();
-
-    // Discover primary + shared/secondary calendars (gracefully falls back to primary on older OAuth tokens)
-    let calendars: GoogleCalendarListItem[] = [
-      { id: 'primary', summary: 'Primary', primary: true, accessRole: 'owner' },
-    ];
+    const timeMax = new Date(now + 60 * 86400000).toISOString();
     let sharedCalendarsUnavailable = false;
-    const listResp = await fetch(
-      'https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader',
-      { headers: bearer }
-    );
-    if (listResp.ok) {
-      const listData = (await listResp.json()) as { items?: GoogleCalendarListItem[] };
-      const visible = (listData.items ?? []).filter((c) => !c.deleted && !c.hidden && c.id);
-      if (visible.length > 0) calendars = visible.slice(0, 12);
-    } else if (listResp.status === 403) {
-      sharedCalendarsUnavailable = true;
-    }
+    const discoveredCalendars: Array<{
+      id: string;
+      name: string;
+      accountEmail: string;
+      primary: boolean;
+      hidden: boolean;
+      readOnly: boolean;
+      eventCount: number;
+    }> = [];
 
-    const perCal = await Promise.all(
-      calendars.map(async (cal) => {
-        const calId = cal.primary ? 'primary' : cal.id;
-        const url = new URL(
-          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events`
-        );
-        url.searchParams.set('singleEvents', 'true');
-        url.searchParams.set('orderBy', 'startTime');
-        url.searchParams.set('maxResults', '120');
-        url.searchParams.set('timeMin', timeMin);
-        url.searchParams.set('timeMax', timeMax);
+    const allEventGroups = await Promise.all(
+      sessions.map(async (acct) => {
+        const bearer = { Authorization: `Bearer ${acct.session.accessToken}` };
+        const { calendars, unavailable } = await listAllCalendars(bearer);
+        if (unavailable) sharedCalendarsUnavailable = true;
 
-        const resp = await fetch(url.toString(), { headers: bearer });
-        if (!resp.ok) return [];
-        const data = (await resp.json()) as { items?: GoogleEventItem[] };
-        const readOnly = cal.accessRole === 'reader' || cal.accessRole === 'freeBusyReader';
-        return (data.items ?? [])
-          .filter((it) => it.status !== 'cancelled')
-          .map((it) => {
-            const parsed = parseGoogleDateTime(it.start, it.end);
-            if (!parsed) return null;
-            return {
-              googleEventId: it.id,
-              googleCalendarId: calId,
-              calendarName: cal.primary ? undefined : cal.summary || 'Shared Calendar',
+        const perCal = await Promise.all(
+          calendars.map(async (cal) => {
+            const calId = cal.primary ? 'primary' : cal.id;
+            const calName = (cal.summaryOverride || cal.summary || (cal.primary ? 'Primary' : 'Shared Calendar')).trim();
+            const readOnly = cal.accessRole === 'reader';
+            const url = new URL(
+              `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events`
+            );
+            url.searchParams.set('singleEvents', 'true');
+            url.searchParams.set('orderBy', 'startTime');
+            url.searchParams.set('maxResults', '150');
+            url.searchParams.set('timeMin', timeMin);
+            url.searchParams.set('timeMax', timeMax);
+
+            const resp = await fetch(url.toString(), { headers: bearer });
+            if (!resp.ok) {
+              discoveredCalendars.push({
+                id: calId,
+                name: calName,
+                accountEmail: acct.session.email,
+                primary: Boolean(cal.primary),
+                hidden: Boolean(cal.hidden),
+                readOnly,
+                eventCount: 0,
+              });
+              return [];
+            }
+
+            const data = (await resp.json()) as { items?: GoogleEventItem[] };
+            const parsedEvents = (data.items ?? [])
+              .filter((it) => it.status !== 'cancelled')
+              .map((it) => {
+                const parsed = parseGoogleDateTime(it.start, it.end);
+                if (!parsed) return null;
+                return {
+                  googleEventId: it.id,
+                  googleCalendarId: calId,
+                  calendarName: cal.primary ? undefined : calName,
+                  accountEmail: acct.session.email,
+                  readOnly,
+                  title: it.summary || '(Untitled event)',
+                  date: parsed.date,
+                  startMin: parsed.startMin,
+                  endMin: parsed.endMin,
+                  location: it.location || undefined,
+                  notes: it.description || undefined,
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null);
+
+            discoveredCalendars.push({
+              id: calId,
+              name: calName,
+              accountEmail: acct.session.email,
+              primary: Boolean(cal.primary),
+              hidden: Boolean(cal.hidden),
               readOnly,
-              title: it.summary || '(Untitled event)',
-              date: parsed.date,
-              startMin: parsed.startMin,
-              endMin: parsed.endMin,
-              location: it.location || undefined,
-              notes: it.description || undefined,
-            };
+              eventCount: parsedEvents.length,
+            });
+            return parsedEvents;
           })
-          .filter((x): x is NonNullable<typeof x> => x !== null);
+        );
+
+        return perCal.flat();
       })
     );
 
-    const events = perCal.flat();
+    const events = allEventGroups.flat();
     return jsonResponse(
       {
         events,
-        email: auth.session.email,
-        calendarsSynced: calendars.length,
+        calendars: discoveredCalendars,
+        calendarsSynced: discoveredCalendars.length,
+        email: sessions[0].session.email,
+        accounts: sessions.map((s) => ({ slot: s.slot, email: s.session.email })),
         sharedCalendarsUnavailable,
       },
       200,
-      cookies
+      setCookies
     );
   } catch {
-    return jsonResponse({ error: 'Could not reach Google Calendar right now.' }, 502, cookies);
+    return jsonResponse({ error: 'Could not reach Google Calendar right now.' }, 502, setCookies);
   }
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const auth = await getValidSession(request);
-  if (!auth) {
-    return jsonResponse({ error: 'Not connected to Google.' }, 401);
-  }
-  const cookies = auth.setCookie ? [auth.setCookie] : [];
-  const bearer = {
-    Authorization: `Bearer ${auth.session.accessToken}`,
-    'Content-Type': 'application/json',
-  };
-
   let body: {
     action?: 'create' | 'update' | 'delete';
+    accountEmail?: string;
     googleEventId?: string;
     googleCalendarId?: string;
     timeZone?: string;
@@ -162,17 +228,27 @@ export async function POST(request: Request): Promise<Response> {
   try {
     body = (await request.json()) as typeof body;
   } catch {
-    return jsonResponse({ error: 'Invalid JSON request.' }, 400, cookies);
+    return jsonResponse({ error: 'Invalid JSON request.' }, 400);
   }
+
+  const auth = await getValidSession(request, body.accountEmail);
+  if (!auth) {
+    return jsonResponse({ error: 'Connected Google account not found.' }, 401);
+  }
+  const cookies = auth.setCookies;
+  const bearer = {
+    Authorization: `Bearer ${auth.session.accessToken}`,
+    'Content-Type': 'application/json',
+  };
 
   const timeZone = body.timeZone || 'UTC';
   const rawCalId = body.googleCalendarId?.trim() || 'primary';
-  const calId = rawCalId === 'primary' || SAFE_ID_RE.test(rawCalId) ? rawCalId : 'primary';
+  const calId = rawCalId === 'primary' || SAFE_CAL_ID_RE.test(rawCalId) ? rawCalId : 'primary';
   const encodedCal = encodeURIComponent(calId);
 
   if (body.action === 'delete') {
     const id = body.googleEventId ?? '';
-    if (!SAFE_ID_RE.test(id)) {
+    if (!SAFE_EVENT_ID_RE.test(id)) {
       return jsonResponse({ error: 'Invalid Google event ID.' }, 400, cookies);
     }
     const resp = await fetch(
@@ -197,7 +273,7 @@ export async function POST(request: Request): Promise<Response> {
 
     if (body.action === 'update') {
       const id = body.googleEventId ?? '';
-      if (!SAFE_ID_RE.test(id)) {
+      if (!SAFE_EVENT_ID_RE.test(id)) {
         return jsonResponse({ error: 'Invalid Google event ID.' }, 400, cookies);
       }
       const resp = await fetch(
@@ -208,7 +284,11 @@ export async function POST(request: Request): Promise<Response> {
         return jsonResponse({ error: `Google Calendar returned HTTP ${resp.status}.` }, 502, cookies);
       }
       const saved = (await resp.json()) as { id?: string };
-      return jsonResponse({ ok: true, googleEventId: saved.id || id, googleCalendarId: calId }, 200, cookies);
+      return jsonResponse(
+        { ok: true, googleEventId: saved.id || id, googleCalendarId: calId, accountEmail: auth.session.email },
+        200,
+        cookies
+      );
     }
 
     const resp = await fetch(
@@ -219,7 +299,11 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ error: `Google Calendar returned HTTP ${resp.status}.` }, 502, cookies);
     }
     const saved = (await resp.json()) as { id?: string };
-    return jsonResponse({ ok: true, googleEventId: saved.id, googleCalendarId: calId }, 200, cookies);
+    return jsonResponse(
+      { ok: true, googleEventId: saved.id, googleCalendarId: calId, accountEmail: auth.session.email },
+      200,
+      cookies
+    );
   }
 
   return jsonResponse({ error: 'Unsupported Google Calendar action.' }, 400, cookies);

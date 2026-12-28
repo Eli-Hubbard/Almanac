@@ -158,7 +158,7 @@ export const StudySuiteView: React.FC<StudySuiteViewProps> = ({
       </nav>
 
       {/* Active Drawer Body */}
-      <div className="study-suite-body">
+      <div key={activeTab} className="study-suite-body pane-enter">
         {activeTab === 'cards' && (
           <CardsTab
             study={study}

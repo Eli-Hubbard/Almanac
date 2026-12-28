@@ -22,7 +22,15 @@ const CATEGORIES: Array<{ id: EventCategory; label: string }> = [
   { id: 'personal', label: 'Personal / Meeting' },
 ];
 
-const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const WEEKDAYS = [
+  { short: 'S', full: 'Sunday' },
+  { short: 'M', full: 'Monday' },
+  { short: 'T', full: 'Tuesday' },
+  { short: 'W', full: 'Wednesday' },
+  { short: 'T', full: 'Thursday' },
+  { short: 'F', full: 'Friday' },
+  { short: 'S', full: 'Saturday' },
+];
 
 export const EventModal: React.FC<EventModalProps> = ({
   initial,
@@ -114,8 +122,9 @@ export const EventModal: React.FC<EventModalProps> = ({
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
           <div>
-            <label className="field-label">Title</label>
+            <label className="field-label" htmlFor="event-title">Title</label>
             <input
+              id="event-title"
               className="field-input"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -125,18 +134,18 @@ export const EventModal: React.FC<EventModalProps> = ({
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+          <div className="event-modal-times">
             <div>
-              <label className="field-label">Date</label>
-              <input type="date" className="field-input" value={date} onChange={(e) => setDate(e.target.value)} />
+              <label className="field-label" htmlFor="event-date">Date</label>
+              <input id="event-date" type="date" className="field-input" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
             <div>
-              <label className="field-label">Start</label>
-              <input type="time" className="field-input" value={startStr} onChange={(e) => setStartStr(e.target.value)} />
+              <label className="field-label" htmlFor="event-start">Start</label>
+              <input id="event-start" type="time" className="field-input" value={startStr} onChange={(e) => setStartStr(e.target.value)} />
             </div>
             <div>
-              <label className="field-label">End</label>
-              <input type="time" className="field-input" value={endStr} onChange={(e) => setEndStr(e.target.value)} />
+              <label className="field-label" htmlFor="event-end">End</label>
+              <input id="event-end" type="time" className="field-input" value={endStr} onChange={(e) => setEndStr(e.target.value)} />
             </div>
           </div>
 
@@ -164,16 +173,18 @@ export const EventModal: React.FC<EventModalProps> = ({
                 fontSize: 12,
                 color: 'var(--accent-ink)',
                 fontFamily: 'var(--font-mono)',
+                borderRadius: 'var(--radius-sm)',
               }}
             >
               Overlaps with "{conflicts[0].title}" ({formatMin(conflicts[0].startMin)}–{formatMin(conflicts[0].endMin)}).
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="event-modal-pair">
             <div>
-              <label className="field-label">Type</label>
+              <label className="field-label" htmlFor="event-category">Type</label>
               <select
+                id="event-category"
                 className="field-select"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as EventCategory)}
@@ -186,8 +197,8 @@ export const EventModal: React.FC<EventModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="field-label">Course</label>
-              <select className="field-select" value={courseId} onChange={(e) => setCourseId(e.target.value)}>
+              <label className="field-label" htmlFor="event-course">Course</label>
+              <select id="event-course" className="field-select" value={courseId} onChange={(e) => setCourseId(e.target.value)}>
                 <option value="">None / General</option>
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -199,8 +210,9 @@ export const EventModal: React.FC<EventModalProps> = ({
           </div>
 
           <div>
-            <label className="field-label">Location</label>
+            <label className="field-label" htmlFor="event-location">Location</label>
             <input
+              id="event-location"
               className="field-input"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
@@ -211,13 +223,16 @@ export const EventModal: React.FC<EventModalProps> = ({
           {!isEdit && (
             <div>
               <label className="field-label">Repeat weekly (next 4 weeks)</label>
-              <div style={{ display: 'flex', gap: 5 }}>
-                {WEEKDAYS.map((lbl, idx) => {
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {WEEKDAYS.map((day, idx) => {
                   const active = repeatDays.includes(idx);
                   return (
                     <button
                       key={idx}
                       type="button"
+                      className="repeat-day-btn"
+                      aria-label={day.full}
+                      aria-pressed={active}
                       onClick={() => toggleRepeatDay(idx)}
                       style={{
                         width: 34,
@@ -230,7 +245,7 @@ export const EventModal: React.FC<EventModalProps> = ({
                         textAlign: 'center',
                       }}
                     >
-                      {lbl}
+                      {day.short}
                     </button>
                   );
                 })}
@@ -239,8 +254,9 @@ export const EventModal: React.FC<EventModalProps> = ({
           )}
 
           <div>
-            <label className="field-label">Notes</label>
+            <label className="field-label" htmlFor="event-notes">Notes</label>
             <textarea
+              id="event-notes"
               className="field-textarea"
               rows={2}
               style={{ minHeight: 58 }}

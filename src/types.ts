@@ -141,6 +141,7 @@ export interface CalendarEvent {
   googleCalendarId?: string;
   googleCalendarName?: string;
   googleReadOnly?: boolean;
+  accountEmail?: string;
 }
 
 export type CalendarFeedKind = 'canvas' | 'google' | 'apple' | 'outlook' | 'other';
@@ -177,6 +178,7 @@ export interface EmailMessage {
   gmailMessageId?: string;
   gmailThreadId?: string;
   gmailRfcMessageId?: string;
+  accountEmail?: string;
   isBulk?: boolean;
   // Computed by Postmaster agent
   bucket?: EmailBucket;

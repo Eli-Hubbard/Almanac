@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarEvent,
   Course,
@@ -73,11 +73,11 @@ type OrderMode = 'sequential' | 'interleaved';
 
 const MS_PER_DAY = 86_400_000;
 
-const RATING_META: Array<{ rating: FsrsRating; label: string; tone: string; hint: string }> = [
-  { rating: 1, label: 'Again', tone: 'var(--accent)', hint: '1' },
-  { rating: 2, label: 'Hard', tone: 'var(--ink-muted)', hint: '2' },
-  { rating: 3, label: 'Good', tone: 'var(--ink)', hint: '3' },
-  { rating: 4, label: 'Easy', tone: 'var(--accent-ink)', hint: '4' },
+const RATING_META: Array<{ rating: FsrsRating; label: string; toneClass: string; tone: string; hint: string }> = [
+  { rating: 1, label: 'Again', toneClass: 'is-again', tone: 'var(--tone-danger)', hint: '1' },
+  { rating: 2, label: 'Hard', toneClass: 'is-hard', tone: 'var(--tone-warn)', hint: '2' },
+  { rating: 3, label: 'Good', toneClass: 'is-good', tone: 'var(--tone-ok)', hint: '3' },
+  { rating: 4, label: 'Easy', toneClass: 'is-easy', tone: 'var(--accent-ink)', hint: '4' },
 ];
 
 function StarGlyph({ filled = false, size = 14 }: { filled?: boolean; size?: number }) {
@@ -302,17 +302,9 @@ const indexCardBaseStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   justifyContent: 'space-between',
-  borderRadius: 'var(--radius)',
-  border: '1px solid var(--rule)',
-  backgroundColor: 'var(--paper-card)',
-  backgroundImage:
-    'linear-gradient(to bottom, transparent 0, transparent 51px, color-mix(in srgb, var(--accent) 32%, transparent) 51px, color-mix(in srgb, var(--accent) 32%, transparent) 52px, transparent 52px), repeating-linear-gradient(to bottom, transparent 0, transparent 31px, var(--rule-soft) 31px, var(--rule-soft) 32px)',
-  backgroundPosition: '0 0, 0 52px',
   padding: '14px 24px 20px',
-  boxShadow: 'var(--shadow-soft)',
   cursor: 'pointer',
   userSelect: 'none',
-  transition: 'border-color 220ms var(--ease-lux), transform 220ms var(--ease-lux), box-shadow 220ms var(--ease-lux)',
 };
 
 const punchHoleStyle: React.CSSProperties = {
@@ -366,6 +358,8 @@ export function CardsTab({
   const [mode, setMode] = useState<OrderMode>('interleaved');
   const [shuffleSeed] = useState<number>(() => Math.floor(Math.random() * 1_000_000) + 17);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [isFlipping, setIsFlipping] = useState(false);
+  const flipTimerRef = useRef<number | null>(null);
   const [currentCardId, setCurrentCardId] = useState<string | null>(null);
   const [reviewAheadQueue, setReviewAheadQueue] = useState<string[] | null>(null);
   const [sessionReviewed, setSessionReviewed] = useState(0);
@@ -490,10 +484,22 @@ export function CardsTab({
     return previewIntervals(activeCard.fsrs, study.desiredRetention);
   }, [activeCard, study.desiredRetention]);
 
+  useEffect(() => {
+    return () => {
+      if (flipTimerRef.current !== null) window.clearTimeout(flipTimerRef.current);
+    };
+  }, []);
+
   const flipCard = useCallback(() => {
     if (!activeCard) return;
     playCardFlip();
     setIsFlipped((prev) => !prev);
+    setIsFlipping(true);
+    if (flipTimerRef.current !== null) window.clearTimeout(flipTimerRef.current);
+    flipTimerRef.current = window.setTimeout(() => {
+      setIsFlipping(false);
+      flipTimerRef.current = null;
+    }, 240);
   }, [activeCard]);
 
   const rateCard = useCallback(
@@ -703,17 +709,6 @@ export function CardsTab({
 
   return (
     <div className="study-tab-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 }}>
-          <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 500, margin: 0, color: 'var(--ink)' }}>
-            Card Stacks
-          </h2>
-          <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-            Smart flashcards from your notes
-          </span>
-        </div>
-      </div>
-
       {/* Compact top control bar */}
       <div
         className="study-toolbar"
@@ -751,22 +746,17 @@ export function CardsTab({
             className="seg-group"
             role="group"
             aria-label="Card order mode"
-            style={{
-              background: 'var(--paper-tint)',
-              borderRadius: 'var(--radius-sm)',
-              border: '1px solid var(--rule-soft)',
-            }}
           >
             {(['sequential', 'interleaved'] as OrderMode[]).map((m) => (
               <button
                 key={m}
                 type="button"
-                className={`btn btn-xs ${mode === m ? 'btn-primary' : 'btn-ghost'}`}
+                className={`seg-btn ${mode === m ? 'active' : ''}`}
                 onClick={() => {
                   setMode(m);
                   setIsFlipped(false);
                 }}
-                style={{ minHeight: 26, textTransform: 'capitalize' }}
+                style={{ textTransform: 'capitalize' }}
               >
                 {m === 'sequential' ? 'Sequential' : 'Interleaved'}
               </button>
@@ -1060,7 +1050,7 @@ export function CardsTab({
             role="button"
             tabIndex={0}
             aria-label={isFlipped ? 'Card Stacks answer side. Click or press Space to show prompt.' : 'Card Stacks prompt side. Click or press Space to flip.'}
-            className={`study-index-card${isFlipped ? ' is-flipped' : ''}`}
+            className={`study-index-card${isFlipped ? ' is-flipped' : ''}${isFlipping ? ' is-flipping' : ''}`}
             style={indexCardBaseStyle}
             onClick={flipCard}
             onKeyDown={(e) => {
@@ -1160,6 +1150,7 @@ export function CardsTab({
 
               {isFlipped && (
                 <div
+                  className="card-answer-reveal"
                   style={{
                     borderTop: '1px dashed var(--rule-strong)',
                     paddingTop: 14,
@@ -1213,30 +1204,19 @@ export function CardsTab({
             </div>
           ) : (
             <div
-              className="study-rating-bar"
+              className="study-rate-grid"
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                gap: 10,
                 maxWidth: 680,
                 width: '100%',
                 margin: '0 auto',
               }}
             >
-              {RATING_META.map(({ rating, label, tone, hint }) => (
+              {RATING_META.map(({ rating, label, toneClass, tone, hint }) => (
                 <button
                   key={rating}
                   type="button"
-                  className="btn study-rating-btn"
+                  className={`study-rate-btn ${toneClass}`}
                   onClick={() => rateCard(rating)}
-                  style={{
-                    flexDirection: 'column',
-                    gap: 2,
-                    minHeight: 54,
-                    padding: '8px 10px',
-                    borderColor: rating === 1 ? 'color-mix(in srgb, var(--accent) 45%, var(--rule))' : 'var(--rule)',
-                    background: rating === 3 ? 'var(--paper-tint)' : 'var(--paper-card)',
-                  }}
                 >
                   <span style={{ fontSize: 13, fontWeight: 600, color: tone }}>
                     {label}{' '}
@@ -1631,6 +1611,8 @@ export function CramTab({
   const [sprintMastered, setSprintMastered] = useState(0);
   const [sprintRequeued, setSprintRequeued] = useState(0);
   const [sprintFlipped, setSprintFlipped] = useState(false);
+  const [sprintFlipping, setSprintFlipping] = useState(false);
+  const sprintFlipTimerRef = useRef<number | null>(null);
 
   // Printable Cram Sheet state
   const [sheetPreviewOpen, setSheetPreviewOpen] = useState(false);
@@ -1769,10 +1751,22 @@ export function CramTab({
     }));
   };
 
+  useEffect(() => {
+    return () => {
+      if (sprintFlipTimerRef.current !== null) window.clearTimeout(sprintFlipTimerRef.current);
+    };
+  }, []);
+
   const flipSprintCard = useCallback(() => {
     if (!currentSprintCard) return;
     playCardFlip();
     setSprintFlipped((prev) => !prev);
+    setSprintFlipping(true);
+    if (sprintFlipTimerRef.current !== null) window.clearTimeout(sprintFlipTimerRef.current);
+    sprintFlipTimerRef.current = window.setTimeout(() => {
+      setSprintFlipping(false);
+      sprintFlipTimerRef.current = null;
+    }, 240);
   }, [currentSprintCard]);
 
   const handleStillLearning = useCallback(() => {
@@ -1896,15 +1890,6 @@ export function CramTab({
 
   return (
     <div className="study-tab-body" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 10 }}>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 500, margin: 0, color: 'var(--ink)' }}>
-          Cram Folio
-        </h2>
-        <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-          Exam countdown, practice sprints &amp; 1-page cheat sheet
-        </span>
-      </div>
-
       {/* 1. Exam Targets Panel */}
       <section style={{ ...panelStyle, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div
@@ -2346,7 +2331,7 @@ export function CramTab({
             <div
               role="button"
               tabIndex={0}
-              className={`study-index-card${sprintFlipped ? ' is-flipped' : ''}`}
+              className={`study-index-card${sprintFlipped ? ' is-flipped' : ''}${sprintFlipping ? ' is-flipping' : ''}`}
               style={{ ...indexCardBaseStyle, minHeight: 235 }}
               onClick={flipSprintCard}
               onKeyDown={(e) => {
@@ -2430,6 +2415,7 @@ export function CramTab({
                 </div>
                 {sprintFlipped && (
                   <div
+                    className="card-answer-reveal"
                     style={{
                       borderTop: '1px dashed var(--rule-strong)',
                       paddingTop: 12,
@@ -2586,21 +2572,13 @@ export function CramTab({
             ))}
           </select>
 
-          <div
-            className="seg-group"
-            style={{
-              background: 'var(--paper-tint)',
-              borderRadius: 'var(--radius-sm)',
-              border: '1px solid var(--rule-soft)',
-            }}
-          >
+          <div className="seg-group" role="group" aria-label="Cheat sheet column layout">
             {([2, 3] as const).map((cols) => (
               <button
                 key={cols}
                 type="button"
-                className={`btn btn-xs ${sheetCols === cols ? 'btn-primary' : 'btn-ghost'}`}
+                className={`seg-btn ${sheetCols === cols ? 'active' : ''}`}
                 onClick={() => setSheetCols(cols)}
-                style={{ minHeight: 26 }}
               >
                 {cols}-column
               </button>

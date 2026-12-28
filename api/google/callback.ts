@@ -1,4 +1,4 @@
-// GET /api/google/callback — exchanges OAuth code and stores encrypted HttpOnly cookie.
+// GET /api/google/callback — exchanges OAuth code and stores encrypted HttpOnly cookie in the right account slot.
 import {
   buildCookieHeader,
   encryptSession,
@@ -8,8 +8,8 @@ import {
   isGoogleConfigured,
   isHttpsRequest,
   parseCookies,
+  pickTargetSlotForEmail,
   safeEqual,
-  SESSION_COOKIE,
   STATE_COOKIE,
 } from '../_googleAuth.js';
 
@@ -76,6 +76,7 @@ export async function GET(request: Request): Promise<Response> {
     const userJson = userResp.ok ? ((await userResp.json()) as { email?: string }) : {};
     const email = userJson.email || 'Google account';
 
+    const targetSlot = pickTargetSlotForEmail(request, email);
     const sessionVal = encryptSession({
       accessToken: tok.access_token,
       refreshToken: tok.refresh_token,
@@ -83,7 +84,7 @@ export async function GET(request: Request): Promise<Response> {
       email,
     });
 
-    const sessionCookie = buildCookieHeader(SESSION_COOKIE, sessionVal, 60 * 60 * 24 * 30, secure);
+    const sessionCookie = buildCookieHeader(targetSlot, sessionVal, 60 * 60 * 24 * 30, secure);
     return redirectWith(origin, 'google=connected', [clearState, sessionCookie]);
   } catch {
     return redirectWith(origin, 'google=error&reason=server_error', [clearState]);

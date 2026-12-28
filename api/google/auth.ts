@@ -1,4 +1,4 @@
-// GET /api/google/auth — starts Google OAuth 2.0 consent flow for Gmail + Calendar.
+// GET /api/google/auth — starts Google OAuth 2.0 consent flow for Gmail + Calendar (supports ?mode=add for a 2nd/3rd inbox).
 import crypto from 'node:crypto';
 import {
   buildCookieHeader,
@@ -27,7 +27,8 @@ export async function GET(request: Request): Promise<Response> {
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('scope', GOOGLE_SCOPES);
   authUrl.searchParams.set('access_type', 'offline');
-  authUrl.searchParams.set('prompt', 'consent');
+  // Always show account chooser + consent so users can cleanly add a second Gmail account!
+  authUrl.searchParams.set('prompt', 'select_account consent');
   authUrl.searchParams.set('include_granted_scopes', 'true');
   authUrl.searchParams.set('state', state);
 
