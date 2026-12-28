@@ -65,7 +65,6 @@ interface LibrarySceneProps {
   overlayOpen?: boolean;
   standUpSignal?: number;
   resetSignal: number;
-  perfMode?: 'eco' | 'smooth';
 }
 
 const BOOK_CLOTH_PALETTE: Record<ThemePackId, string[]> = {
@@ -1426,7 +1425,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   overlayOpen = false,
   standUpSignal = 0,
   resetSignal,
-  perfMode = 'eco',
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -1450,9 +1448,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     tex: THREE.CanvasTexture;
   } | null>(null);
   const forceRenderRef = useRef(false);
-  const perfModeRef = useRef<'eco' | 'smooth'>(perfMode);
   const wakeLoopRef = useRef<(() => void) | null>(null);
-  const applyPerfModeRef = useRef<(() => void) | null>(null);
   const focusDirtyRef = useRef(true);
   const onSelectItemRef = useRef(onSelectItem);
   const onFocusBayChangeRef = useRef(onFocusBayChange);
@@ -1488,7 +1484,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
   selectedIdRef.current = selectedId;
   overlayOpenRef.current = overlayOpen;
-  perfModeRef.current = perfMode;
   eventsRef.current = events;
   dueCardsCountRef.current = dueCardsCount;
   nextExamLabelRef.current = nextExamLabel;
@@ -1523,11 +1518,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     focusDirtyRef.current = true;
     wakeLoopRef.current?.();
   }, [selectedId]);
-
-  useEffect(() => {
-    perfModeRef.current = perfMode;
-    applyPerfModeRef.current?.();
-  }, [perfMode]);
 
   const triggerWalk = (
     endPos: THREE.Vector3,
@@ -1735,8 +1725,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
 
     const width = container.clientWidth || 1024;
     const height = container.clientHeight || 640;
-    const getDprCap = () =>
-      perfModeRef.current === 'eco' ? 1.0 : window.innerWidth <= 860 ? 1.25 : 1.5;
+    const getDprCap = () => 1.0;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getDprCap()));
     renderer.setSize(width, height);
     renderer.setClearColor(bgHex, 1);
@@ -3930,7 +3919,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
           case 'blurt':
             return 'Recall Sheet · Check Gaps';
           case 'ledger':
-            return 'Desk Ledger · Grades & Log';
+            return 'Desk Ledger · Heatmap & Log';
           case 'plates':
             return 'Trace Plates · Diagram Quiz';
         }
@@ -4256,7 +4245,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     window.addEventListener('resize', handleSize);
 
     let animId = 0;
-    let idleTimerId = 0;
     let disposed = false;
     let lastTime = performance.now();
     let lastRenderAt = 0;
@@ -4278,57 +4266,17 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         cancelAnimationFrame(animId);
         animId = 0;
       }
-      if (idleTimerId) {
-        clearTimeout(idleTimerId);
-        idleTimerId = 0;
-      }
-    }
-
-    function scheduleIdleGlobe() {
-      if (disposed || document.hidden || animId || idleTimerId) return;
-      if (perfModeRef.current !== 'smooth' || overlayOpenRef.current) return;
-      idleTimerId = window.setTimeout(() => {
-        idleTimerId = 0;
-        if (disposed || document.hidden || overlayOpenRef.current || perfModeRef.current !== 'smooth') return;
-        if (spinningGlobe) {
-          const now = performance.now();
-          const elapsed = lastRenderAt ? Math.min(0.25, (now - lastRenderAt) / 1000) : 0.1;
-          spinningGlobe.rotation.y += elapsed * 0.14;
-          lastRenderAt = now;
-          renderer.render(scene, camera);
-        }
-        scheduleIdleGlobe();
-      }, 100);
     }
 
     function wakeLoop() {
       if (disposed || document.hidden) return;
-      if (idleTimerId) {
-        clearTimeout(idleTimerId);
-        idleTimerId = 0;
-      }
       if (!animId) {
         lastTime = performance.now();
         animId = requestAnimationFrame(animate);
       }
     }
 
-    function applyPerfMode() {
-      if (disposed) return;
-      const w = container?.clientWidth || 1024;
-      const h = container?.clientHeight || 640;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getDprCap()));
-      renderer.setSize(w, h);
-      if (perfModeRef.current === 'eco' && idleTimerId) {
-        clearTimeout(idleTimerId);
-        idleTimerId = 0;
-      }
-      forceRender = true;
-      wakeLoop();
-    }
-
     wakeLoopRef.current = wakeLoop;
-    applyPerfModeRef.current = applyPerfMode;
 
     const onVisibilityChange = () => {
       if (document.hidden) {
@@ -4364,8 +4312,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         lastOverlayOpen = overlayOpenRef.current;
       }
 
-      // True demand-rendering frame cap: eco = 30 FPS (33ms), smooth = 60 FPS (15ms)
-      const minFrameMs = perfModeRef.current === 'eco' ? 33 : 15;
+      // Permanent Eco demand-rendering frame cap: 30 FPS (33ms) moving, 0 FPS idle / behind overlays
+      const minFrameMs = 33;
       if (!forceRender && lastRenderAt > 0 && now - lastRenderAt < minFrameMs) {
         animId = requestAnimationFrame(animate);
         return;
@@ -4620,8 +4568,8 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       });
       if (plaquesMoving) activeMotion = true;
 
-      // Gentle antique globe spin during rendered frames (stops completely when idle in eco mode!)
-      if (spinningGlobe && !overlayOpenRef.current && (activeMotion || perfModeRef.current === 'smooth')) {
+      // Gentle antique globe spin only during active frames (0 FPS when idle)
+      if (spinningGlobe && !overlayOpenRef.current && activeMotion) {
         spinningGlobe.rotation.y += (lastRenderAt ? Math.min(0.25, (now - lastRenderAt) / 1000) : dt) * 0.14;
       }
 
@@ -4636,8 +4584,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         !overlayOpenRef.current && (activeMotion || keysDown.size > 0 || isDragging || !!walkAnimRef.current);
       if (keepLoopAlive || (overlayOpenRef.current && cameraActive)) {
         animId = requestAnimationFrame(animate);
-      } else {
-        scheduleIdleGlobe();
       }
     }
 
@@ -4647,7 +4593,6 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       disposed = true;
       cancelScheduled();
       wakeLoopRef.current = null;
-      applyPerfModeRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       ro?.disconnect();
       window.removeEventListener('resize', handleSize);

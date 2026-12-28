@@ -824,16 +824,23 @@ export const App: React.FC = () => {
   const handleSyncGoogleCalendar = useCallback(async (silent = false) => {
     setGcalSyncing(true);
     try {
-      const { events: incoming, email } = await syncGoogleCalendar();
+      const { events: incoming, email, calendarsSynced, sharedCalendarsUnavailable } = await syncGoogleCalendar();
       if (email) setGoogleStatus({ configured: true, connected: true, email });
       setState((s) => {
         const byGoogleId = new Map<string, CalendarEvent>();
         for (const e of s.events) {
-          if (e.googleEventId) byGoogleId.set(e.googleEventId, e);
+          if (e.googleEventId) {
+            byGoogleId.set(`${e.googleCalendarId || 'primary'}::${e.googleEventId}`, e);
+            if (!e.googleCalendarId) byGoogleId.set(e.googleEventId, e);
+          }
         }
         const merged = [...s.events];
         for (const raw of incoming) {
-          const existing = byGoogleId.get(raw.googleEventId);
+          const key = `${raw.googleCalendarId || 'primary'}::${raw.googleEventId}`;
+          const existing = byGoogleId.get(key) ?? byGoogleId.get(raw.googleEventId);
+          const calNotes = raw.calendarName
+            ? [raw.calendarName, raw.notes].filter(Boolean).join(' · ')
+            : raw.notes;
           if (existing) {
             const idx = merged.findIndex((x) => x.id === existing.id);
             if (idx !== -1) {
@@ -844,7 +851,10 @@ export const App: React.FC = () => {
                 startMin: raw.startMin,
                 endMin: raw.endMin,
                 location: raw.location,
-                notes: raw.notes,
+                notes: calNotes,
+                googleCalendarId: raw.googleCalendarId ?? existing.googleCalendarId,
+                googleCalendarName: raw.calendarName ?? existing.googleCalendarName,
+                googleReadOnly: raw.readOnly ?? existing.googleReadOnly,
               };
             }
           } else {
@@ -856,15 +866,23 @@ export const App: React.FC = () => {
               endMin: raw.endMin,
               category: 'personal',
               location: raw.location,
-              notes: raw.notes,
+              notes: calNotes,
               source: 'google',
               googleEventId: raw.googleEventId,
+              googleCalendarId: raw.googleCalendarId,
+              googleCalendarName: raw.calendarName,
+              googleReadOnly: raw.readOnly,
             });
           }
         }
         return { ...s, events: merged };
       });
-      if (!silent) showToast(`Synced ${incoming.length} Google Calendar event${incoming.length === 1 ? '' : 's'}.`);
+      if (sharedCalendarsUnavailable) {
+        showToast(`Synced ${incoming.length} primary events — disconnect & reconnect Google once to include shared calendars.`);
+      } else if (!silent) {
+        const calNote = calendarsSynced && calendarsSynced > 1 ? ` across ${calendarsSynced} calendars` : '';
+        showToast(`Synced ${incoming.length} Google Calendar event${incoming.length === 1 ? '' : 's'}${calNote}.`);
+      }
     } catch (err) {
       if (!silent) showToast(err instanceof Error ? err.message : 'Could not sync Google Calendar.');
     } finally {
@@ -1412,8 +1430,8 @@ export const App: React.FC = () => {
     if (googleStatus.connected) {
       if (isEdit && newEvents[0]) {
         const ev = newEvents[0];
-        if (ev.googleEventId) {
-          void upsertGoogleEvent('update', ev, ev.googleEventId).catch(() => {
+        if (ev.googleEventId && !ev.googleReadOnly) {
+          void upsertGoogleEvent('update', ev, ev.googleEventId, ev.googleCalendarId).catch(() => {
             showToast('Updated locally — Google Calendar sync failed.');
           });
         }
@@ -1453,7 +1471,7 @@ export const App: React.FC = () => {
       }),
     }));
 
-    if (existing?.googleEventId && googleStatus.connected) {
+    if (existing?.googleEventId && !existing.googleReadOnly && googleStatus.connected) {
       void upsertGoogleEvent(
         'update',
         {
@@ -1464,7 +1482,8 @@ export const App: React.FC = () => {
           location: existing.location,
           notes: existing.notes,
         },
-        existing.googleEventId
+        existing.googleEventId,
+        existing.googleCalendarId
       ).catch(() => showToast('Moved locally — Google Calendar sync failed.'));
     }
 
@@ -1501,8 +1520,8 @@ export const App: React.FC = () => {
       events: s.events.filter((e) => e.id !== id),
       tasks: s.tasks.map((t) => (t.scheduledEventId === id ? { ...t, scheduledEventId: undefined } : t)),
     }));
-    if (removed.googleEventId && googleStatus.connected) {
-      void deleteGoogleEvent(removed.googleEventId).catch(() => {
+    if (removed.googleEventId && !removed.googleReadOnly && googleStatus.connected) {
+      void deleteGoogleEvent(removed.googleEventId, removed.googleCalendarId).catch(() => {
         showToast('Deleted locally — could not remove from Google Calendar.');
       });
     }
