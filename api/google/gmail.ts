@@ -1,6 +1,6 @@
 // GET /api/google/gmail — fetches recent inbox messages for Postmaster triage.
 // POST /api/google/gmail — sends real replies, archives threads, or marks messages read.
-import { getValidSession, jsonResponse } from '../_googleAuth';
+import { getValidSession, jsonResponse } from '../_googleAuth.js';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]+$/;
 const MAX_MESSAGES = 25;

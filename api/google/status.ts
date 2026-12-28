@@ -3,7 +3,7 @@ import {
   getValidSession,
   isGoogleConfigured,
   jsonResponse,
-} from '../_googleAuth';
+} from '../_googleAuth.js';
 
 export async function GET(request: Request): Promise<Response> {
   if (!isGoogleConfigured()) {

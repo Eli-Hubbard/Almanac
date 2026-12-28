@@ -6,7 +6,7 @@ import {
   jsonResponse,
   parseCookies,
   SESSION_COOKIE,
-} from '../_googleAuth';
+} from '../_googleAuth.js';
 
 export async function POST(request: Request): Promise<Response> {
   const cookies = parseCookies(request);

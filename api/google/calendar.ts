@@ -1,6 +1,6 @@
 // GET /api/google/calendar — fetches events from primary Google Calendar.
 // POST /api/google/calendar — creates, updates, or deletes events (two-way sync!).
-import { getValidSession, jsonResponse } from '../_googleAuth';
+import { getValidSession, jsonResponse } from '../_googleAuth.js';
 
 const SAFE_ID_RE = /^[A-Za-z0-9_@.-]+$/;
 
