@@ -7,6 +7,7 @@ import {
 } from '../types';
 import type { DiscoveredGoogleCalendar } from '../lib/google';
 import { googleCalendarKey } from '../lib/calendarFilters';
+import { computeGhostBlocks, GhostBlock } from '../lib/creativeFeatures';
 import {
   addDays,
   dayOfWeekFromKey,
@@ -60,6 +61,11 @@ interface CalendarViewProps {
   onToggleGoogleCalendar?: (calKey: string) => void;
   hiddenEventCount?: number;
   onRestoreAllHiddenEvents?: () => void;
+  ghostBlocksEnabled?: boolean;
+  onToggleGhostBlocks?: () => void;
+  onAcceptGhostBlock?: (ghost: GhostBlock) => void;
+  energyMode?: 'normal' | 'fried' | 'locked_in';
+  onApplyEnergyReshuffle?: (mode: 'fried' | 'locked_in') => void;
 }
 
 const START_HOUR = 7;
@@ -135,6 +141,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onToggleGoogleCalendar,
   hiddenEventCount = 0,
   onRestoreAllHiddenEvents,
+  ghostBlocksEnabled = false,
+  onToggleGhostBlocks,
+  onAcceptGhostBlock,
+  energyMode = 'normal',
+  onApplyEnergyReshuffle,
 }) => {
   const [mode, setMode] = useState<CalMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
@@ -238,6 +249,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   });
 
   const agendaDates = Array.from({ length: 7 }, (_, i) => addDays(anchorDate, i));
+  const ghostBlocks = ghostBlocksEnabled
+    ? computeGhostBlocks(events, tasks, activeDates, prefs, energyMode)
+    : [];
 
   return (
     <div className="view-enter">
@@ -307,6 +321,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
           )}
 
+          {onToggleGhostBlocks && (
+            <button
+              type="button"
+              className={`btn btn-sm ${ghostBlocksEnabled ? 'btn-soft' : 'btn-ghost'}`}
+              onClick={onToggleGhostBlocks}
+              title="Show suggested dotted time blocks in open gaps"
+            >
+              {ghostBlocksEnabled ? 'Ghost on' : 'Ghost blocks'}
+            </button>
+          )}
+
           {showAssistants && (
             <button
               type="button"
@@ -365,6 +390,31 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       }}
                     >
                       <span>Shift flexible blocks +30m</span>
+                    </button>
+                  </>
+                )}
+                {onApplyEnergyReshuffle && (
+                  <>
+                    <div className="notes-menu-section">Energy reshuffle</div>
+                    <button
+                      type="button"
+                      className="notes-snippet-item"
+                      onClick={() => {
+                        onApplyEnergyReshuffle('fried');
+                        setCalMenuOpen(false);
+                      }}
+                    >
+                      <span>I&apos;m fried tonight (lighten PM)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="notes-snippet-item"
+                      onClick={() => {
+                        onApplyEnergyReshuffle('locked_in');
+                        setCalMenuOpen(false);
+                      }}
+                    >
+                      <span>Locked in (pull deep work up)</span>
                     </button>
                   </>
                 )}
@@ -746,6 +796,56 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           />
                         );
                       })}
+
+                      {/* Ghost Time-Blocks ("What Could Fit" dotted suggestions) */}
+                      {ghostBlocksEnabled &&
+                        onAcceptGhostBlock &&
+                        ghostBlocks
+                          .filter((g) => g.date === dk && g.endMin > START_HOUR * 60 && g.startMin < END_HOUR * 60)
+                          .map((g) => {
+                            const clampedStart = Math.max(START_HOUR * 60, g.startMin);
+                            const clampedEnd = Math.min(END_HOUR * 60, g.endMin);
+                            const top = ((clampedStart - START_HOUR * 60) / 60) * HOUR_H;
+                            const height = Math.max(26, ((clampedEnd - clampedStart) / 60) * HOUR_H - 2);
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAcceptGhostBlock(g);
+                                }}
+                                title={`Click to schedule "${g.title}" (${g.reason})`}
+                                style={{
+                                  position: 'absolute',
+                                  top,
+                                  left: 3,
+                                  right: 3,
+                                  height,
+                                  border: '1.5px dashed var(--accent)',
+                                  borderRadius: 6,
+                                  background: 'color-mix(in srgb, var(--accent) 8%, transparent)',
+                                  color: 'var(--accent-ink)',
+                                  padding: '3px 6px',
+                                  fontSize: 10.5,
+                                  textAlign: 'left',
+                                  overflow: 'hidden',
+                                  zIndex: 2,
+                                  cursor: 'pointer',
+                                  opacity: 0.88,
+                                }}
+                              >
+                                <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  + {g.title}
+                                </div>
+                                {height >= 38 && (
+                                  <div className="font-mono" style={{ fontSize: 9.5, opacity: 0.8 }}>
+                                    {g.reason} · {g.estMinutes}m
+                                  </div>
+                                )}
+                              </button>
+                            );
+                          })}
 
                       {/* Scheduled Events */}
                       {layoutOverlappingEvents(

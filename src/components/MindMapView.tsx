@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { CalendarEvent, ClassFile, Course, EventCategory, LocalVaultInfo, NoteItem, StudyTabId, ThemePackId } from '../types';
+import { AmbientSound, CalendarEvent, ClassFile, Course, EventCategory, LocalVaultInfo, NoteItem, StudyAtmosphere, StudyTabId, ThemePackId } from '../types';
+import { fetchLocalAtmosphere, openQuietRoomChannel, QuietRoomPeer, resolveAtmosphere } from '../lib/creativeFeatures';
+import { setAmbientSound, stopAmbientSound } from '../lib/ambientAudio';
+import { QuietRoomPanel } from './QuietRoomPanel';
 import {
   buildMindMapGraph,
   expandAncestorFolders,
@@ -57,6 +60,13 @@ interface MindMapViewProps {
   onOpenFullCalendar?: (dateKey?: string) => void;
   onAddCalendarEvent?: (preset?: Partial<CalendarEvent>) => void;
   onTrackExamInCram?: (ev: CalendarEvent) => void;
+  atmospherePref?: StudyAtmosphere;
+  onChangeAtmosphere?: (a: StudyAtmosphere) => void;
+  ambientSound?: AmbientSound;
+  onChangeAmbientSound?: (s: AmbientSound) => void;
+  dueCourseIds?: string[];
+  examSoonCourseIds?: string[];
+  onShowToast?: (text: string) => void;
 }
 
 const ROMAN_NUMERALS = new Set(['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']);
@@ -213,7 +223,56 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   onOpenFullCalendar,
   onAddCalendarEvent,
   onTrackExamInCram,
+  atmospherePref = 'auto',
+  onChangeAtmosphere,
+  ambientSound = 'off',
+  onChangeAmbientSound,
+  dueCourseIds = [],
+  examSoonCourseIds = [],
+  onShowToast,
 }) => {
+  const [roomPanelOpen, setRoomPanelOpen] = useState(false);
+  const [roomCode, setRoomCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('room')?.toUpperCase() || null;
+  });
+  const [roomName, setRoomName] = useState('Reader');
+  const [roomPeers, setRoomPeers] = useState<QuietRoomPeer[]>([]);
+  const roomPeerIdRef = useRef(`peer_${Math.random().toString(36).slice(2, 8)}`);
+  const effectiveAtmosphere = resolveAtmosphere(atmospherePref);
+
+  useEffect(() => {
+    setAmbientSound(ambientSound);
+    return () => {
+      stopAmbientSound();
+    };
+  }, [ambientSound]);
+
+  useEffect(() => {
+    if (!roomCode) {
+      setRoomPeers([]);
+      return;
+    }
+    const ch = openQuietRoomChannel(roomCode, setRoomPeers);
+    const beat = () =>
+      ch.broadcast({
+        id: roomPeerIdRef.current,
+        name: roomName,
+        seat: 1,
+        goal: 'Studying',
+        updatedAt: Date.now(),
+      });
+    beat();
+    const timer = window.setInterval(beat, 5000);
+    return () => {
+      window.clearInterval(timer);
+      ch.broadcast(
+        { id: roomPeerIdRef.current, name: roomName, seat: 1, goal: '', updatedAt: Date.now() },
+        'leave'
+      );
+      ch.close();
+    };
+  }, [roomCode, roomName]);
   // Default to the signature 3D Almanac Library & Bookshelf!
   const [sceneMode, setSceneMode] = useState<'library' | 'graph'>('library');
   const [includeFolders, setIncludeFolders] = useState(true);
@@ -811,6 +870,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       {/* Full-Bleed 3D Stage */}
       <div className="mindmap-stage-wrap">
         {sceneMode === 'library' ? (
+          <>
           <LibraryScene
             notes={notes}
             files={files}
@@ -845,7 +905,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             overlayOpen={graphOverlayOpen}
             standUpSignal={standUpSignal}
             resetSignal={resetSignal}
+            atmosphere={effectiveAtmosphere}
+            dueCourseIds={dueCourseIds}
+            examSoonCourseIds={examSoonCourseIds}
+            roomPeers={roomPeers}
           />
+          {effectiveAtmosphere === 'rain' && <div className="library-rain-overlay" aria-hidden="true" />}
+          </>
         ) : webglFailed ? (
           <div className="mindmap-canvas" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
             <div>
@@ -1010,6 +1076,75 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             >
               {soundMuted ? <IconVolumeOff size={13} /> : <IconVolume size={13} />}
             </button>
+          )}
+          {sceneMode === 'library' && onChangeAtmosphere && (
+            <select
+              className="library-hud-select"
+              aria-label="Library atmosphere"
+              value={atmospherePref}
+              onChange={async (e) => {
+                const val = e.target.value as StudyAtmosphere;
+                if (val === 'auto') {
+                  onChangeAtmosphere('auto');
+                  const matched = await fetchLocalAtmosphere();
+                  if (matched) {
+                    onChangeAtmosphere(matched);
+                    onShowToast?.(`Matched library sky to local weather (${matched}).`);
+                  }
+                } else {
+                  onChangeAtmosphere(val);
+                }
+              }}
+              title="Library window atmosphere"
+            >
+              <option value="auto">Sky: Auto</option>
+              <option value="clear">Sky: Clear</option>
+              <option value="golden">Sky: Golden</option>
+              <option value="rain">Sky: Rain</option>
+              <option value="night">Sky: Night</option>
+            </select>
+          )}
+          {sceneMode === 'library' && onChangeAmbientSound && (
+            <select
+              className="library-hud-select"
+              aria-label="Ambient sound"
+              value={ambientSound}
+              onChange={(e) => onChangeAmbientSound(e.target.value as AmbientSound)}
+              title="Ambient study soundscape"
+            >
+              <option value="off">Audio: Off</option>
+              <option value="rain">Audio: Rain</option>
+              <option value="fire">Audio: Fire</option>
+              <option value="pages">Audio: Pages</option>
+            </select>
+          )}
+          {sceneMode === 'library' && (
+            <button
+              type="button"
+              className={`library-hud-chip ${roomCode ? 'active-accent' : ''}`}
+              onClick={() => setRoomPanelOpen((v) => !v)}
+              title="Open or join a Quiet Room focus code"
+            >
+              {roomCode ? `Room ${roomCode}` : 'Room'}
+            </button>
+          )}
+          {roomPanelOpen && (
+            <div style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, zIndex: 40 }}>
+              <QuietRoomPanel
+                activeCode={roomCode}
+                peers={roomPeers}
+                onJoin={(code, n) => {
+                  setRoomName(n);
+                  setRoomCode(code);
+                  onShowToast?.(`Joined Quiet Room ${code}.`);
+                }}
+                onLeave={() => {
+                  setRoomCode(null);
+                  setRoomPanelOpen(false);
+                }}
+                onShowToast={(msg) => onShowToast?.(msg)}
+              />
+            </div>
           )}
           {sceneMode === 'graph' && (
             <>

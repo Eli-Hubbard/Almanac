@@ -200,6 +200,30 @@ export interface EmailMessage {
 
 export type TaskStatus = 'todo' | 'in_progress' | 'waiting' | 'done';
 export type TaskPriority = 'high' | 'normal' | 'low';
+export type TaskEnergy = 'deep' | 'light' | 'errand';
+export type StudyAtmosphere = 'auto' | 'golden' | 'rain' | 'night' | 'clear';
+export type AmbientSound = 'off' | 'rain' | 'fire' | 'pages';
+
+export interface MarginNote {
+  id: string;
+  noteId: string;
+  quote: string;
+  comment: string;
+  createdAt: string;
+  remindDate?: string; // YYYY-MM-DD (default +3d)
+  cardCreated?: boolean;
+}
+
+export interface RehearsalLog {
+  id: string;
+  title: string;
+  courseId?: string;
+  date: string; // YYYY-MM-DD
+  minutes: number;
+  scorePct?: number;
+  weakTopics: string[];
+  fileName?: string;
+}
 
 export interface Subtask {
   id: string;
@@ -211,6 +235,7 @@ export interface TaskItem {
   id: string;
   title: string;
   courseId?: string;
+  energy?: TaskEnergy;
   dueDate: string | null; // YYYY-MM-DD
   dueTime?: string | null; // HH:MM
   estMinutes: number;
@@ -358,4 +383,11 @@ export interface AlmanacState {
   mutedSenders?: string[];
   lastPlanDate?: string;
   study?: StudyState;
+  marginNotes?: MarginNote[];
+  rehearsalLogs?: RehearsalLog[];
+  lastTriageDate?: string;
+  atmosphere?: StudyAtmosphere;
+  ambientSound?: AmbientSound;
+  ghostBlocksEnabled?: boolean;
+  energyMode?: 'normal' | 'fried' | 'locked_in';
 }

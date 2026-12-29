@@ -145,17 +145,23 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
                 Hide in Almanac
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-xs btn-soft"
-              style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-              onClick={() => {
-                onDeleteEvent(ev.id);
-                onClose();
-              }}
-            >
-              <IconTrash size={12} /> Delete
-            </button>
+            {!ev.googleReadOnly ? (
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+                onClick={() => {
+                  onDeleteEvent(ev.id);
+                  onClose();
+                }}
+              >
+                <IconTrash size={12} /> Delete
+              </button>
+            ) : (
+              <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)', alignSelf: 'center' }}>
+                View-only in Google
+              </span>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             {onStartEventStudy && (

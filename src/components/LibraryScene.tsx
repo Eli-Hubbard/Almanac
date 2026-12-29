@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { CalendarEvent, ClassFile, Course, EventCategory, NoteItem, StudyTabId, ThemePackId } from '../types';
+import { CalendarEvent, ClassFile, Course, EventCategory, NoteItem, StudyAtmosphere, StudyTabId, ThemePackId } from '../types';
+import type { QuietRoomPeer } from '../lib/creativeFeatures';
 import {
   extractFrontmatter,
   extractInlineTags,
@@ -65,6 +66,10 @@ interface LibrarySceneProps {
   overlayOpen?: boolean;
   standUpSignal?: number;
   resetSignal: number;
+  atmosphere?: Exclude<StudyAtmosphere, 'auto'>;
+  dueCourseIds?: string[];
+  examSoonCourseIds?: string[];
+  roomPeers?: QuietRoomPeer[];
 }
 
 const BOOK_CLOTH_PALETTE: Record<ThemePackId, string[]> = {
@@ -1425,6 +1430,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
   overlayOpen = false,
   standUpSignal = 0,
   resetSignal,
+  atmosphere = 'clear',
+  dueCourseIds = [],
+  examSoonCourseIds = [],
+  roomPeers = [],
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -1719,7 +1728,14 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     }
 
     const isDark = resolvedTheme === 'dark';
-    const bgHex = isDark ? 0x10141c : 0xdbe6f0;
+    const bgHex =
+      atmosphere === 'night'
+        ? 0x0d121d
+        : atmosphere === 'rain'
+          ? isDark ? 0x161c24 : 0xb9c5d1
+          : atmosphere === 'golden'
+            ? isDark ? 0x1d1614 : 0xe9cfad
+            : isDark ? 0x10141c : 0xdbe6f0;
     const clothPalette = BOOK_CLOTH_PALETTE[themePack] ?? BOOK_CLOTH_PALETTE.almanac;
     const accentHex = (ACCENT_HEX[themePack] ?? ACCENT_HEX.almanac)[isDark ? 'dark' : 'light'];
 
@@ -1779,7 +1795,23 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       )
     );
 
-    const sunKey = new THREE.DirectionalLight(isDark ? 0xb4ccf0 : 0xfff0d4, isDark ? 0.58 : 1.55);
+    const sunColor =
+      atmosphere === 'golden'
+        ? 0xffbe76
+        : atmosphere === 'rain'
+          ? isDark ? 0x7c92a8 : 0xc3d0dc
+          : atmosphere === 'night'
+            ? 0x8eaee0
+            : isDark ? 0xb4ccf0 : 0xfff0d4;
+    const sunIntensity =
+      atmosphere === 'golden'
+        ? isDark ? 0.72 : 1.75
+        : atmosphere === 'rain'
+          ? isDark ? 0.36 : 0.92
+          : atmosphere === 'night'
+            ? 0.44
+            : isDark ? 0.58 : 1.55;
+    const sunKey = new THREE.DirectionalLight(sunColor, sunIntensity);
     sunKey.position.set(28, 34, 18);
     sunKey.castShadow = true;
     sunKey.shadow.mapSize.set(2048, 2048);
@@ -1899,7 +1931,19 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
         side: THREE.DoubleSide,
       })
     );
-    const winSkyMat = track(new THREE.MeshBasicMaterial({ map: windowSkyTex }));
+    const winSkyMat = track(
+      new THREE.MeshBasicMaterial({
+        map: windowSkyTex,
+        color:
+          atmosphere === 'golden'
+            ? 0xffd29d
+            : atmosphere === 'rain'
+              ? 0x9aa8b8
+              : atmosphere === 'night'
+                ? 0x6b82b0
+                : 0xffffff,
+      })
+    );
     const runnerRugMat = track(
       new THREE.MeshStandardMaterial({
         map: runnerRug.map,
@@ -3593,6 +3637,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
             bookGroup.position.x += 0.14;
           }
 
+          const noteCourseId = entry.noteId ? notes.find((n) => n.id === entry.noteId)?.courseId : undefined;
+          const hasDueCards = Boolean(noteCourseId && dueCourseIds.includes(noteCourseId));
+          const hasExamSoon = Boolean(noteCourseId && examSoonCourseIds.includes(noteCourseId));
+
           const spineTex = track(makeSpineTexture(entry.label, colorHex, entry.isKanban, isFile, accentStrShared));
           const spineMat = track(
             new THREE.MeshStandardMaterial({
@@ -3601,8 +3649,10 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
               bumpScale: isFile ? 0.022 : 0.036,
               roughness: isFile ? 0.72 : 0.48,
               metalness: isFile ? 0.04 : 0.1,
-              emissive: new THREE.Color(isFile ? '#8a7e68' : colorHex),
-              emissiveIntensity: isDark ? (isFile ? 0.04 : 0.08) : 0.015,
+              emissive: new THREE.Color(hasExamSoon ? '#d98a2b' : isFile ? '#8a7e68' : colorHex),
+              emissiveIntensity: hasExamSoon
+                ? isDark ? 0.28 : 0.12
+                : isDark ? (isFile ? 0.04 : 0.08) : 0.015,
               transparent: true,
               opacity: 1,
             })
@@ -3630,6 +3680,22 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
             const rib = new THREE.Mesh(kanbanRibGeo, kanbanRibMat);
             rib.position.set(0, -bookH / 2 + 0.05, bookD / 2 + 0.03);
             bookGroup.add(rib);
+          }
+
+          if (hasDueCards && !isFile) {
+            const bmGeo = track(new THREE.BoxGeometry(0.055, bookH * 0.34, 0.03));
+            const bmMat = track(
+              new THREE.MeshStandardMaterial({
+                color: 0xd9a441,
+                emissive: 0xb88424,
+                emissiveIntensity: isDark ? 0.45 : 0.18,
+                roughness: 0.4,
+                metalness: 0.35,
+              })
+            );
+            const bm = new THREE.Mesh(bmGeo, bmMat);
+            bm.position.set(0, bookH * 0.32, bookD / 2 + 0.035);
+            bookGroup.add(bm);
           }
 
           bayGroup.add(bookGroup);
@@ -4590,6 +4656,40 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       }
     }
 
+    // #9 Quiet Room — subtle warm reading silhouettes + lamps at sibling desks when peers are present
+    const peerSeatCoords: Array<[number, number]> = [
+      [-10.2, -10.8],
+      [10.2, -10.8],
+      [14.2, -2.5],
+    ];
+    if (roomPeers.length > 0) {
+      const silGeo = track(new THREE.CylinderGeometry(0.32, 0.56, 1.9, 10));
+      const headGeo = track(new THREE.SphereGeometry(0.32, 10, 10));
+      const lampGeo = track(new THREE.SphereGeometry(0.18, 8, 8));
+      const silMat = track(new THREE.MeshStandardMaterial({ color: isDark ? 0x262930 : 0x45413b, roughness: 0.9 }));
+      const lampMat = track(
+        new THREE.MeshStandardMaterial({
+          color: 0xffd28a,
+          emissive: 0xf4a644,
+          emissiveIntensity: isDark ? 1.4 : 0.85,
+          roughness: 0.2,
+        })
+      );
+      roomPeers.slice(0, peerSeatCoords.length).forEach((_, pIdx) => {
+        const [px, pz] = peerSeatCoords[pIdx];
+        const peerGroup = new THREE.Group();
+        peerGroup.position.set(px, 0, pz);
+        const body = new THREE.Mesh(silGeo, silMat);
+        body.position.set(0, 3.05, 0);
+        const head = new THREE.Mesh(headGeo, silMat);
+        head.position.set(0, 4.25, 0);
+        const glow = new THREE.Mesh(lampGeo, lampMat);
+        glow.position.set(0.7, 2.95, 0.65);
+        peerGroup.add(body, head, glow);
+        scene.add(peerGroup);
+      });
+    }
+
     wakeLoop();
 
     return () => {
@@ -4614,7 +4714,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
       renderer.dispose();
       cameraRef.current = null;
     };
-  }, [bayData, resolvedTheme, themePack, vaultFoldersKey]);
+  }, [bayData, resolvedTheme, themePack, vaultFoldersKey, atmosphere, dueCourseIds.join(','), examSoonCourseIds.join(','), roomPeers.length]);
 
   if (webglFailed) {
     return (
