@@ -5,6 +5,8 @@ import {
   SchedulePreferences,
   TaskItem,
 } from '../types';
+import type { DiscoveredGoogleCalendar } from '../lib/google';
+import { googleCalendarKey } from '../lib/calendarFilters';
 import {
   addDays,
   dayOfWeekFromKey,
@@ -53,6 +55,11 @@ interface CalendarViewProps {
   feedCount: number;
   isSyncingFeeds: boolean;
   onSyncAllFeeds: () => void;
+  googleCalendars?: DiscoveredGoogleCalendar[];
+  hiddenGoogleCalendarKeys?: string[];
+  onToggleGoogleCalendar?: (calKey: string) => void;
+  hiddenEventCount?: number;
+  onRestoreAllHiddenEvents?: () => void;
 }
 
 const START_HOUR = 7;
@@ -123,6 +130,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   feedCount,
   isSyncingFeeds,
   onSyncAllFeeds,
+  googleCalendars = [],
+  hiddenGoogleCalendarKeys = [],
+  onToggleGoogleCalendar,
+  hiddenEventCount = 0,
+  onRestoreAllHiddenEvents,
 }) => {
   const [mode, setMode] = useState<CalMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 860 ? 'day' : 'week'
@@ -357,6 +369,59 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   </>
                 )}
                 <div className="notes-menu-section">Calendar feeds</div>
+                {googleCalendars.length > 0 && onToggleGoogleCalendar && (
+                  <>
+                    <div className="notes-menu-section" style={{ marginTop: 4 }}>Google Calendars</div>
+                    <div style={{ maxHeight: 168, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      {googleCalendars.map((cal) => {
+                        const key = googleCalendarKey(cal.accountEmail, cal.id);
+                        const checked = !hiddenGoogleCalendarKeys.includes(key);
+                        return (
+                          <label
+                            key={key}
+                            className="notes-snippet-item"
+                            style={{ cursor: 'pointer', gap: 8, alignItems: 'center', fontWeight: 400 }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => onToggleGoogleCalendar(key)}
+                              style={{ accentColor: 'var(--accent)', flexShrink: 0 }}
+                            />
+                            <span
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                                opacity: checked ? 1 : 0.55,
+                              }}
+                              title={`${cal.name} (${cal.accountEmail})`}
+                            >
+                              {cal.name}
+                            </span>
+                            <span className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-faint)', flexShrink: 0 }}>
+                              {cal.eventCount}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+                {hiddenEventCount > 0 && onRestoreAllHiddenEvents && (
+                  <button
+                    type="button"
+                    className="notes-snippet-item"
+                    onClick={() => {
+                      onRestoreAllHiddenEvents();
+                      setCalMenuOpen(false);
+                    }}
+                  >
+                    <span>Show hidden events ({hiddenEventCount})</span>
+                  </button>
+                )}
                 {feedCount > 0 && (
                   <button
                     type="button"

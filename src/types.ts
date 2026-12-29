@@ -344,6 +344,8 @@ export interface AlmanacState {
   courses: Course[];
   events: CalendarEvent[];
   calendarFeeds?: CalendarFeed[];
+  hiddenGoogleCalendarKeys?: string[];
+  hiddenEventKeys?: string[];
   emails: EmailMessage[];
   tasks: TaskItem[];
   notes: NoteItem[];

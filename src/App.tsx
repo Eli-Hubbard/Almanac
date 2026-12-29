@@ -58,6 +58,7 @@ import { createNewFsrs, isCardDue } from './lib/fsrs';
 import { defaultStudyState, syncCardsWithNotes } from './lib/studyEngine';
 import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
+import { eventHideKey, visibleEventsFor } from './lib/calendarFilters';
 import { playStampMark, playTimerComplete, playTimerStart } from './lib/libraryAudio';
 import {
   deleteGoogleEvent,
@@ -655,11 +656,15 @@ export const App: React.FC = () => {
   const today = todayKey();
   const replyEmails = state.emails.filter((e) => !e.done && e.needsReply);
   const openTasksCount = state.tasks.filter((t) => t.status !== 'done').length;
-  const todayEventsCount = state.events.filter((e) => e.date === today).length;
+  const visibleEvents = useMemo(
+    () => visibleEventsFor(state.events, state.hiddenGoogleCalendarKeys, state.hiddenEventKeys),
+    [state.events, state.hiddenGoogleCalendarKeys, state.hiddenEventKeys]
+  );
+  const todayEventsCount = visibleEvents.filter((e) => e.date === today).length;
   const openFreeMin = useMemo(
-    () => totalOpenMinutes(state.events, today, state.schedulePrefs, true),
+    () => totalOpenMinutes(visibleEvents, today, state.schedulePrefs, true),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.events, today, state.schedulePrefs, nowTick]
+    [visibleEvents, today, state.schedulePrefs, nowTick]
   );
 
   // Study Suite derived state & handlers (Card Catalog)
@@ -1618,6 +1623,42 @@ export const App: React.FC = () => {
       tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, scheduledEventId: ev.id } : t)),
     }));
     showToast(`Scheduled "${task.title}" at ${formatMin(startMin)}.`);
+  };
+
+  const handleToggleGoogleCalendar = (calKey: string) => {
+    setState((s) => {
+      const cur = s.hiddenGoogleCalendarKeys ?? [];
+      const next = cur.includes(calKey) ? cur.filter((k) => k !== calKey) : [...cur, calKey];
+      return { ...s, hiddenGoogleCalendarKeys: next };
+    });
+  };
+
+  const handleHideEvent = (ev: CalendarEvent) => {
+    const key = eventHideKey(ev);
+    setState((s) => {
+      const cur = s.hiddenEventKeys ?? [];
+      if (cur.includes(key)) return s;
+      return { ...s, hiddenEventKeys: [...cur, key] };
+    });
+    showToast(`Hidden "${ev.title}" in Almanac.`, () =>
+      setState((s) => ({
+        ...s,
+        hiddenEventKeys: (s.hiddenEventKeys ?? []).filter((k) => k !== key),
+      }))
+    );
+  };
+
+  const handleRestoreHiddenEvent = (key: string) => {
+    setState((s) => ({
+      ...s,
+      hiddenEventKeys: (s.hiddenEventKeys ?? []).filter((k) => k !== key),
+    }));
+    showToast('Event restored to Almanac calendar.');
+  };
+
+  const handleRestoreAllHiddenEvents = () => {
+    setState((s) => ({ ...s, hiddenEventKeys: [] }));
+    showToast('Restored all hidden events.');
   };
 
   const handleDeleteEvent = (id: string) => {
@@ -2611,7 +2652,7 @@ export const App: React.FC = () => {
       filesCount={state.files.length}
       notesCount={state.notes.length}
       openFreeLabel={formatDuration(openFreeMin)}
-      events={state.events}
+      events={visibleEvents}
       theme={themePref}
       resolvedTheme={resolvedTheme}
       focusMode={(view === 'notes' && notesFocusMode) || view === 'mindmap'}
@@ -2664,7 +2705,7 @@ export const App: React.FC = () => {
           studentName={state.agentSettings.studentName}
           termLabel={state.agentSettings.termLabel}
           courses={state.courses}
-          events={state.events}
+          events={visibleEvents}
           emails={state.emails}
           tasks={state.tasks}
           notes={state.notes}
@@ -2711,7 +2752,7 @@ export const App: React.FC = () => {
       {view === 'calendar' && (
         <CalendarView
           courses={state.courses}
-          events={state.events}
+          events={visibleEvents}
           tasks={state.tasks}
           prefs={state.schedulePrefs}
           anchorDate={calendarDate}
@@ -2732,6 +2773,11 @@ export const App: React.FC = () => {
           feedCount={(state.calendarFeeds ?? []).filter((f) => f.enabled).length}
           isSyncingFeeds={syncingFeedIds.size > 0}
           onSyncAllFeeds={() => void handleSyncAllFeeds()}
+          googleCalendars={googleCalendars}
+          hiddenGoogleCalendarKeys={state.hiddenGoogleCalendarKeys ?? []}
+          onToggleGoogleCalendar={handleToggleGoogleCalendar}
+          hiddenEventCount={(state.hiddenEventKeys ?? []).length}
+          onRestoreAllHiddenEvents={handleRestoreAllHiddenEvents}
         />
       )}
 
@@ -2868,7 +2914,7 @@ export const App: React.FC = () => {
             notes={state.notes}
             files={state.files}
             courses={state.courses}
-            events={state.events}
+            events={visibleEvents}
             vaultFolders={vaultFolders}
             vaultInfo={vaultInfo}
             resolvedTheme={resolvedTheme}
@@ -2914,7 +2960,7 @@ export const App: React.FC = () => {
           study={studyState}
           courses={state.courses}
           notes={state.notes}
-          events={state.events}
+          events={visibleEvents}
           tasks={state.tasks}
           mode="page"
           onUpdateStudy={handleUpdateStudy}
@@ -2940,7 +2986,7 @@ export const App: React.FC = () => {
           study={studyState}
           courses={state.courses}
           notes={state.notes}
-          events={state.events}
+          events={visibleEvents}
           tasks={state.tasks}
           mode="overlay"
           onUpdateStudy={handleUpdateStudy}
@@ -2963,11 +3009,12 @@ export const App: React.FC = () => {
       <SidePeekDrawer
         target={peekTarget}
         courses={state.courses}
-        events={state.events}
+        events={visibleEvents}
         tasks={state.tasks}
         notes={state.notes}
         onClose={() => setPeekTarget(null)}
         onEditEventFull={(ev) => setEventModal(ev)}
+        onHideEvent={handleHideEvent}
         onDeleteEvent={handleDeleteEvent}
         onUpdateTask={handleUpdateTask}
         onToggleTask={handleToggleTask}
@@ -2999,7 +3046,7 @@ export const App: React.FC = () => {
           session={focusSession}
           tasks={state.tasks}
           courses={state.courses}
-          events={state.events}
+          events={visibleEvents}
           inLibrary={view === 'mindmap'}
           onStartSession={handleStartStudySession}
           onAttachTask={(taskId, title) =>
@@ -3109,7 +3156,7 @@ export const App: React.FC = () => {
         onClose={() => setPaletteOpen(false)}
         emails={state.emails}
         tasks={state.tasks}
-        events={state.events}
+        events={visibleEvents}
         notes={state.notes}
         files={state.files}
         showAssistants={showAssistants}
@@ -3149,7 +3196,7 @@ export const App: React.FC = () => {
         open={planDayDate !== null}
         initialDate={planDayDate ?? today}
         prefs={state.schedulePrefs}
-        events={state.events}
+        events={visibleEvents}
         tasks={state.tasks}
         onClose={() => setPlanDayDate(null)}
         onSaveMealPrefs={(partial) =>
@@ -3169,9 +3216,10 @@ export const App: React.FC = () => {
         key={eventModal ? `${eventModal.id ?? 'new'}_${eventModal.date}_${eventModal.startMin}` : 'event-closed'}
         initial={eventModal}
         courses={state.courses}
-        events={state.events}
+        events={visibleEvents}
         onClose={() => setEventModal(null)}
         onSave={handleSaveEvents}
+        onHide={handleHideEvent}
         onDelete={handleDeleteEvent}
       />
 
@@ -3227,6 +3275,9 @@ export const App: React.FC = () => {
         onShowToast={showToast}
         googleStatus={googleStatus}
         googleCalendars={googleCalendars}
+        onToggleGoogleCalendar={handleToggleGoogleCalendar}
+        onRestoreHiddenEvent={handleRestoreHiddenEvent}
+        onRestoreAllHiddenEvents={handleRestoreAllHiddenEvents}
         gmailSyncing={gmailSyncing}
         gcalSyncing={gcalSyncing}
         onSyncGmail={() => void handleSyncGmail(false)}

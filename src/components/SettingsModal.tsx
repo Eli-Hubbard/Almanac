@@ -10,6 +10,7 @@ import {
 import { triggerTextDownload } from '../lib/ics';
 import type { DiscoveredGoogleCalendar, GoogleConnectionStatus } from '../lib/google';
 import { isIosSafari, isStandaloneInstalled, subscribePwaInstall, triggerPwaInstall } from '../lib/pwa';
+import { eventHideKey, googleCalendarKey } from '../lib/calendarFilters';
 import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
 
 interface SettingsModalProps {
@@ -33,6 +34,9 @@ interface SettingsModalProps {
   onShowToast?: (text: string) => void;
   googleStatus?: GoogleConnectionStatus;
   googleCalendars?: DiscoveredGoogleCalendar[];
+  onToggleGoogleCalendar?: (calKey: string) => void;
+  onRestoreHiddenEvent?: (eventKey: string) => void;
+  onRestoreAllHiddenEvents?: () => void;
   gmailSyncing?: boolean;
   gcalSyncing?: boolean;
   onSyncGmail?: () => void;
@@ -61,6 +65,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onShowToast,
   googleStatus,
   googleCalendars = [],
+  onToggleGoogleCalendar,
+  onRestoreHiddenEvent,
+  onRestoreAllHiddenEvents,
   gmailSyncing = false,
   gcalSyncing = false,
   onSyncGmail,
@@ -577,28 +584,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="eyebrow" style={{ marginBottom: 6, fontSize: 9.5 }}>
                         Discovered Google Calendars ({googleCalendars.length})
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {googleCalendars.map((cal) => (
-                          <div
-                            key={`${cal.accountEmail}::${cal.id}`}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 8,
-                              fontSize: 11.5,
-                              flexWrap: 'wrap',
-                            }}
-                          >
-                            <span style={{ color: 'var(--ink)', overflowWrap: 'anywhere' }}>
-                              {cal.name}
-                              {cal.hidden ? ' (hidden in Google)' : ''}
-                            </span>
-                            <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                              {cal.eventCount} events{cal.readOnly ? ' · view only' : ''} · {cal.accountEmail.split('@')[0]}
-                            </span>
-                          </div>
-                        ))}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {googleCalendars.map((cal) => {
+                          const key = googleCalendarKey(cal.accountEmail, cal.id);
+                          const isShown = !(state.hiddenGoogleCalendarKeys ?? []).includes(key);
+                          return (
+                            <label
+                              key={key}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 8,
+                                fontSize: 11.5,
+                                flexWrap: 'wrap',
+                                cursor: onToggleGoogleCalendar ? 'pointer' : 'default',
+                                opacity: isShown ? 1 : 0.56,
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink)', overflowWrap: 'anywhere' }}>
+                                {onToggleGoogleCalendar && (
+                                  <input
+                                    type="checkbox"
+                                    checked={isShown}
+                                    onChange={() => onToggleGoogleCalendar(key)}
+                                    style={{ accentColor: 'var(--accent)', flexShrink: 0 }}
+                                  />
+                                )}
+                                <span>
+                                  {cal.name}
+                                  {cal.hidden ? ' (hidden in Google)' : ''}
+                                  {!isShown ? ' · hidden in Almanac' : ''}
+                                </span>
+                              </span>
+                              <span className="font-mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                                {cal.eventCount} events{cal.readOnly ? ' · view only' : ''} · {cal.accountEmail.split('@')[0]}
+                              </span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -618,6 +642,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               )}
             </div>
+
+            {(state.hiddenEventKeys ?? []).length > 0 && (
+              <div style={{ borderRadius: 'var(--radius)', padding: '14px 16px', background: 'var(--paper-tint)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <span className="eyebrow" style={{ color: 'var(--ink)' }}>
+                    Hidden Events ({(state.hiddenEventKeys ?? []).length})
+                  </span>
+                  {onRestoreAllHiddenEvents && (
+                    <button type="button" className="btn btn-xs btn-ghost" onClick={onRestoreAllHiddenEvents}>
+                      Show all
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {(state.hiddenEventKeys ?? []).map((key) => {
+                    const match = state.events.find((ev) => eventHideKey(ev) === key);
+                    return (
+                      <div
+                        key={key}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <span style={{ color: 'var(--ink-muted)', overflowWrap: 'anywhere' }}>
+                          {match ? `${match.title} (${match.date})` : key}
+                        </span>
+                        {onRestoreHiddenEvent && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-soft"
+                            onClick={() => onRestoreHiddenEvent(key)}
+                          >
+                            Show
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div style={{ borderRadius: 'var(--radius)', padding: '16px 18px', background: 'var(--paper-tint)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 8 }}>

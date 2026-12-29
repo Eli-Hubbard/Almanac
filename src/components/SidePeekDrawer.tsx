@@ -18,6 +18,7 @@ interface SidePeekDrawerProps {
   notes: NoteItem[];
   onClose: () => void;
   onEditEventFull: (event: CalendarEvent) => void;
+  onHideEvent?: (event: CalendarEvent) => void;
   onDeleteEvent: (eventId: string) => void;
   onUpdateTask: (task: TaskItem) => void;
   onToggleTask: (taskId: string) => void;
@@ -46,6 +47,7 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
   notes,
   onClose,
   onEditEventFull,
+  onHideEvent,
   onDeleteEvent,
   onUpdateTask,
   onToggleTask,
@@ -92,9 +94,14 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
           {ev.location && (
             <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 4 }}>{ev.location}</div>
           )}
-          {courseName(ev.courseId) && (
-            <span className="tag" style={{ marginTop: 8 }}>{courseName(ev.courseId)}</span>
-          )}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+            {courseName(ev.courseId) && <span className="tag">{courseName(ev.courseId)}</span>}
+            {ev.googleCalendarName && (
+              <span className="tag font-mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                {ev.googleCalendarName}
+              </span>
+            )}
+          </div>
         </div>
 
         {ev.notes && (
@@ -124,17 +131,32 @@ export const SidePeekDrawer: React.FC<SidePeekDrawerProps> = ({
         )}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 10, borderTop: '1px solid var(--rule-soft)', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-xs btn-soft"
-            style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-            onClick={() => {
-              onDeleteEvent(ev.id);
-              onClose();
-            }}
-          >
-            <IconTrash size={12} /> Delete
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {onHideEvent && (
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={() => {
+                  onHideEvent(ev);
+                  onClose();
+                }}
+                title="Hide this event in Almanac without deleting it from Google Calendar"
+              >
+                Hide in Almanac
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+              onClick={() => {
+                onDeleteEvent(ev.id);
+                onClose();
+              }}
+            >
+              <IconTrash size={12} /> Delete
+            </button>
+          </div>
           <div style={{ display: 'flex', gap: 6 }}>
             {onStartEventStudy && (
               <button
