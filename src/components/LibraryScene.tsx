@@ -439,7 +439,10 @@ function makePlasterTexture(isDark: boolean): THREE.CanvasTexture {
 }
 
 // Arched mullioned window sky + clouds + trees (Light Mode) / starry twilight + moon (Dark Mode)
-function makeWindowSkyTexture(isDark: boolean): THREE.CanvasTexture {
+function makeWindowSkyTexture(
+  isDark: boolean,
+  atmosphere: Exclude<StudyAtmosphere, 'auto'> = 'clear'
+): THREE.CanvasTexture {
   const w = 512;
   const h = 1024;
   const canvas = document.createElement('canvas');
@@ -521,6 +524,29 @@ function makeWindowSkyTexture(isDark: boolean): THREE.CanvasTexture {
     ctx.arc(105, 915, 92, 0, Math.PI * 2);
     ctx.arc(445, 900, 88, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Paint overcast mist & diagonal rain streaks strictly outside the window glass!
+  if (atmosphere === 'rain') {
+    ctx.fillStyle = isDark ? 'rgba(18, 28, 42, 0.42)' : 'rgba(92, 110, 130, 0.36)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isDark ? 'rgba(195, 220, 248, 0.28)' : 'rgba(228, 240, 252, 0.52)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i < 160; i++) {
+      const rx = hash2d(i, 31) * (w + 120) - 60;
+      const ry = hash2d(i, 47) * h;
+      const len = 34 + hash2d(i, 61) * 44;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - len * 0.24, ry + len);
+    }
+    ctx.stroke();
+  } else if (atmosphere === 'golden') {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, 'rgba(235, 130, 58, 0.22)');
+    g.addColorStop(1, 'rgba(255, 200, 120, 0.32)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1840,7 +1866,7 @@ export const LibraryScene: React.FC<LibrarySceneProps> = ({
     track(shelfWood.map);
     track(shelfWood.bumpMap);
     const plasterTex = track(makePlasterTexture(isDark));
-    const windowSkyTex = track(makeWindowSkyTexture(isDark));
+    const windowSkyTex = track(makeWindowSkyTexture(isDark, atmosphere));
     const runnerRug = makeRugTextures(isDark, accentHex, true);
     track(runnerRug.map);
     track(runnerRug.bumpMap);

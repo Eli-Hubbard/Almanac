@@ -2532,33 +2532,6 @@ select:focus-visible {
   cursor: grabbing;
 }
 
-.library-rain-overlay {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: repeating-linear-gradient(
-    -75deg,
-    transparent,
-    transparent 24px,
-    rgba(200, 220, 240, 0.08) 24px,
-    rgba(200, 220, 240, 0.08) 25px
-  );
-  background-size: 160px 160px;
-  animation: libraryRain 0.9s linear infinite;
-  z-index: 1;
-}
-
-@keyframes libraryRain {
-  from { background-position: 0 0; }
-  to { background-position: -32px 160px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .library-rain-overlay {
-    animation: none;
-  }
-}
-
 .vault-status-dot {
   width: 7px;
   height: 7px;

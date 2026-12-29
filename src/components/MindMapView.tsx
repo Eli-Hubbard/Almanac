@@ -910,7 +910,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             examSoonCourseIds={examSoonCourseIds}
             roomPeers={roomPeers}
           />
-          {effectiveAtmosphere === 'rain' && <div className="library-rain-overlay" aria-hidden="true" />}
           </>
         ) : webglFailed ? (
           <div className="mindmap-canvas" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
