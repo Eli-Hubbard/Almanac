@@ -232,6 +232,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   onShowToast,
 }) => {
   const [roomPanelOpen, setRoomPanelOpen] = useState(false);
+  const [libraryHelpOpen, setLibraryHelpOpen] = useState(false);
   const [roomCode, setRoomCode] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('room')?.toUpperCase() || null;
@@ -1126,6 +1127,57 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
             >
               {roomCode ? `Room ${roomCode}` : 'Room'}
             </button>
+          )}
+          {sceneMode === 'library' && (
+            <button
+              type="button"
+              className="library-hud-btn"
+              style={{ width: 26, padding: 0, justifyContent: 'center' }}
+              onClick={() => setLibraryHelpOpen((v) => !v)}
+              aria-label="Library controls help"
+              title="Controls & reset view"
+            >
+              ?
+            </button>
+          )}
+          {libraryHelpOpen && sceneMode === 'library' && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 8px)',
+                right: 0,
+                zIndex: 41,
+                padding: '12px 14px',
+                background: 'var(--paper-card)',
+                border: '1px solid var(--rule-soft)',
+                borderRadius: 'var(--radius)',
+                boxShadow: 'var(--shadow-soft)',
+                minWidth: 225,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                fontSize: 12,
+                color: 'var(--ink-muted)',
+              }}
+            >
+              <div className="eyebrow" style={{ color: 'var(--accent-ink)', fontSize: 10 }}>Library Controls</div>
+              <div><strong>WASD / Arrows</strong> — walk</div>
+              <div><strong>Drag</strong> — look around</div>
+              <div><strong>Click desk</strong> — sit &amp; Pomodoro</div>
+              <div><strong>Click calendar</strong> — wall schedule</div>
+              <div><strong>Click drawers</strong> — Card Catalog</div>
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                style={{ marginTop: 4 }}
+                onClick={() => {
+                  setResetSignal((n) => n + 1);
+                  setLibraryHelpOpen(false);
+                }}
+              >
+                Reset view
+              </button>
+            </div>
           )}
           {roomPanelOpen && (
             <div style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, zIndex: 40 }}>

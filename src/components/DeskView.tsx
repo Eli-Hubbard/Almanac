@@ -61,6 +61,9 @@ interface DeskViewProps {
   onOpenTriage?: () => void;
   onOpenWeeklyReceipt?: () => void;
   onOpenRehearsal?: () => void;
+  onOpenQuickCapture?: () => void;
+  undoCount?: number;
+  onUndo?: () => void;
 }
 
 export const DeskView: React.FC<DeskViewProps> = ({
@@ -99,13 +102,30 @@ export const DeskView: React.FC<DeskViewProps> = ({
   onOpenTriage,
   onOpenWeeklyReceipt,
   onOpenRehearsal,
+  onOpenQuickCapture,
+  undoCount = 0,
+  onUndo,
 }) => {
+  const [whatsNewDismissed, setWhatsNewDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('almanac_whats_new_v2') === '1';
+    } catch {
+      return true;
+    }
+  });
   const [quickTask, setQuickTask] = useState('');
   const [ledgerDraft, setLedgerDraft] = useState('');
   const [sealedReceipt, setSealedReceipt] = useState<{ minutes: number; cards: number } | null>(null);
   const receiptTimerRef = useRef<number | null>(null);
   const today = todayKey();
   const nowMin = nowMinutes();
+  const nextBestTask = tasks
+    .filter((t) => t.status !== 'done')
+    .sort((a, b) => {
+      const da = a.dueDate ? diffDays(today, a.dueDate) : 99;
+      const db = b.dueDate ? diffDays(today, b.dueDate) : 99;
+      return da - db;
+    })[0];
 
   useEffect(() => {
     return () => {
@@ -211,6 +231,16 @@ export const DeskView: React.FC<DeskViewProps> = ({
           <p style={{ fontSize: 15.5, color: 'var(--ink-muted)', maxWidth: '46ch', lineHeight: 1.5 }}>
             {headlineSummary}
           </p>
+          {nextBestTask && (
+            <button
+              type="button"
+              className="font-mono"
+              style={{ fontSize: 11.5, color: 'var(--accent-ink)', textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: 3 }}
+              onClick={() => onPeekTask(nextBestTask.id)}
+            >
+              Next up: {nextBestTask.title} ({nextBestTask.dueDate ? formatRelativeDay(nextBestTask.dueDate) : `${nextBestTask.estMinutes}m`})
+            </button>
+          )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button
               type="button"
@@ -243,7 +273,53 @@ export const DeskView: React.FC<DeskViewProps> = ({
                 Weekly receipt
               </button>
             )}
+            {onOpenQuickCapture && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenQuickCapture} title="Quick capture anywhere (⌘J)">
+                + Capture <span className="kbd" style={{ marginLeft: 4 }}>⌘J</span>
+              </button>
+            )}
+            {onUndo && undoCount > 0 && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onUndo} title="Undo last action (⌘Z)">
+                Undo ({undoCount})
+              </button>
+            )}
           </div>
+          {!whatsNewDismissed && (
+            <div
+              style={{
+                width: '100%',
+                maxWidth: 460,
+                padding: '10px 12px',
+                borderTop: '1px solid var(--rule-soft)',
+                borderBottom: '1px solid var(--rule-soft)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                fontSize: 12,
+                color: 'var(--ink-muted)',
+              }}
+            >
+              <span>
+                <strong style={{ color: 'var(--ink)' }}>New:</strong>{' '}
+                <code>⌘J</code> Capture, <strong>Ghost blocks</strong> on Calendar, <strong>Margin notes</strong> in Vault, and Library <strong>Sky/Audio</strong> + <strong>Room</strong> codes.
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => {
+                  setWhatsNewDismissed(true);
+                  try {
+                    window.localStorage.setItem('almanac_whats_new_v2', '1');
+                  } catch {
+                    // ignore
+                  }
+                }}
+              >
+                Got it
+              </button>
+            </div>
+          )}
           {dueTodayMin > 0 && (
             <div style={{ width: '100%', maxWidth: 320, marginTop: 2 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, marginBottom: 4 }} className="font-mono">
