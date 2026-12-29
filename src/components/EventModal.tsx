@@ -10,6 +10,7 @@ interface EventModalProps {
   events: CalendarEvent[];
   onClose: () => void;
   onSave: (eventsToSave: CalendarEvent[], isEdit: boolean) => void;
+  onHide?: (event: CalendarEvent) => void;
   onDelete: (id: string) => void;
 }
 
@@ -38,6 +39,7 @@ export const EventModal: React.FC<EventModalProps> = ({
   events,
   onClose,
   onSave,
+  onHide,
   onDelete,
 }) => {
   const isEdit = !!initial?.id;
@@ -77,6 +79,7 @@ export const EventModal: React.FC<EventModalProps> = ({
     if (!title.trim() || invalidTime) return;
 
     const base: CalendarEvent = {
+      ...(isEdit ? (initial as CalendarEvent) : {}),
       id: initial.id ?? uid('ev'),
       title: title.trim(),
       date,
@@ -114,7 +117,14 @@ export const EventModal: React.FC<EventModalProps> = ({
     <div className="backdrop" onClick={onClose}>
       <div className="modal-panel" role="dialog" aria-modal="true" aria-label={isEdit ? 'Edit block' : 'New calendar block'} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-          <h2 className="display-sm">{isEdit ? 'Edit block' : 'New calendar block'}</h2>
+          <div>
+            <h2 className="display-sm">{isEdit ? 'Edit block' : 'New calendar block'}</h2>
+            {isEdit && initial.googleCalendarName && (
+              <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginTop: 2 }}>
+                From: {initial.googleCalendarName}
+              </div>
+            )}
+          </div>
           <button type="button" onClick={onClose} aria-label="Close">
             <IconX size={18} />
           </button>
@@ -266,19 +276,34 @@ export const EventModal: React.FC<EventModalProps> = ({
             />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
             {isEdit && initial.id ? (
-              <button
-                type="button"
-                className="btn btn-sm btn-soft"
-                style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-                onClick={() => {
-                  onDelete(initial.id!);
-                  onClose();
-                }}
-              >
-                <IconTrash size={13} /> Delete
-              </button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {onHide && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={() => {
+                      onHide(initial as CalendarEvent);
+                      onClose();
+                    }}
+                    title="Hide this event in Almanac without deleting it from Google Calendar"
+                  >
+                    Hide in Almanac
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+                  onClick={() => {
+                    onDelete(initial.id!);
+                    onClose();
+                  }}
+                >
+                  <IconTrash size={13} /> Delete
+                </button>
+              </div>
             ) : (
               <span />
             )}
