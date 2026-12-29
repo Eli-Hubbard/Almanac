@@ -3,6 +3,7 @@ import { ClassFile, Course, FileKind, LocalVaultInfo, NoteItem } from '../types'
 import { extractTasksFromNote, summarizeNote } from '../agents/courseAgent';
 import { formatTimestamp, uid } from '../lib/date';
 import { triggerTextDownload } from '../lib/ics';
+import { applyIndent, applyMoveLines, applySmartEnter, applySmartWrap, TextEditResult } from '../lib/markdownEditor';
 import { stripLatexForPreview } from '../lib/utils';
 import {
   expandAncestorFolders,
@@ -194,6 +195,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const pendingSelectionRef = useRef<{ expected: string; start: number; end: number } | null>(null);
+  const lastSmartEnterRef = useRef<{ expected: string; pos: number; ts: number } | null>(null);
 
   const selected = notes.find((n) => n.id === selectedNoteId) ?? null;
   const selectedIsKanban = selected ? isKanbanNote(selected.content) : false;
@@ -212,6 +215,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight + 4}px`;
   }, [selected?.id, selected?.title, focusMode, mode]);
+
+  // Apply programmatic editor caret/selection in the exact React commit frame (never yank caret if user kept typing)
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    const el = editorRef.current;
+    if (!pending || !el) return;
+    pendingSelectionRef.current = null;
+    if (el.value !== pending.expected) return;
+    if (document.activeElement !== el) el.focus();
+    el.setSelectionRange(pending.start, pending.end);
+  }, [selected?.content]);
 
   // Apply explicit navigation mode (e.g. clicking "Edit in Notes" from Files or Library)
   useEffect(() => {
@@ -387,11 +401,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const lines = selected.content.split('\n');
     const line = lines[lineIdx];
     if (!line) return;
-    if (/\[x\]/i.test(line)) {
-      lines[lineIdx] = line.replace(/\[[xX]\]/, '[ ]');
-    } else if (/\[\s\]/.test(line)) {
-      lines[lineIdx] = line.replace(/\[\s\]/, '[x]');
-    }
+    const toggled = line.replace(
+      /^(\s*(?:>\s*)*\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/,
+      (_, pre: string, state: string, post: string) => `${pre}${state === ' ' ? 'x' : ' '}${post}`
+    );
+    if (toggled === line) return;
+    lines[lineIdx] = toggled;
     const next = lines.join('\n');
     onSaveNote({ ...selected, content: next, updatedAt: new Date().toISOString() });
   };
@@ -486,8 +501,46 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setGreekMenuOpen(false);
   };
 
+  const applyTextEdit = (el: HTMLTextAreaElement, edit: TextEditResult) => {
+    if (!selected || edit.next === selected.content) return;
+    const prev = el.value;
+    // Compute minimal diff slice so native browser Undo (Cmd+Z / Ctrl+Z) stays intact
+    let p = 0;
+    while (p < prev.length && p < edit.next.length && prev[p] === edit.next[p]) p++;
+    let sPrev = prev.length;
+    let sNext = edit.next.length;
+    while (sPrev > p && sNext > p && prev[sPrev - 1] === edit.next[sNext - 1]) {
+      sPrev--;
+      sNext--;
+    }
+    const replacement = edit.next.slice(p, sNext);
+    let appliedNatively = false;
+    // Use native execCommand only for single-line edits (preserves Cmd+Z undo without Chromium newline quirks)
+    if (
+      !replacement.includes('\n') &&
+      document.activeElement === el &&
+      typeof document.execCommand === 'function'
+    ) {
+      try {
+        el.setSelectionRange(p, sPrev);
+        appliedNatively = replacement.length === 0
+          ? document.execCommand('delete', false)
+          : document.execCommand('insertText', false, replacement);
+      } catch {
+        appliedNatively = false;
+      }
+    }
+    pendingSelectionRef.current = { expected: edit.next, start: edit.selectionStart, end: edit.selectionEnd };
+    if (!appliedNatively || el.value !== edit.next) {
+      updateContent(edit.next);
+    } else {
+      el.setSelectionRange(edit.selectionStart, edit.selectionEnd);
+    }
+  };
+
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!selected) return;
+    const el = e.currentTarget;
 
     if (wikiSuggest && wikiCandidates.length > 0) {
       if (e.key === 'ArrowDown') {
@@ -513,15 +566,64 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
 
     const mod = e.metaKey || e.ctrlKey;
+    lastSmartEnterRef.current = null;
 
-    if (mod && e.key.toLowerCase() === 'b') {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const edit = applyIndent(el.value, el.selectionStart, el.selectionEnd, e.shiftKey);
+      applyTextEdit(el, edit);
+      return;
+    }
+
+    if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const edit = applyMoveLines(el.value, el.selectionStart, el.selectionEnd, e.key === 'ArrowUp' ? -1 : 1);
+      if (edit) {
+        e.preventDefault();
+        applyTextEdit(el, edit);
+      }
+      return;
+    }
+
+    if (mod && !e.shiftKey && e.key === ']') {
+      e.preventDefault();
+      applyTextEdit(el, applyIndent(el.value, el.selectionStart, el.selectionEnd, false));
+      return;
+    }
+    if (mod && !e.shiftKey && e.key === '[') {
+      e.preventDefault();
+      applyTextEdit(el, applyIndent(el.value, el.selectionStart, el.selectionEnd, true));
+      return;
+    }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       insertAtCursor('**', '**', 'bold text');
       return;
     }
-    if (mod && e.key.toLowerCase() === 'i') {
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'i') {
       e.preventDefault();
       insertAtCursor('*', '*', 'italic text');
+      return;
+    }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      const sel = el.value.slice(start, end) || 'link text';
+      const url = 'https://';
+      const inserted = `[${sel}](${url})`;
+      const next = el.value.slice(0, start) + inserted + el.value.slice(end);
+      const urlStart = start + sel.length + 3;
+      applyTextEdit(el, { next, selectionStart: urlStart, selectionEnd: urlStart + url.length });
+      return;
+    }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'x') {
+      e.preventDefault();
+      insertAtCursor('~~', '~~', 'strikethrough');
+      return;
+    }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
+      e.preventDefault();
+      insertAtCursor('`', '`', 'code');
       return;
     }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
@@ -530,42 +632,25 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return;
     }
 
-    if (e.key === 'Enter' && !e.shiftKey && !mod) {
-      const el = e.currentTarget;
-      const pos = el.selectionStart;
-      const lineStart = selected.content.lastIndexOf('\n', pos - 1) + 1;
-      const line = selected.content.slice(lineStart, pos);
-
-      const checkMatch = line.match(/^(\s*[-*]\s+\[[ xX]\]\s+)(.*)$/);
-      const bulletMatch = line.match(/^(\s*[-*]\s+)(.*)$/);
-      const numMatch = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
-
-      if (checkMatch) {
+    if (!mod && !e.altKey && el.selectionStart !== el.selectionEnd) {
+      const wrap = applySmartWrap(el.value, el.selectionStart, el.selectionEnd, e.key);
+      if (wrap) {
         e.preventDefault();
-        if (!checkMatch[2].trim()) {
-          updateContent(selected.content.slice(0, lineStart) + selected.content.slice(pos));
-          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
-        } else {
-          insertAtCursor('\n- [ ] ', '', '');
-        }
-      } else if (bulletMatch) {
-        e.preventDefault();
-        if (!bulletMatch[2].trim()) {
-          updateContent(selected.content.slice(0, lineStart) + selected.content.slice(pos));
-          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
-        } else {
-          insertAtCursor(`\n${bulletMatch[1]}`, '', '');
-        }
-      } else if (numMatch) {
-        e.preventDefault();
-        if (!numMatch[3].trim()) {
-          updateContent(selected.content.slice(0, lineStart) + selected.content.slice(pos));
-          requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
-        } else {
-          insertAtCursor(`\n${numMatch[1]}${parseInt(numMatch[2], 10) + 1}. `, '', '');
-        }
+        applyTextEdit(el, wrap);
+        return;
       }
     }
+
+    if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey) {
+      const edit = applySmartEnter(el.value, el.selectionStart, el.selectionEnd);
+      if (edit) {
+        e.preventDefault();
+        lastSmartEnterRef.current = { expected: edit.next, pos: edit.selectionStart, ts: Date.now() };
+        applyTextEdit(el, edit);
+        return;
+      }
+    }
+    lastSmartEnterRef.current = null;
   };
 
   const handleSummarize = () => {
@@ -1085,7 +1170,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   />
                 </form>
                 <span className="font-mono hide-mobile" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginLeft: 'auto' }}>
-                  {mode === 'read' ? 'Double-click to edit · ⌘E · ⌘⇧F' : '⌘B · ⌘I · ⌘⇧M · ⌘E · [[ links'}
+                  {mode === 'read' ? 'Double-click to edit · ⌘E · ⌘⇧F' : 'Tab / ⇧Tab nest · ⌘B · ⌘I · ⌘K · ⌘⇧M · ⌘E'}
                 </span>
               </div>
 
@@ -1176,6 +1261,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         <button type="button" className="notes-snippet-item" onClick={() => { insertAtCursor('- ', '', 'Point'); setFormatMenuOpen(false); }}>
                           <span>Bullet list</span>
                           <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>-</span>
+                        </button>
+                        <button type="button" className="notes-snippet-item" onClick={() => { insertAtCursor('1. ', '', 'Step'); setFormatMenuOpen(false); }}>
+                          <span>Numbered list</span>
+                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>1.</span>
+                        </button>
+                        <button type="button" className="notes-snippet-item" onClick={() => { insertAtCursor('\n> [!NOTE]\n> ', '', 'Callout body'); setFormatMenuOpen(false); }}>
+                          <span>Callout</span>
+                          <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)' }}>[!NOTE]</span>
                         </button>
                         <button
                           type="button"
@@ -1320,14 +1413,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           minHeight: focusMode ? 'calc(100vh - 280px)' : 480,
                           fontSize: focusMode ? 14.5 : 13.5,
                           lineHeight: 1.7,
+                          tabSize: 2,
                           background: 'var(--paper-elevated)',
                           borderColor: 'var(--rule-soft)',
                         }}
                         placeholder="Write Markdown, [[links]], checklists, or $math$…"
                         value={selected.content}
                         onChange={(e) => {
+                          const guard = lastSmartEnterRef.current;
+                          if (guard) {
+                            lastSmartEnterRef.current = null;
+                            const withStrayNl =
+                              guard.expected.slice(0, guard.pos) + '\n' + guard.expected.slice(guard.pos);
+                            if (Date.now() - guard.ts < 200 && e.target.value === withStrayNl) {
+                              e.currentTarget.value = guard.expected;
+                              e.currentTarget.setSelectionRange(guard.pos, guard.pos);
+                              pendingSelectionRef.current = { expected: guard.expected, start: guard.pos, end: guard.pos };
+                              return;
+                            }
+                          }
+                          pendingSelectionRef.current = null;
                           updateContent(e.target.value);
-                          detectWikiAutocomplete(e.target.value, e.target.selectionStart ?? e.target.value.length);
+                          detectWikiAutocomplete(e.target.value, e.currentTarget.selectionStart ?? e.target.value.length);
                         }}
                         onClick={(e) => detectWikiAutocomplete(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
                         onKeyDown={handleEditorKeyDown}

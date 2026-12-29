@@ -1416,27 +1416,182 @@ select:focus-visible {
   margin: 1.3em 0 0.45em;
   color: var(--ink-faint);
 }
+.prose-note h4,
+.prose-note h5,
+.prose-note h6 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  margin: 1.15em 0 0.35em;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.prose-note h4 { font-size: 1rem; }
+.prose-note h5 { font-size: 0.92rem; color: var(--ink-muted); }
+.prose-note h6 { font-size: 0.85rem; color: var(--ink-faint); letter-spacing: 0.02em; }
 .prose-note p {
   margin: 0.6em 0;
   line-height: 1.72;
   max-width: 68ch;
 }
+.prose-note ul,
+.prose-note ol {
+  margin: 0.45em 0 0.65em 0;
+  padding-left: 1.55em;
+}
+.prose-note ul ul,
+.prose-note ul ol,
+.prose-note ol ul,
+.prose-note ol ol {
+  margin: 0.25em 0 0.25em 0;
+  padding-left: 1.45em;
+}
 .prose-note ul {
-  margin: 0.5em 0 0.7em 1.2em;
-  padding: 0;
+  list-style-type: disc;
+}
+.prose-note ul ul {
+  list-style-type: circle;
+}
+.prose-note ul ul ul {
+  list-style-type: square;
+}
+.prose-note ol {
+  list-style-type: decimal;
+}
+.prose-note ol ol {
+  list-style-type: lower-alpha;
+}
+.prose-note ol ol ol {
+  list-style-type: lower-roman;
 }
 .prose-note li {
-  margin: 0.3em 0;
-  line-height: 1.6;
+  margin: 0.26em 0;
+  line-height: 1.62;
+  padding-left: 0.15em;
+}
+.prose-note li::marker {
+  color: var(--accent);
+}
+.prose-note ol > li::marker {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  color: var(--ink-muted);
+}
+.prose-note li > p {
+  margin: 0.22em 0;
+}
+.prose-note ul.contains-task-list:not(:has(> li:not(.task-list-item))),
+.prose-note ol.contains-task-list:not(:has(> li:not(.task-list-item))) {
+  list-style: none;
+  padding-left: 0.25em;
+}
+.prose-note li > ul.contains-task-list:not(:has(> li:not(.task-list-item))),
+.prose-note li > ol.contains-task-list:not(:has(> li:not(.task-list-item))) {
+  padding-left: 1.35em;
+}
+.prose-note li.task-list-item {
+  list-style: none;
+  position: relative;
+  padding-left: 1.7em;
+}
+.prose-note ul.contains-task-list:has(> li:not(.task-list-item)) > li.task-list-item {
+  margin-left: -1.1em;
+}
+.prose-note .note-task-check {
+  position: absolute;
+  left: 0;
+  top: 0.28em;
+  width: 17px;
+  height: 17px;
+}
+.prose-note li.task-list-item:has(> .note-task-check.checked),
+.prose-note li.task-list-item:has(> p > .note-task-check.checked) {
+  color: var(--ink-faint);
+}
+.prose-note li.task-list-item:has(> .note-task-check.checked) > :not(.note-task-check):not(ul):not(ol),
+.prose-note li.task-list-item:has(> p > .note-task-check.checked) > p {
+  text-decoration: line-through;
+  text-decoration-color: var(--rule-strong);
 }
 .prose-note blockquote {
   border-left: 2.5px solid var(--accent);
   padding: 4px 18px;
-  margin: 1em 0;
+  margin: 0.9em 0;
   color: var(--ink-muted);
   font-family: var(--font-display);
   font-style: italic;
-  font-size: 1.12rem;
+  font-size: 1.08rem;
+}
+.prose-note blockquote blockquote {
+  margin: 0.55em 0;
+  border-left-color: var(--rule-strong);
+  font-size: 1em;
+}
+.prose-note blockquote ul,
+.prose-note blockquote ol,
+.prose-note blockquote pre,
+.prose-note blockquote table {
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-size: 0.92rem;
+}
+.note-callout {
+  border-left: 3px solid var(--accent);
+  background: var(--paper-tint);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 12px 16px;
+  margin: 1em 0;
+}
+.note-callout.tone-warn {
+  border-left-color: var(--tone-warn);
+}
+.note-callout.tone-tip {
+  border-left-color: var(--tone-ok);
+}
+.note-callout-title {
+  font-size: 10px;
+  color: var(--accent-ink);
+  margin-bottom: 5px;
+}
+.note-callout.tone-warn .note-callout-title {
+  color: var(--tone-warn);
+}
+.note-callout.tone-tip .note-callout-title {
+  color: var(--tone-ok);
+}
+.note-callout-body > :first-child {
+  margin-top: 0;
+}
+.note-callout-body > :last-child {
+  margin-bottom: 0;
+}
+.note-highlight {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: inherit;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.note-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  margin: 0.9em 0;
+  box-shadow: var(--shadow-soft);
+}
+.prose-note a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.prose-note a:hover {
+  text-decoration-color: var(--accent);
+}
+.prose-note .footnotes {
+  margin-top: 2em;
+  padding-top: 1em;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 0.88em;
+  color: var(--ink-muted);
 }
 .prose-note {
   overflow-wrap: anywhere;
