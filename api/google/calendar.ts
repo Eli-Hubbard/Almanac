@@ -104,6 +104,9 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
+    const reqUrl = new URL(request.url);
+    const requestedTz = reqUrl.searchParams.get('timeZone')?.trim();
+    const timeZone = requestedTz && /^[A-Za-z0-9_/+.-]+$/.test(requestedTz) ? requestedTz : undefined;
     const now = Date.now();
     const timeMin = new Date(now - 7 * 86400000).toISOString();
     const timeMax = new Date(now + 60 * 86400000).toISOString();
@@ -137,6 +140,7 @@ export async function GET(request: Request): Promise<Response> {
             url.searchParams.set('maxResults', '150');
             url.searchParams.set('timeMin', timeMin);
             url.searchParams.set('timeMax', timeMax);
+            if (timeZone) url.searchParams.set('timeZone', timeZone);
 
             const resp = await fetch(url.toString(), { headers: bearer });
             if (!resp.ok) {

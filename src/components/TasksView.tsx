@@ -135,7 +135,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    onQuickAdd(input.trim(), courseFilter === 'all' ? undefined : courseFilter);
+    onQuickAdd(input.trim(), courseFilter === 'all' || courseFilter === 'personal' ? undefined : courseFilter);
     setInput('');
   };
 
@@ -431,6 +431,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                               {task.priority === 'high' && !visualDone && (
                                 <span className="tag tag-accent">High</span>
                               )}
+                              {task.energy && !visualDone && (
+                                <span className="tag font-mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                                  {task.energy === 'deep' ? 'Deep' : task.energy === 'light' ? 'Light' : 'Errand'}
+                                </span>
+                              )}
                               {task.status !== 'todo' && task.status !== 'done' && (
                                 <span className="tag">{STATUS_LABELS[task.status]}</span>
                               )}
@@ -545,6 +550,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                         {c.code}
                                       </option>
                                     ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="field-label">Energy</label>
+                                  <select
+                                    className="field-select"
+                                    value={task.energy ?? 'deep'}
+                                    onChange={(e) =>
+                                      onUpdateTask({ ...task, energy: e.target.value as 'deep' | 'light' | 'errand' })
+                                    }
+                                  >
+                                    <option value="deep">Deep focus</option>
+                                    <option value="light">Light read/review</option>
+                                    <option value="errand">Errand / admin</option>
                                   </select>
                                 </div>
                               </div>

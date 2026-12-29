@@ -140,7 +140,9 @@ export async function syncGoogleCalendar(): Promise<{
   calendarsSynced?: number;
   sharedCalendarsUnavailable?: boolean;
 }> {
-  const r = await fetch('/api/google/calendar', { credentials: 'include' });
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  const query = tz ? `?timeZone=${encodeURIComponent(tz)}` : '';
+  const r = await fetch(`/api/google/calendar${query}`, { credentials: 'include' });
   const data = (await r.json().catch(() => ({}))) as {
     events?: RawGoogleEventItem[];
     calendars?: DiscoveredGoogleCalendar[];

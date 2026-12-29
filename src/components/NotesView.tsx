@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ClassFile, Course, FileKind, LocalVaultInfo, NoteItem } from '../types';
+import { ClassFile, Course, FileKind, LocalVaultInfo, MarginNote, NoteItem } from '../types';
 import { extractTasksFromNote, summarizeNote } from '../agents/courseAgent';
 import { formatTimestamp, uid } from '../lib/date';
 import { triggerTextDownload } from '../lib/ics';
@@ -71,6 +71,10 @@ interface NotesViewProps {
   onExtractTasks: (items: ReturnType<typeof extractTasksFromNote>) => void;
   onOpenMindMap: (folderFilter?: string) => void;
   onShowToast: (text: string) => void;
+  marginNotes?: MarginNote[];
+  onAddMarginNote?: (noteId: string, quote: string, comment: string, remindInDays?: number) => void;
+  onDeleteMarginNote?: (id: string) => void;
+  onCreateCardFromMargin?: (mn: MarginNote, courseId?: string) => void;
 }
 
 type NoteMode = 'board' | 'read' | 'split' | 'edit';
@@ -178,6 +182,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onExtractTasks,
   onOpenMindMap,
   onShowToast,
+  marginNotes = [],
+  onAddMarginNote,
+  onDeleteMarginNote,
+  onCreateCardFromMargin,
 }) => {
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
@@ -191,6 +199,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [mathMenuOpen, setMathMenuOpen] = useState(false);
   const [greekMenuOpen, setGreekMenuOpen] = useState(false);
   const [wikiSuggest, setWikiSuggest] = useState<{ start: number; query: string; activeIdx: number } | null>(null);
+  const [marginSelection, setMarginSelection] = useState<string>('');
+  const [marginDraft, setMarginDraft] = useState('');
+  const [marginRemind, setMarginRemind] = useState(true);
+  const [marginComposerOpen, setMarginComposerOpen] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
@@ -445,16 +457,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const acceptWikiCandidate = (note: NoteItem) => {
     if (!selected || !wikiSuggest || !editorRef.current) return;
     const el = editorRef.current;
-    const cursor = el.selectionStart ?? selected.content.length;
+    const val = el.value;
+    const cursor = el.selectionStart ?? val.length;
     const insert = `[[${note.title}]]`;
-    const next = selected.content.slice(0, wikiSuggest.start) + insert + selected.content.slice(cursor);
-    updateContent(next);
+    const next = val.slice(0, wikiSuggest.start) + insert + val.slice(cursor);
     const newPos = wikiSuggest.start + insert.length;
     setWikiSuggest(null);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(newPos, newPos);
-    });
+    applyTextEdit(el, { next, selectionStart: newPos, selectionEnd: newPos });
   };
 
   const insertAtCursor = (before: string, after = '', placeholder = '') => {
@@ -465,18 +474,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (mode === 'read') setMode('edit');
       return;
     }
-    const start = el.selectionStart ?? selected.content.length;
-    const end = el.selectionEnd ?? selected.content.length;
-    const selectedText = selected.content.slice(start, end);
+    const val = el.value;
+    const start = el.selectionStart ?? val.length;
+    const end = el.selectionEnd ?? val.length;
+    const selectedText = val.slice(start, end);
     const body = selectedText || placeholder;
-    const next = selected.content.slice(0, start) + before + body + after + selected.content.slice(end);
-    updateContent(next);
-    requestAnimationFrame(() => {
-      el.focus();
-      const cursorStart = start + before.length;
-      const cursorEnd = cursorStart + body.length;
-      el.setSelectionRange(cursorStart, cursorEnd);
-    });
+    const next = val.slice(0, start) + before + body + after + val.slice(end);
+    const cursorStart = start + before.length;
+    const cursorEnd = cursorStart + body.length;
+    applyTextEdit(el, { next, selectionStart: cursorStart, selectionEnd: cursorEnd });
   };
 
   const insertLatexBlock = (tex: string) => {
@@ -1472,6 +1478,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       onDoubleClick={() => {
                         if (mode === 'read') setMode('edit');
                       }}
+                      onMouseUp={() => {
+                        if (!onAddMarginNote) return;
+                        const sel = window.getSelection()?.toString().trim() ?? '';
+                        if (sel.length >= 4 && sel.length <= 280) setMarginSelection(sel);
+                      }}
                       style={{
                         fontSize: focusMode ? 16.5 : 15.5,
                         padding: mode === 'split' ? '4px 0 24px 6px' : '0 0 64px 0',
@@ -1481,12 +1492,91 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       }}
                       title={mode === 'read' ? 'Double-click to edit' : undefined}
                     >
+                      {onAddMarginNote && marginSelection && !marginComposerOpen && (
+                        <div style={{ marginBottom: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '7px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--accent-wash)', fontSize: 12 }}>
+                          <span style={{ color: 'var(--ink-muted)', flex: 1, minWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            “{marginSelection}”
+                          </span>
+                          <button type="button" className="btn btn-xs btn-primary" onClick={() => setMarginComposerOpen(true)}>
+                            + Margin note
+                          </button>
+                          <button type="button" className="btn btn-xs btn-ghost" onClick={() => setMarginSelection('')}>
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
+
+                      {onAddMarginNote && marginComposerOpen && selected && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!marginDraft.trim() && !marginSelection.trim()) return;
+                            onAddMarginNote(selected.id, marginSelection, marginDraft.trim() || 'Re-read this passage', marginRemind ? 3 : undefined);
+                            setMarginDraft('');
+                            setMarginSelection('');
+                            setMarginComposerOpen(false);
+                          }}
+                          style={{ marginBottom: 14, padding: '12px 14px', borderLeft: '3px solid var(--accent)', background: 'var(--paper-tint)', borderRadius: '0 var(--radius-sm) var(--radius-sm) 0', display: 'flex', flexDirection: 'column', gap: 8 }}
+                        >
+                          <div className="eyebrow" style={{ fontSize: 9.5, color: 'var(--accent-ink)' }}>Forget-Me-Not Margin Note</div>
+                          <div style={{ fontSize: 12.5, fontStyle: 'italic', color: 'var(--ink-muted)' }}>“{marginSelection}”</div>
+                          <input
+                            className="field-input"
+                            style={{ fontSize: 12.5, padding: '6px 9px' }}
+                            placeholder="Why does this matter? (kept out of the .md file)"
+                            value={marginDraft}
+                            onChange={(e) => setMarginDraft(e.target.value)}
+                            autoFocus
+                          />
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-muted)' }}>
+                              <input type="checkbox" checked={marginRemind} onChange={(e) => setMarginRemind(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />
+                              Re-read reminder in 3 days
+                            </label>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button type="button" className="btn btn-xs btn-ghost" onClick={() => setMarginComposerOpen(false)}>Cancel</button>
+                              <button type="submit" className="btn btn-xs btn-primary">Pin note</button>
+                            </div>
+                          </div>
+                        </form>
+                      )}
+
                       <MarkdownNote
                         content={selected.content}
                         onToggleCheckbox={toggleLineCheckbox}
                         onOpenWikilink={handleOpenWikilink}
                         onOpenAttachment={handleOpenAttachment}
                       />
+
+                      {selected && marginNotes.filter((m) => m.noteId === selected.id).length > 0 && (
+                        <div style={{ marginTop: 28, paddingTop: 14, borderTop: '1px solid var(--rule-soft)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div className="eyebrow" style={{ fontSize: 9.5 }}>Margin Notes (kept outside .md)</div>
+                          {marginNotes
+                            .filter((m) => m.noteId === selected.id)
+                            .map((mn) => (
+                              <div key={mn.id} style={{ borderLeft: '2px solid var(--accent)', padding: '6px 12px', background: 'var(--paper-tint)', borderRadius: '0 6px 6px 0', fontSize: 12.5 }}>
+                                <div style={{ fontStyle: 'italic', color: 'var(--ink-muted)', marginBottom: 2 }}>“{mn.quote}”</div>
+                                <div style={{ color: 'var(--ink)' }}>{mn.comment}</div>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                                  {mn.remindDate && (
+                                    <span className="font-mono" style={{ fontSize: 10, color: 'var(--accent-ink)' }}>Re-read {mn.remindDate}</span>
+                                  )}
+                                  {onCreateCardFromMargin && !mn.cardCreated && (
+                                    <button type="button" className="btn btn-xs btn-soft" onClick={() => onCreateCardFromMargin(mn, selected.courseId)}>
+                                      → Flashcard
+                                    </button>
+                                  )}
+                                  {mn.cardCreated && <span className="tag" style={{ fontSize: 10 }}>Card created</span>}
+                                  {onDeleteMarginNote && (
+                                    <button type="button" className="btn btn-xs btn-ghost" onClick={() => onDeleteMarginNote(mn.id)} style={{ marginLeft: 'auto' }}>
+                                      Remove
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

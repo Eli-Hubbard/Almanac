@@ -59,6 +59,12 @@ import { defaultStudyState, syncCardsWithNotes } from './lib/studyEngine';
 import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownload, triggerTextDownload } from './lib/ics';
 import { sendLocalNotification } from './lib/notifications';
 import { eventHideKey, visibleEventsFor } from './lib/calendarFilters';
+import { addDays as addDaysKey } from './lib/date';
+import { buildTriageDeck, computeEnergyReshuffle, GhostBlock, TriageCard } from './lib/creativeFeatures';
+import { WeeklyReceiptModal } from './components/WeeklyReceiptModal';
+import { TriageStackModal } from './components/TriageStackModal';
+import { RehearsalOverlay } from './components/RehearsalOverlay';
+import type { MarginNote, RehearsalLog } from './types';
 import { playStampMark, playTimerComplete, playTimerStart } from './lib/libraryAudio';
 import {
   deleteGoogleEvent,
@@ -200,6 +206,9 @@ export const App: React.FC = () => {
   const [standUpSignal, setStandUpSignal] = useState(0);
   const [studyTab, setStudyTab] = useState<StudyTabId>('cards');
   const [libraryStudyOpen, setLibraryStudyOpen] = useState(false);
+  const [weeklyReceiptOpen, setWeeklyReceiptOpen] = useState(false);
+  const [triageOpen, setTriageOpen] = useState(false);
+  const [rehearsalOpen, setRehearsalOpen] = useState(false);
   const [nowTick, setNowTick] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
 
@@ -673,6 +682,166 @@ export const App: React.FC = () => {
     () => studyState.cards.filter((c) => isCardDue(c.fsrs)).length,
     [studyState.cards, nowTick]
   );
+  const dueCourseIds = useMemo(
+    () => Array.from(new Set(studyState.cards.filter((c) => isCardDue(c.fsrs) && c.courseId).map((c) => c.courseId!))),
+    [studyState.cards, nowTick]
+  );
+  const examSoonCourseIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          visibleEvents
+            .filter((ev) => ev.category === 'exam' && ev.courseId && diffDays(today, ev.date) >= 0 && diffDays(today, ev.date) <= 7)
+            .map((ev) => ev.courseId!)
+        )
+      ),
+    [visibleEvents, today]
+  );
+  const triageDeck = useMemo(() => buildTriageDeck({ ...state, events: visibleEvents }, today), [state, visibleEvents, today]);
+
+  const handleAcceptGhostBlock = (ghost: GhostBlock) => {
+    const ev: CalendarEvent = {
+      id: uid('ev'),
+      title: ghost.title,
+      date: ghost.date,
+      startMin: ghost.startMin,
+      endMin: ghost.endMin,
+      category: 'study',
+      courseId: ghost.courseId,
+      source: 'manual',
+    };
+    setState((s) => ({
+      ...s,
+      events: [...s.events, ev],
+      tasks: s.tasks.map((t) => (t.id === ghost.taskId ? { ...t, scheduledEventId: ev.id } : t)),
+    }));
+    showToast(`Scheduled "${ghost.title}" at ${formatMin(ghost.startMin)}.`, () =>
+      setState((s) => ({
+        ...s,
+        events: s.events.filter((x) => x.id !== ev.id),
+        tasks: s.tasks.map((t) => (t.id === ghost.taskId ? { ...t, scheduledEventId: undefined } : t)),
+      }))
+    );
+  };
+
+  const handleApplyEnergyReshuffle = (mode: 'fried' | 'locked_in') => {
+    const swaps = computeEnergyReshuffle(visibleEvents, state.tasks, calendarDate, mode, state.schedulePrefs);
+    setState((s) => {
+      if (swaps.length === 0) return { ...s, energyMode: mode };
+      const byId = new Map(swaps.map((sw) => [sw.eventId, sw]));
+      return {
+        ...s,
+        energyMode: mode,
+        events: s.events.map((ev) => {
+          const sw = byId.get(ev.id);
+          return sw ? { ...ev, date: sw.toDate, startMin: sw.toStartMin, endMin: sw.toEndMin } : ev;
+        }),
+      };
+    });
+    if (swaps.length === 0) {
+      showToast(mode === 'fried' ? 'Energy set to light — ghost blocks will skip late deep work.' : 'Energy set to locked in — no late deep blocks to pull forward.');
+    } else {
+      showToast(
+        mode === 'fried'
+          ? `Lightened evening: moved ${swaps.length} heavy block${swaps.length === 1 ? '' : 's'} to tomorrow morning.`
+          : `Pulled "${swaps[0].title}" earlier into your peak focus window.`
+      );
+    }
+  };
+
+  const handleTriageAction = (card: TriageCard, action: 'today' | 'push' | 'done') => {
+    if (card.kind === 'task') {
+      if (action === 'done') handleToggleTask(card.refId);
+      else if (action === 'push') {
+        const tomorrow = addDaysKey(today, 1);
+        setState((s) => ({ ...s, tasks: s.tasks.map((t) => (t.id === card.refId ? { ...t, dueDate: tomorrow } : t)) }));
+      } else {
+        setState((s) => ({ ...s, tasks: s.tasks.map((t) => (t.id === card.refId ? { ...t, dueDate: today } : t)) }));
+      }
+    } else if (card.kind === 'email' && action === 'done') {
+      setState((s) => ({ ...s, emails: s.emails.map((em) => (em.id === card.refId ? { ...em, done: true, unread: false } : em)) }));
+    }
+  };
+
+  const handleSaveRehearsalLog = (log: RehearsalLog, createCards: boolean) => {
+    setState((s) => {
+      const curStudy = s.study ?? defaultStudyState();
+      const newCards: StudyCard[] = createCards
+        ? log.weakTopics.map((topic, idx) => ({
+            id: uid('sc'),
+            front: `Review weak topic from ${log.title}: **${topic}**`,
+            back: `Re-practice this concept and write one worked example.`,
+            courseId: log.courseId,
+            tags: ['rehearsal'],
+            kind: 'manual',
+            fsrs: createNewFsrs(),
+            starred: true,
+            orderIndex: idx,
+          }))
+        : [];
+      return {
+        ...s,
+        rehearsalLogs: [log, ...(s.rehearsalLogs ?? [])].slice(0, 80),
+        study: {
+          ...curStudy,
+          cards: [...newCards, ...curStudy.cards],
+          logs: [
+            {
+              id: uid('sl'),
+              date: log.date,
+              minutes: log.minutes,
+              cardsReviewed: 0,
+              courseId: log.courseId,
+              kind: 'focus',
+              note: `Rehearsal: ${log.title}${log.scorePct !== undefined ? ` (${log.scorePct}%)` : ''}`,
+            },
+            ...curStudy.logs,
+          ],
+        },
+      };
+    });
+    showToast(`Logged ${log.minutes}m rehearsal${createCards ? ` + ${log.weakTopics.length} review card${log.weakTopics.length === 1 ? '' : 's'}` : ''}.`);
+  };
+
+  const handleAddMarginNote = (noteId: string, quote: string, comment: string, remindInDays?: number) => {
+    const mn: MarginNote = {
+      id: uid('mn'),
+      noteId,
+      quote,
+      comment,
+      createdAt: new Date().toISOString(),
+      remindDate: remindInDays ? addDaysKey(today, remindInDays) : undefined,
+    };
+    setState((s) => ({ ...s, marginNotes: [mn, ...(s.marginNotes ?? [])].slice(0, 200) }));
+    showToast(remindInDays ? `Margin note pinned · re-read ${mn.remindDate}.` : 'Margin note pinned (outside .md).');
+  };
+
+  const handleDeleteMarginNote = (id: string) => {
+    setState((s) => ({ ...s, marginNotes: (s.marginNotes ?? []).filter((m) => m.id !== id) }));
+  };
+
+  const handleCreateCardFromMargin = (mn: MarginNote, courseId?: string) => {
+    const card: StudyCard = {
+      id: uid('sc'),
+      front: mn.comment || `Recall: “${mn.quote}”`,
+      back: mn.quote,
+      courseId,
+      tags: ['margin'],
+      kind: 'manual',
+      fsrs: createNewFsrs(),
+      starred: false,
+      orderIndex: 0,
+    };
+    setState((s) => {
+      const cur = s.study ?? defaultStudyState();
+      return {
+        ...s,
+        marginNotes: (s.marginNotes ?? []).map((m) => (m.id === mn.id ? { ...m, cardCreated: true } : m)),
+        study: { ...cur, cards: [card, ...cur.cards] },
+      };
+    });
+    showToast('Added margin note to Card Stacks.');
+  };
   const ledgerClosedToday = studyState.lastCloseDate === today;
   const ledgerMinutesToday = useMemo(
     () => studyState.logs.filter((l) => l.date === today).reduce((sum, l) => sum + l.minutes, 0),
@@ -938,9 +1107,6 @@ export const App: React.FC = () => {
           if (seenRemoteKeys.has(key)) continue;
           seenRemoteKeys.add(key);
           const existing = byKey.get(key) ?? byKey.get(`${calId}::${raw.googleEventId}`);
-          const calNotes = raw.calendarName
-            ? [raw.calendarName, raw.notes].filter(Boolean).join(' · ')
-            : raw.notes;
           if (existing) {
             kept.push({
               ...existing,
@@ -949,7 +1115,7 @@ export const App: React.FC = () => {
               startMin: raw.startMin,
               endMin: raw.endMin,
               location: raw.location,
-              notes: calNotes,
+              notes: raw.notes,
               accountEmail: raw.accountEmail ?? existing.accountEmail,
               googleCalendarId: calId,
               googleCalendarName: raw.calendarName,
@@ -964,7 +1130,7 @@ export const App: React.FC = () => {
               endMin: raw.endMin,
               category: 'personal',
               location: raw.location,
-              notes: calNotes,
+              notes: raw.notes,
               source: 'google',
               accountEmail: raw.accountEmail,
               googleEventId: raw.googleEventId,
@@ -1675,13 +1841,28 @@ export const App: React.FC = () => {
         showToast('Deleted locally — could not remove from Google Calendar.');
       });
     }
-    showToast(`Deleted "${removed.title}".`, () =>
+    showToast(`Deleted "${removed.title}".`, () => {
       setState((s) => ({
         ...s,
         events: s.events.some((e) => e.id === removed.id) ? s.events : [...s.events, removed],
         tasks: s.tasks.map((t) => (unlinkedTaskIds.includes(t.id) ? { ...t, scheduledEventId: removed.id } : t)),
-      }))
-    );
+      }));
+      if (removed.googleEventId && !removed.googleReadOnly && googleStatus.connected) {
+        void upsertGoogleEvent('create', removed, undefined, removed.googleCalendarId, removed.accountEmail)
+          .then((saved) => {
+            if (!saved.googleEventId) return;
+            setState((s) => ({
+              ...s,
+              events: s.events.map((e) =>
+                e.id === removed.id
+                  ? { ...e, googleEventId: saved.googleEventId, googleCalendarId: saved.googleCalendarId ?? e.googleCalendarId }
+                  : e
+              ),
+            }));
+          })
+          .catch(() => showToast('Restored locally — could not re-add event to Google Calendar.'));
+      }
+    });
   };
 
   const handleApplyProposedBlocks = (blocks: ProposedBlock[], msgId?: string, planDate?: string) => {
@@ -2746,6 +2927,10 @@ export const App: React.FC = () => {
             setStudyTab('ledger');
             setView('study');
           }}
+          triageCount={triageDeck.length}
+          onOpenTriage={() => setTriageOpen(true)}
+          onOpenWeeklyReceipt={() => setWeeklyReceiptOpen(true)}
+          onOpenRehearsal={() => setRehearsalOpen(true)}
         />
       )}
 
@@ -2778,6 +2963,11 @@ export const App: React.FC = () => {
           onToggleGoogleCalendar={handleToggleGoogleCalendar}
           hiddenEventCount={(state.hiddenEventKeys ?? []).length}
           onRestoreAllHiddenEvents={handleRestoreAllHiddenEvents}
+          ghostBlocksEnabled={Boolean(state.ghostBlocksEnabled)}
+          onToggleGhostBlocks={() => setState((s) => ({ ...s, ghostBlocksEnabled: !s.ghostBlocksEnabled }))}
+          onAcceptGhostBlock={handleAcceptGhostBlock}
+          energyMode={state.energyMode ?? 'normal'}
+          onApplyEnergyReshuffle={handleApplyEnergyReshuffle}
         />
       )}
 
@@ -2899,6 +3089,10 @@ export const App: React.FC = () => {
             setView('mindmap');
           }}
           onShowToast={showToast}
+          marginNotes={state.marginNotes ?? []}
+          onAddMarginNote={handleAddMarginNote}
+          onDeleteMarginNote={handleDeleteMarginNote}
+          onCreateCardFromMargin={handleCreateCardFromMargin}
         />
       )}
 
@@ -2924,6 +3118,13 @@ export const App: React.FC = () => {
             standUpSignal={standUpSignal}
             dueCardsCount={studyDueCount}
             nextExamLabel={nextExamLabel}
+            atmospherePref={state.atmosphere ?? 'auto'}
+            onChangeAtmosphere={(atmosphere) => setState((s) => ({ ...s, atmosphere }))}
+            ambientSound={state.ambientSound ?? 'off'}
+            onChangeAmbientSound={(ambientSound) => setState((s) => ({ ...s, ambientSound }))}
+            dueCourseIds={dueCourseIds}
+            examSoonCourseIds={examSoonCourseIds}
+            onShowToast={showToast}
             onOpenNote={(id, editMode) => {
               setSelectedNoteId(id);
               setNotePreferredMode(editMode ? 'edit' : 'read');
@@ -3296,6 +3497,43 @@ export const App: React.FC = () => {
           setView('mindmap');
         }}
         onShowToast={showToast}
+      />
+
+      <WeeklyReceiptModal
+        open={weeklyReceiptOpen}
+        state={{ ...state, events: visibleEvents }}
+        onClose={() => setWeeklyReceiptOpen(false)}
+        onSaveAsNote={(title, markdown) => {
+          const note: NoteItem = {
+            id: uid('note'),
+            title,
+            folderPath: 'Weekly Reviews',
+            content: markdown,
+            tags: ['weekly-review'],
+            updatedAt: new Date().toISOString(),
+          };
+          handleSaveNote(note);
+          setSelectedNoteId(note.id);
+          setVaultTab('notes');
+          setView('notes');
+          showToast(`Saved "${title}" to Vault.`);
+        }}
+        onShowToast={showToast}
+      />
+
+      <TriageStackModal
+        open={triageOpen}
+        deck={triageDeck}
+        onClose={() => setTriageOpen(false)}
+        onFinish={() => setState((s) => ({ ...s, lastTriageDate: today }))}
+        onAction={handleTriageAction}
+      />
+
+      <RehearsalOverlay
+        open={rehearsalOpen}
+        courses={state.courses}
+        onClose={() => setRehearsalOpen(false)}
+        onSaveLog={handleSaveRehearsalLog}
       />
 
       {toast && (

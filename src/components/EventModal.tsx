@@ -121,7 +121,7 @@ export const EventModal: React.FC<EventModalProps> = ({
             <h2 className="display-sm">{isEdit ? 'Edit block' : 'New calendar block'}</h2>
             {isEdit && initial.googleCalendarName && (
               <div className="font-mono" style={{ fontSize: 10.5, color: 'var(--ink-faint)', marginTop: 2 }}>
-                From: {initial.googleCalendarName}
+                From: {initial.googleCalendarName}{initial.googleReadOnly ? ' · view-only in Google' : ''}
               </div>
             )}
           </div>
@@ -292,17 +292,19 @@ export const EventModal: React.FC<EventModalProps> = ({
                     Hide in Almanac
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-sm btn-soft"
-                  style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
-                  onClick={() => {
-                    onDelete(initial.id!);
-                    onClose();
-                  }}
-                >
-                  <IconTrash size={13} /> Delete
-                </button>
+                {!initial.googleReadOnly && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+                    onClick={() => {
+                      onDelete(initial.id!);
+                      onClose();
+                    }}
+                  >
+                    <IconTrash size={13} /> Delete
+                  </button>
+                )}
               </div>
             ) : (
               <span />

@@ -57,6 +57,10 @@ interface DeskViewProps {
   onLogDailyLedger?: (reflection: string) => void;
   onUpdateLedgerReminder?: (time: string, enabled: boolean) => void;
   onOpenLedger?: () => void;
+  triageCount?: number;
+  onOpenTriage?: () => void;
+  onOpenWeeklyReceipt?: () => void;
+  onOpenRehearsal?: () => void;
 }
 
 export const DeskView: React.FC<DeskViewProps> = ({
@@ -91,6 +95,10 @@ export const DeskView: React.FC<DeskViewProps> = ({
   onLogDailyLedger,
   onUpdateLedgerReminder,
   onOpenLedger,
+  triageCount = 0,
+  onOpenTriage,
+  onOpenWeeklyReceipt,
+  onOpenRehearsal,
 }) => {
   const [quickTask, setQuickTask] = useState('');
   const [ledgerDraft, setLedgerDraft] = useState('');
@@ -218,6 +226,21 @@ export const DeskView: React.FC<DeskViewProps> = ({
             {showAssistants && (
               <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenAgent('inbox')}>
                 Ask Postmaster
+              </button>
+            )}
+            {onOpenTriage && triageCount > 0 && (
+              <button type="button" className="btn btn-soft btn-sm" onClick={onOpenTriage}>
+                Morning triage ({triageCount})
+              </button>
+            )}
+            {onOpenRehearsal && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenRehearsal}>
+                Rehearsal
+              </button>
+            )}
+            {onOpenWeeklyReceipt && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenWeeklyReceipt}>
+                Weekly receipt
               </button>
             )}
           </div>
