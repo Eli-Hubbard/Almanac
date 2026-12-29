@@ -60,7 +60,8 @@ import { fetchIcsFeedText, importEventsFromIcs, parseIcsFeed, triggerBlobDownloa
 import { sendLocalNotification } from './lib/notifications';
 import { eventHideKey, visibleEventsFor } from './lib/calendarFilters';
 import { addDays as addDaysKey } from './lib/date';
-import { buildTriageDeck, computeEnergyReshuffle, GhostBlock, TriageCard } from './lib/creativeFeatures';
+import { buildTriageDeck, computeEnergyReshuffle, GhostBlock, inferTaskEnergy, TriageCard } from './lib/creativeFeatures';
+import { QuickCaptureModal, QuickCaptureRoute } from './components/QuickCaptureModal';
 import { WeeklyReceiptModal } from './components/WeeklyReceiptModal';
 import { TriageStackModal } from './components/TriageStackModal';
 import { RehearsalOverlay } from './components/RehearsalOverlay';
@@ -209,6 +210,8 @@ export const App: React.FC = () => {
   const [weeklyReceiptOpen, setWeeklyReceiptOpen] = useState(false);
   const [triageOpen, setTriageOpen] = useState(false);
   const [rehearsalOpen, setRehearsalOpen] = useState(false);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [undoCount, setUndoCount] = useState(0);
   const [nowTick, setNowTick] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
 
@@ -564,6 +567,9 @@ export const App: React.FC = () => {
       if (mod && key === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+      } else if (mod && key === 'j') {
+        e.preventDefault();
+        setQuickCaptureOpen((v) => !v);
       } else if (mod && e.key === '/') {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -571,6 +577,7 @@ export const App: React.FC = () => {
         const entry = undoStackRef.current.pop();
         if (entry) {
           e.preventDefault();
+          setUndoCount(undoStackRef.current.length);
           entry.undo();
           setToast({ text: `Undid: ${entry.label}` });
         }
@@ -645,9 +652,44 @@ export const App: React.FC = () => {
     if (undo) {
       undoStackRef.current.push({ label: text.replace(/\.$/, ''), undo });
       if (undoStackRef.current.length > 25) undoStackRef.current.shift();
+      setUndoCount(undoStackRef.current.length);
     }
     setToast({ text, undo });
   }, []);
+
+  const handleGlobalUndo = () => {
+    const entry = undoStackRef.current.pop();
+    if (!entry) return;
+    setUndoCount(undoStackRef.current.length);
+    entry.undo();
+    setToast({ text: `Undid: ${entry.label}` });
+  };
+
+  const handleQuickCaptureSubmit = (raw: string, route: QuickCaptureRoute) => {
+    if (route === 'note') {
+      const body = raw.replace(/^(note|memo|idea):\s*/i, '').trim();
+      const title = body.slice(0, 48) || 'Quick Note';
+      const note: NoteItem = {
+        id: uid('note'),
+        title,
+        content: `# ${title}\n\n${body}\n`,
+        tags: [],
+        updatedAt: new Date().toISOString(),
+      };
+      handleSaveNote(note);
+      setSelectedNoteId(note.id);
+      setVaultTab('notes');
+      setView('notes');
+      showToast(`Captured note "${title}".`);
+      return;
+    }
+    if (route === 'event') {
+      const cleaned = raw.replace(/^(block|event|cal):\s*/i, '').trim();
+      setEventModal({ title: cleaned, date: today, startMin: 14 * 60, endMin: 15 * 60 });
+      return;
+    }
+    handleQuickAddTask(raw);
+  };
 
   const navigateTo = useCallback((nextView: ViewId, openAttachments?: boolean) => {
     if (nextView === 'files') {
@@ -1406,6 +1448,7 @@ export const App: React.FC = () => {
       id: uid('task'),
       title: parsed.title,
       courseId: parsed.courseId ?? defaultCourseId,
+      energy: inferTaskEnergy(undefined, parsed.title),
       dueDate: parsed.dueDate,
       estMinutes: parsed.estMinutes,
       priority: parsed.priority,
@@ -2931,6 +2974,9 @@ export const App: React.FC = () => {
           onOpenTriage={() => setTriageOpen(true)}
           onOpenWeeklyReceipt={() => setWeeklyReceiptOpen(true)}
           onOpenRehearsal={() => setRehearsalOpen(true)}
+          onOpenQuickCapture={() => setQuickCaptureOpen(true)}
+          undoCount={undoCount}
+          onUndo={handleGlobalUndo}
         />
       )}
 
@@ -3534,6 +3580,12 @@ export const App: React.FC = () => {
         courses={state.courses}
         onClose={() => setRehearsalOpen(false)}
         onSaveLog={handleSaveRehearsalLog}
+      />
+
+      <QuickCaptureModal
+        open={quickCaptureOpen}
+        onClose={() => setQuickCaptureOpen(false)}
+        onSubmit={handleQuickCaptureSubmit}
       />
 
       {toast && (

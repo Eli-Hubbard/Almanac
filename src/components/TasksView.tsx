@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Course, TaskItem, TaskStatus } from '../types';
 import { extractTasksFromText } from '../agents/courseAgent';
-import { diffDays, formatDuration, formatRelativeDay, todayKey, uid } from '../lib/date';
+import { addDays, diffDays, formatDuration, formatRelativeDay, todayKey, uid } from '../lib/date';
 import { IconArrowLeft, IconArrowRight, IconCheckAnimated, IconClock, IconPlus, IconTrash, IconX } from './Icons';
 
 interface TasksViewProps {
@@ -454,7 +454,27 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           </button>
 
                           {!visualDone && (
-                            <div style={{ display: 'flex', gap: 5, flexShrink: 0 }} className="hide-mobile">
+                            <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }} className="hide-mobile">
+                              {task.dueDate && diffDays(today, task.dueDate) < 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs btn-ghost"
+                                    onClick={() => onUpdateTask({ ...task, dueDate: addDays(today, 1) })}
+                                    title="Snooze due date to tomorrow"
+                                  >
+                                    Tomorrow
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs btn-ghost"
+                                    onClick={() => onUpdateTask({ ...task, dueDate: addDays(today, 7) })}
+                                    title="Snooze due date by 1 week"
+                                  >
+                                    +1wk
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 className={`btn btn-xs ${activeFocusTaskId === task.id ? 'btn-accent' : 'btn-ghost'}`}
