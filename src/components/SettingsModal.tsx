@@ -12,10 +12,11 @@ import type { DiscoveredGoogleCalendar, GoogleConnectionStatus } from '../lib/go
 import { isIosSafari, isStandaloneInstalled, subscribePwaInstall, triggerPwaInstall } from '../lib/pwa';
 import { eventHideKey, googleCalendarKey } from '../lib/calendarFilters';
 import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
+import { CloudSyncPanel, CloudSyncState } from './CloudSyncPanel';
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab?: 'appearance' | 'calendars' | 'courses' | 'plans';
+  initialTab?: 'appearance' | 'cloud' | 'calendars' | 'courses' | 'plans';
   state: AlmanacState;
   onClose: () => void;
   onUpdatePrefs: (prefs: SchedulePreferences) => void;
@@ -32,6 +33,16 @@ interface SettingsModalProps {
   onClearSampleData: () => void;
   onStartBlank: () => void;
   onResetDemo: () => void;
+  cloudUserEmail?: string | null;
+  cloudSyncState?: CloudSyncState;
+  cloudLastSyncedAt?: string | null;
+  cloudSyncError?: string | null;
+  cloudPendingOnboarding?: boolean;
+  sampleCount?: number;
+  onCloudSyncNow?: () => Promise<void>;
+  onCloudUploadClean?: () => Promise<void>;
+  onCloudStartBlank?: () => Promise<void>;
+  onCloudSignOut?: () => Promise<void>;
   onOpenLanding?: () => void;
   onShowToast?: (text: string) => void;
   googleStatus?: GoogleConnectionStatus;
@@ -65,6 +76,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClearSampleData,
   onStartBlank,
   onResetDemo,
+  cloudUserEmail = null,
+  cloudSyncState = 'off',
+  cloudLastSyncedAt = null,
+  cloudSyncError = null,
+  cloudPendingOnboarding = false,
+  sampleCount = 0,
+  onCloudSyncNow,
+  onCloudUploadClean,
+  onCloudStartBlank,
+  onCloudSignOut,
   onOpenLanding,
   onShowToast,
   googleStatus,
@@ -78,7 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSyncGoogleCalendar,
   onDisconnectGoogle,
 }) => {
-  const [tab, setTab] = useState<'appearance' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data' | 'plans'>(initialTab);
+  const [tab, setTab] = useState<'appearance' | 'cloud' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data' | 'plans'>(initialTab);
   const [installReady, setInstallReady] = useState(false);
   const [installed, setInstalled] = useState(() => isStandaloneInstalled());
   const [perm, setPerm] = useState(notificationPermission());
@@ -227,6 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="tab-strip" style={{ marginBottom: 18 }}>
           {([
             ['appearance', 'Display'],
+            ['cloud', 'Cloud'],
             ['schedule', 'Schedule'],
             ['calendars', 'Calendars'],
             ['courses', 'Courses'],
@@ -372,6 +394,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {tab === 'cloud' && (
+          <CloudSyncPanel
+            userEmail={cloudUserEmail}
+            syncState={cloudSyncState}
+            lastSyncedAt={cloudLastSyncedAt}
+            syncError={cloudSyncError}
+            pendingOnboarding={cloudPendingOnboarding}
+            sampleCount={sampleCount}
+            onSyncNow={onCloudSyncNow ?? (async () => {})}
+            onUploadCurrentClean={onCloudUploadClean ?? (async () => {})}
+            onStartBlankCloud={onCloudStartBlank ?? (async () => {})}
+            onSignOut={onCloudSignOut ?? (async () => {})}
+            onShowToast={(txt) => onShowToast?.(txt)}
+          />
         )}
 
         {tab === 'schedule' && (

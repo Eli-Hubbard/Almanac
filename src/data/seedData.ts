@@ -652,6 +652,17 @@ export function isSampleEmail(id: string): boolean {
   return SAMPLE_EMAIL_IDS.has(id);
 }
 
+export function countSampleItems(state: AlmanacState): number {
+  return (
+    state.courses.filter((c) => SAMPLE_COURSE_IDS.has(c.id)).length +
+    state.events.filter((ev) => isSampleEventId(ev.id)).length +
+    state.emails.filter((em) => SAMPLE_EMAIL_IDS.has(em.id) && (em.sentReplies?.length ?? 0) === 0).length +
+    state.tasks.filter((t) => SAMPLE_TASK_IDS.has(t.id)).length +
+    state.notes.filter((n) => SAMPLE_NOTE_IDS.has(n.id)).length +
+    state.files.filter((f) => SAMPLE_FILE_IDS.has(f.id)).length
+  );
+}
+
 function isSampleEventId(id: string): boolean {
   return (
     SAMPLE_SINGLE_EVENT_IDS.has(id) ||
