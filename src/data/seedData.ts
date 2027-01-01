@@ -639,3 +639,145 @@ kanban-plugin: board
     dismissedAlerts: [],
   };
 }
+
+const SAMPLE_COURSE_IDS = new Set(['c_calc', 'c_hist', 'c_bio', 'c_eng', 'c_cs']);
+const SAMPLE_EMAIL_IDS = new Set(['em_1', 'em_2', 'em_3', 'em_4', 'em_5', 'em_6']);
+const SAMPLE_TASK_IDS = new Set(['t_1', 't_2', 't_3', 't_4', 't_5', 't_6', 't_7', 't_8', 't_9']);
+const SAMPLE_NOTE_IDS = new Set(['n_1', 'n_2', 'n_3', 'n_4']);
+const SAMPLE_FILE_IDS = new Set(['f_1', 'f_2', 'f_3', 'f_4', 'f_5']);
+const SAMPLE_SINGLE_EVENT_IDS = new Set(['ev_today_lab_prep', 'ev_today_free', 'ev_tom_oh', 'ev_exam_calc']);
+const SAMPLE_LOG_IDS = new Set(['sl_1', 'sl_2', 'sl_3', 'sl_4', 'sl_5']);
+
+export function isSampleEmail(id: string): boolean {
+  return SAMPLE_EMAIL_IDS.has(id);
+}
+
+export function countSampleItems(state: AlmanacState): number {
+  return (
+    state.courses.filter((c) => SAMPLE_COURSE_IDS.has(c.id)).length +
+    state.events.filter((ev) => isSampleEventId(ev.id)).length +
+    state.emails.filter((em) => SAMPLE_EMAIL_IDS.has(em.id) && (em.sentReplies?.length ?? 0) === 0).length +
+    state.tasks.filter((t) => SAMPLE_TASK_IDS.has(t.id)).length +
+    state.notes.filter((n) => SAMPLE_NOTE_IDS.has(n.id)).length +
+    state.files.filter((f) => SAMPLE_FILE_IDS.has(f.id)).length
+  );
+}
+
+function isSampleEventId(id: string): boolean {
+  return (
+    SAMPLE_SINGLE_EVENT_IDS.has(id) ||
+    /^ev_(c_calc|c_hist|c_bio|c_eng|c_cs|track|robotics)_\d{4}-\d{2}-\d{2}$/.test(id)
+  );
+}
+
+export function buildEmptyState(preserve?: Partial<AlmanacState>): AlmanacState {
+  const nowIso = new Date().toISOString();
+  return {
+    version: 1,
+    courses: [],
+    events: [],
+    calendarFeeds: preserve?.calendarFeeds ?? [],
+    emails: [],
+    tasks: [],
+    notes: [],
+    files: [],
+    vaultFolders: [],
+    study: {
+      desiredRetention: preserve?.study?.desiredRetention ?? 0.9,
+      cards: [],
+      exams: [],
+      plates: [],
+      grades: [],
+      logs: [],
+      ledgerReminderTime: preserve?.study?.ledgerReminderTime ?? '20:00',
+      ledgerReminderEnabled: preserve?.study?.ledgerReminderEnabled ?? true,
+    },
+    schedulePrefs: preserve?.schedulePrefs ?? {
+      dayStartMin: 450,
+      dayEndMin: 1350,
+      bufferMin: 15,
+      maxBlockMin: 90,
+      dailyFreeTargetMin: 90,
+      lunchStartMin: 750,
+      lunchEndMin: 795,
+      dinnerStartMin: 1110,
+      dinnerEndMin: 1155,
+    },
+    agentSettings: {
+      notificationsEnabled: preserve?.agentSettings?.notificationsEnabled ?? true,
+      aiApiKey: preserve?.agentSettings?.aiApiKey ?? '',
+      aiModel: preserve?.agentSettings?.aiModel ?? 'gemini-2.0-flash',
+      studentName: preserve?.agentSettings?.studentName ?? 'You',
+      termLabel: preserve?.agentSettings?.termLabel ?? 'My Term',
+      sprintLabel: preserve?.agentSettings?.sprintLabel ?? 'Current Focus',
+      theme: preserve?.agentSettings?.theme ?? 'light',
+      themePack: preserve?.agentSettings?.themePack ?? 'almanac',
+      showAssistants: preserve?.agentSettings?.showAssistants ?? true,
+      completedTaskPolicy: preserve?.agentSettings?.completedTaskPolicy ?? 'midnight',
+    },
+    agentMessages: [
+      {
+        id: uid('msg'),
+        agent: 'inbox',
+        role: 'agent',
+        timestamp: nowIso,
+        text: 'Postmaster is ready. Connect Gmail in Settings → Calendars or paste any email to triage it.',
+      },
+      {
+        id: uid('msg'),
+        agent: 'calendar',
+        role: 'agent',
+        timestamp: nowIso,
+        text: 'Timekeeper is ready. Link Canvas/Google Calendar or tell me about your classes, clubs, and meal times.',
+      },
+      {
+        id: uid('msg'),
+        agent: 'course',
+        role: 'agent',
+        timestamp: nowIso,
+        text: 'Archivist turns pasted syllabi or rough lecture notes into dated tasks and flashcards.',
+      },
+    ],
+    dismissedAlerts: [],
+  };
+}
+
+export function stripSampleData(state: AlmanacState): { next: AlmanacState; removedCount: number } {
+  const courses = state.courses.filter((c) => !SAMPLE_COURSE_IDS.has(c.id));
+  const events = state.events.filter((ev) => !isSampleEventId(ev.id));
+  const emails = state.emails.filter((em) => !SAMPLE_EMAIL_IDS.has(em.id) || (em.sentReplies?.length ?? 0) > 0);
+  const tasks = state.tasks.filter((t) => !SAMPLE_TASK_IDS.has(t.id));
+  const notes = state.notes.filter((n) => !SAMPLE_NOTE_IDS.has(n.id));
+  const files = state.files.filter((f) => !SAMPLE_FILE_IDS.has(f.id));
+  const removedCount =
+    (state.courses.length - courses.length) +
+    (state.events.length - events.length) +
+    (state.emails.length - emails.length) +
+    (state.tasks.length - tasks.length) +
+    (state.notes.length - notes.length) +
+    (state.files.length - files.length);
+
+  const study = state.study
+    ? {
+        ...state.study,
+        cards: state.study.cards.filter((c) => !c.sourceNoteId || !SAMPLE_NOTE_IDS.has(c.sourceNoteId)),
+        exams: state.study.exams.filter((ex) => ex.id !== 'ex_calc_quiz'),
+        logs: state.study.logs.filter((l) => !SAMPLE_LOG_IDS.has(l.id)),
+        grades: state.study.grades.filter((g) => !SAMPLE_COURSE_IDS.has(g.courseId)),
+      }
+    : undefined;
+
+  return {
+    next: {
+      ...state,
+      courses,
+      events,
+      emails,
+      tasks,
+      notes,
+      files,
+      study,
+    },
+    removedCount,
+  };
+}

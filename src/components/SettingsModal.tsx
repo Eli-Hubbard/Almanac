@@ -12,10 +12,11 @@ import type { DiscoveredGoogleCalendar, GoogleConnectionStatus } from '../lib/go
 import { isIosSafari, isStandaloneInstalled, subscribePwaInstall, triggerPwaInstall } from '../lib/pwa';
 import { eventHideKey, googleCalendarKey } from '../lib/calendarFilters';
 import { IconCopy, IconMoon, IconPlus, IconSun, IconTrash, IconX } from './Icons';
+import { CloudSyncPanel, CloudSyncState } from './CloudSyncPanel';
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab?: 'appearance' | 'calendars' | 'courses' | 'plans';
+  initialTab?: 'appearance' | 'cloud' | 'calendars' | 'courses' | 'plans';
   state: AlmanacState;
   onClose: () => void;
   onUpdatePrefs: (prefs: SchedulePreferences) => void;
@@ -29,7 +30,19 @@ interface SettingsModalProps {
   onDeleteFeed: (feedId: string) => void;
   syncingFeedIds: Set<string>;
   onImportBackup: (state: AlmanacState) => void;
+  onClearSampleData: () => void;
+  onStartBlank: () => void;
   onResetDemo: () => void;
+  cloudUserEmail?: string | null;
+  cloudSyncState?: CloudSyncState;
+  cloudLastSyncedAt?: string | null;
+  cloudSyncError?: string | null;
+  cloudPendingOnboarding?: boolean;
+  sampleCount?: number;
+  onCloudSyncNow?: () => Promise<void>;
+  onCloudUploadClean?: () => Promise<void>;
+  onCloudStartBlank?: () => Promise<void>;
+  onCloudSignOut?: () => Promise<void>;
   onOpenLanding?: () => void;
   onShowToast?: (text: string) => void;
   googleStatus?: GoogleConnectionStatus;
@@ -60,7 +73,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeleteFeed,
   syncingFeedIds,
   onImportBackup,
+  onClearSampleData,
+  onStartBlank,
   onResetDemo,
+  cloudUserEmail = null,
+  cloudSyncState = 'off',
+  cloudLastSyncedAt = null,
+  cloudSyncError = null,
+  cloudPendingOnboarding = false,
+  sampleCount = 0,
+  onCloudSyncNow,
+  onCloudUploadClean,
+  onCloudStartBlank,
+  onCloudSignOut,
   onOpenLanding,
   onShowToast,
   googleStatus,
@@ -74,7 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSyncGoogleCalendar,
   onDisconnectGoogle,
 }) => {
-  const [tab, setTab] = useState<'appearance' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data' | 'plans'>(initialTab);
+  const [tab, setTab] = useState<'appearance' | 'cloud' | 'schedule' | 'calendars' | 'courses' | 'agents' | 'data' | 'plans'>(initialTab);
   const [installReady, setInstallReady] = useState(false);
   const [installed, setInstalled] = useState(() => isStandaloneInstalled());
   const [perm, setPerm] = useState(notificationPermission());
@@ -90,6 +115,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [backupError, setBackupError] = useState<string | null>(null);
   const [includeFeedUrls, setIncludeFeedUrls] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmBlank, setConfirmBlank] = useState(false);
   const [bufDraft, setBufDraft] = useState(String(state.schedulePrefs.bufferMin));
   const [maxDraft, setMaxDraft] = useState(String(state.schedulePrefs.maxBlockMin));
   const [freeDraft, setFreeDraft] = useState(String(state.schedulePrefs.dailyFreeTargetMin));
@@ -222,6 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="tab-strip" style={{ marginBottom: 18 }}>
           {([
             ['appearance', 'Display'],
+            ['cloud', 'Cloud'],
             ['schedule', 'Schedule'],
             ['calendars', 'Calendars'],
             ['courses', 'Courses'],
@@ -367,6 +394,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {tab === 'cloud' && (
+          <CloudSyncPanel
+            userEmail={cloudUserEmail}
+            syncState={cloudSyncState}
+            lastSyncedAt={cloudLastSyncedAt}
+            syncError={cloudSyncError}
+            pendingOnboarding={cloudPendingOnboarding}
+            sampleCount={sampleCount}
+            onSyncNow={onCloudSyncNow ?? (async () => {})}
+            onUploadCurrentClean={onCloudUploadClean ?? (async () => {})}
+            onStartBlankCloud={onCloudStartBlank ?? (async () => {})}
+            onSignOut={onCloudSignOut ?? (async () => {})}
+            onShowToast={(txt) => onShowToast?.(txt)}
+          />
         )}
 
         {tab === 'schedule' && (
@@ -977,8 +1020,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {tab === 'data' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ borderRadius: 'var(--radius)', padding: '12px 14px', background: 'var(--paper-tint)', fontSize: 12.5, lineHeight: 1.5, color: 'var(--ink-muted)' }}>
+              <strong style={{ color: 'var(--ink)' }}>Saved only in this browser &amp; URL:</strong>{' '}
+              <code style={{ fontSize: 11.5 }}>{typeof window !== 'undefined' ? window.location.origin : ''}</code>
+              <br />
+              Always reopen your main production URL (not Vercel PR preview links, Safari private tabs, or a different device). Export a JSON backup regularly until cloud sync is enabled.
+            </div>
             <p style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
-              Stored locally on this device. API keys are excluded from backups.
+              API keys are excluded from backups.
             </p>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-muted)', cursor: 'pointer' }}>
               <input
@@ -1019,12 +1068,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {backupError}
               </div>
             )}
-            <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--rule-soft)' }}>
+            <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--rule-soft)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    onClearSampleData();
+                  }}
+                >
+                  Remove sample data (keep mine)
+                </button>
+                {!confirmBlank ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={() => setConfirmBlank(true)}
+                  >
+                    Start completely blank
+                  </button>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--accent-wash)', width: '100%' }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--accent-ink)', flex: 1 }}>
+                      Clear everything and disable fake sample data on this browser?
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      onClick={() => {
+                        onStartBlank();
+                        setConfirmBlank(false);
+                        onClose();
+                      }}
+                    >
+                      Confirm blank
+                    </button>
+                    <button type="button" className="btn btn-xs btn-soft" onClick={() => setConfirmBlank(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {!confirmReset ? (
                 <button
                   type="button"
                   className="btn btn-sm btn-soft"
-                  style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)' }}
+                  style={{ color: 'var(--accent-ink)', borderColor: 'var(--accent)', alignSelf: 'flex-start' }}
                   onClick={() => setConfirmReset(true)}
                 >
                   Reset sample semester data

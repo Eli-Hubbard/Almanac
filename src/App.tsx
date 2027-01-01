@@ -19,15 +19,28 @@ import {
   VaultMode,
   ViewId,
 } from './types';
-import { buildSeedState } from './data/seedData';
+import { buildEmptyState, buildSeedState, countSampleItems, isSampleEmail, stripSampleData } from './data/seedData';
+import {
+  deleteCloudFile,
+  downloadCloudFile,
+  fetchCloudWorkspace,
+  isSupabaseConfigured,
+  supabase,
+  uploadCloudFile,
+  upsertCloudWorkspace,
+} from './lib/supabase';
+import type { CloudSyncState } from './components/CloudSyncPanel';
 import {
   clearAllFileBlobs,
   clearState,
   deleteFileBlob,
+  getCorruptBackup,
   getFileBlob,
-  loadState,
+  isSampleSeedingDisabled,
+  loadStateDetailed,
   putFileBlob,
   saveState,
+  setSampleSeedingDisabled,
 } from './lib/storage';
 import {
   clearVaultHandle,
@@ -133,9 +146,22 @@ function sweepMidnightDoneTasks(tasks: TaskItem[], todayStr: string): TaskItem[]
 }
 
 export const App: React.FC = () => {
+  const initialLoadRef = useRef<{ failed: boolean } | null>(null);
   const [state, setState] = useState<AlmanacState>(() => {
-    const saved = loadState();
-    if (!saved) return buildSeedState();
+    const { state: saved, loadFailed } = loadStateDetailed();
+    initialLoadRef.current = { failed: loadFailed };
+    if (loadFailed) {
+      return buildEmptyState();
+    }
+    if (!saved) {
+      const returningFromGoogle =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('google') === 'connected';
+      if (isSampleSeedingDisabled() || returningFromGoogle) {
+        return buildEmptyState();
+      }
+      return buildSeedState();
+    }
     // Resurface any already-expired snoozed emails on load
     const nowMs = Date.now();
     const emails = saved.emails.map((e) => {
@@ -185,7 +211,23 @@ export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'calendars' | 'courses' | 'plans'>('appearance');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'appearance' | 'cloud' | 'calendars' | 'courses' | 'plans'>('appearance');
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
+  const [cloudEmail, setCloudEmail] = useState<string | null>(null);
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>(isSupabaseConfigured ? 'signed_out' : 'off');
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [cloudPendingOnboarding, setCloudPendingOnboarding] = useState(false);
+  const [confirmBlankBanner, setConfirmBlankBanner] = useState(false);
+  const cloudUserIdRef = useRef<string | null>(null);
+  const cloudEmailRef = useRef<string | null>(null);
+  const cloudRevisionRef = useRef<number>(0);
+  const cloudPushTimerRef = useRef<number | null>(null);
+  const skipNextCloudPushRef = useRef<boolean>(false);
+  const cloudPendingOnboardingRef = useRef<boolean>(false);
+  cloudUserIdRef.current = cloudUserId;
+  cloudEmailRef.current = cloudEmail;
+  cloudPendingOnboardingRef.current = cloudPendingOnboarding;
   const [landingOpen, setLandingOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -341,7 +383,35 @@ export const App: React.FC = () => {
     setState((s) => ({ ...s, agentSettings: { ...s.agentSettings, theme: next } }));
   };
 
+  const storageLockedRef = useRef<boolean>(false);
+  const [storageLoadFailed, setStorageLoadFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialLoadRef.current?.failed) {
+      storageLockedRef.current = true;
+      setStorageLoadFailed(true);
+    }
+  }, []);
+
+  const persistNow = useCallback((nextState: AlmanacState) => {
+    if (storageLockedRef.current) return;
+    if (pendingSaveRef.current !== null) {
+      window.clearTimeout(pendingSaveRef.current);
+      pendingSaveRef.current = null;
+    }
+    latestStateRef.current = nextState;
+    saveState(nextState, () => {
+      if (!quotaWarnedRef.current && !unmountedRef.current) {
+        quotaWarnedRef.current = true;
+        setToast({
+          text: 'Browser storage is full — export a backup or connect a local folder to avoid losing edits.',
+        });
+      }
+    });
+  }, []);
+
   const flushPendingSave = useCallback(() => {
+    if (storageLockedRef.current) return;
     if (pendingSaveRef.current === null) return;
     window.clearTimeout(pendingSaveRef.current);
     pendingSaveRef.current = null;
@@ -358,11 +428,13 @@ export const App: React.FC = () => {
   // Debounced localStorage persistence (450ms) to avoid synchronous JSON.stringify on every keystroke/tick
   useEffect(() => {
     latestStateRef.current = state;
+    if (storageLockedRef.current) return;
     if (pendingSaveRef.current !== null) {
       window.clearTimeout(pendingSaveRef.current);
     }
     pendingSaveRef.current = window.setTimeout(() => {
       pendingSaveRef.current = null;
+      if (storageLockedRef.current) return;
       saveState(latestStateRef.current, () => {
         if (!quotaWarnedRef.current && !unmountedRef.current) {
           quotaWarnedRef.current = true;
@@ -1042,7 +1114,205 @@ export const App: React.FC = () => {
     [view, showToast]
   );
 
-  // Top alert strip for unanswered emails
+  // Top alert strip for unanswered emails & unmistakable sample data banner
+  const sampleCount = useMemo(() => countSampleItems(state), [state]);
+  const showSampleBanner =
+    sampleCount > 0 &&
+    view !== 'mindmap' &&
+    !(view === 'notes' && notesFocusMode);
+
+  const cloudStatusLabel = !isSupabaseConfigured
+    ? undefined
+    : !cloudEmail
+    ? 'Sign in to sync'
+    : cloudPendingOnboarding
+    ? 'Finish cloud setup'
+    : cloudSyncState === 'syncing'
+    ? 'Syncing…'
+    : cloudSyncState === 'error'
+    ? 'Sync issue'
+    : 'Cloud synced';
+
+  const hydrateFromCloud = useCallback(
+    async (userId: string, email: string | null, opts?: { onlyIfNewer?: boolean }) => {
+      if (!isSupabaseConfigured || !supabase) return;
+      if (opts?.onlyIfNewer && cloudPushTimerRef.current !== null) return;
+      setCloudSyncState('syncing');
+      setCloudSyncError(null);
+      try {
+        const row = await fetchCloudWorkspace(userId);
+        if (cloudUserIdRef.current !== userId) return;
+        if (row && row.data && typeof row.data === 'object') {
+          if (opts?.onlyIfNewer && row.revision <= cloudRevisionRef.current) {
+            setCloudSyncState('synced');
+            return;
+          }
+          const incoming = row.data;
+          const localAiKey = latestStateRef.current.agentSettings.aiApiKey ?? '';
+          const todayStr = todayKey();
+          const policy = incoming.agentSettings?.completedTaskPolicy ?? 'midnight';
+          const tasks =
+            policy === 'midnight'
+              ? sweepMidnightDoneTasks(incoming.tasks ?? [], todayStr)
+              : (incoming.tasks ?? []);
+          const courses = incoming.courses ?? [];
+          const muted = incoming.mutedSenders ?? [];
+          const hydrated: AlmanacState = {
+            ...incoming,
+            courses,
+            tasks,
+            study: incoming.study ?? defaultStudyState(),
+            emails: analyzeInbox(incoming.emails ?? [], courses, muted),
+            agentSettings: {
+              ...incoming.agentSettings,
+              aiApiKey: incoming.agentSettings?.aiApiKey || localAiKey,
+            },
+          };
+          cloudRevisionRef.current = row.revision;
+          cloudPendingOnboardingRef.current = false;
+          setCloudPendingOnboarding(false);
+          setSampleSeedingDisabled(true);
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          skipNextCloudPushRef.current = true;
+          setState(hydrated);
+          persistNow(hydrated);
+          setCloudLastSyncedAt(row.updated_at);
+          setCloudSyncState('synced');
+        } else {
+          cloudRevisionRef.current = 0;
+          cloudPendingOnboardingRef.current = true;
+          setCloudPendingOnboarding(true);
+          setCloudLastSyncedAt(null);
+          setCloudSyncState('synced');
+          if (!opts?.onlyIfNewer) {
+            setToast({
+              text: `Signed in${email ? ` as ${email}` : ''}. Open Cloud settings to upload your real data or start blank.`,
+            });
+          }
+        }
+      } catch (err) {
+        if (cloudUserIdRef.current !== userId) return;
+        setCloudSyncState('error');
+        setCloudSyncError(err instanceof Error ? err.message : 'Could not reach Supabase.');
+      }
+    },
+    [persistNow]
+  );
+
+  const pushStateToCloud = useCallback(async (targetState: AlmanacState, userId: string) => {
+    if (!isSupabaseConfigured || !supabase) return;
+    setCloudSyncState('syncing');
+    setCloudSyncError(null);
+    try {
+      const nextRev = cloudRevisionRef.current + 1;
+      const saved = await upsertCloudWorkspace(userId, targetState, nextRev);
+      if (cloudUserIdRef.current !== userId) return;
+      cloudRevisionRef.current = saved.revision;
+      setCloudLastSyncedAt(saved.updated_at);
+      setCloudSyncState('synced');
+    } catch (err) {
+      if (cloudUserIdRef.current !== userId) return;
+      setCloudSyncState('error');
+      setCloudSyncError(err instanceof Error ? err.message : 'Could not save to Supabase.');
+    }
+  }, []);
+
+  // Supabase Auth session init & listener
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const user = data.session?.user;
+      if (user) {
+        cloudUserIdRef.current = user.id;
+        cloudEmailRef.current = user.email ?? null;
+        setCloudUserId(user.id);
+        setCloudEmail(user.email ?? null);
+        void hydrateFromCloud(user.id, user.email ?? null);
+      } else {
+        setCloudSyncState('signed_out');
+      }
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      const user = session?.user;
+      if (event === 'SIGNED_OUT' || !user) {
+        if (cloudPushTimerRef.current !== null) {
+          window.clearTimeout(cloudPushTimerRef.current);
+          cloudPushTimerRef.current = null;
+        }
+        cloudUserIdRef.current = null;
+        cloudEmailRef.current = null;
+        cloudRevisionRef.current = 0;
+        cloudPendingOnboardingRef.current = false;
+        setCloudUserId(null);
+        setCloudEmail(null);
+        setCloudLastSyncedAt(null);
+        setCloudSyncError(null);
+        setCloudPendingOnboarding(false);
+        setCloudSyncState('signed_out');
+        return;
+      }
+      if (event === 'TOKEN_REFRESHED' && cloudUserIdRef.current === user.id) return;
+      if (cloudUserIdRef.current !== user.id) {
+        cloudUserIdRef.current = user.id;
+        cloudEmailRef.current = user.email ?? null;
+        setCloudUserId(user.id);
+        setCloudEmail(user.email ?? null);
+        window.setTimeout(() => {
+          void hydrateFromCloud(user.id, user.email ?? null);
+        }, 0);
+      }
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+      if (cloudPushTimerRef.current !== null) {
+        window.clearTimeout(cloudPushTimerRef.current);
+        cloudPushTimerRef.current = null;
+      }
+    };
+  }, [hydrateFromCloud]);
+
+  // Debounced cloud push whenever local state changes while signed in & onboarded
+  useEffect(() => {
+    const uidNow = cloudUserIdRef.current;
+    if (!isSupabaseConfigured || !uidNow || cloudPendingOnboardingRef.current || storageLockedRef.current) return;
+    if (skipNextCloudPushRef.current) {
+      skipNextCloudPushRef.current = false;
+      return;
+    }
+    if (cloudPushTimerRef.current !== null) {
+      window.clearTimeout(cloudPushTimerRef.current);
+    }
+    cloudPushTimerRef.current = window.setTimeout(() => {
+      cloudPushTimerRef.current = null;
+      const currentUid = cloudUserIdRef.current;
+      if (!currentUid || cloudPendingOnboardingRef.current || storageLockedRef.current) return;
+      void pushStateToCloud(latestStateRef.current, currentUid);
+    }, 1200);
+  }, [state, pushStateToCloud]);
+
+  // Pull updates when returning to tab or coming back online
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const pullIfIdle = () => {
+      if (document.hidden) return;
+      const uidNow = cloudUserIdRef.current;
+      if (!uidNow || cloudPendingOnboardingRef.current || cloudPushTimerRef.current !== null) return;
+      void hydrateFromCloud(uidNow, cloudEmailRef.current, { onlyIfNewer: true });
+    };
+    window.addEventListener('online', pullIfIdle);
+    document.addEventListener('visibilitychange', pullIfIdle);
+    return () => {
+      window.removeEventListener('online', pullIfIdle);
+      document.removeEventListener('visibilitychange', pullIfIdle);
+    };
+  }, [hydrateFromCloud]);
+
   const urgentAlertKey = `reply_${replyEmails.map((e) => e.id).sort().join('_')}`;
   const showAlertStrip =
     replyEmails.length > 0 &&
@@ -1061,13 +1331,14 @@ export const App: React.FC = () => {
       let addedCount = 0;
       let replyAddedCount = 0;
       setState((s) => {
+        const cleanedBase = s.emails.filter((e) => !isSampleEmail(e.id) || (e.sentReplies?.length ?? 0) > 0);
         const existingKeys = new Set(
-          s.emails
+          cleanedBase
             .filter((e) => e.gmailMessageId)
             .map((e) => `${(e.accountEmail ?? '').toLowerCase()}::${e.gmailMessageId}`)
         );
         const existingBare = new Set(
-          s.emails.filter((e) => e.gmailMessageId && !e.accountEmail).map((e) => e.gmailMessageId!)
+          cleanedBase.filter((e) => e.gmailMessageId && !e.accountEmail).map((e) => e.gmailMessageId!)
         );
         const newItems: EmailMessage[] = [];
         for (const raw of incoming) {
@@ -1098,8 +1369,10 @@ export const App: React.FC = () => {
           if (analyzed.needsReply) replyAddedCount += 1;
         }
         addedCount = newItems.length;
-        if (newItems.length === 0) return s;
-        return { ...s, emails: [...newItems, ...s.emails] };
+        const removedSampleCount = s.emails.length - cleanedBase.length;
+        if (newItems.length === 0 && removedSampleCount === 0) return s;
+        setSampleSeedingDisabled(true);
+        return { ...s, emails: [...newItems, ...cleanedBase] };
       });
       if (!silent) {
         if (addedCount > 0) {
@@ -2531,7 +2804,17 @@ export const App: React.FC = () => {
       const diskBlob = await readVaultFileHandle(fh);
       if (diskBlob) return diskBlob;
     }
-    return getFileBlob(file.id);
+    const local = await getFileBlob(file.id);
+    if (local) return local;
+    const uidNow = cloudUserIdRef.current;
+    if (uidNow && file.hasBlob) {
+      const cloudBlob = await downloadCloudFile(uidNow, file.id);
+      if (cloudBlob) {
+        await putFileBlob(file.id, cloudBlob);
+        return cloudBlob;
+      }
+    }
+    return null;
   };
 
   const handleUploadFile = async (file: File, courseId?: string, kind: FileKind = 'handout', rawFolder = '') => {
@@ -2548,6 +2831,15 @@ export const App: React.FC = () => {
       }
     } else {
       await putFileBlob(id, file);
+    }
+
+    const uidNow = cloudUserIdRef.current;
+    if (uidNow) {
+      void uploadCloudFile(uidNow, id, file, file.type || 'application/octet-stream').catch((err) => {
+        showToast(
+          `Saved "${file.name}" locally; cloud upload failed: ${err instanceof Error ? err.message : 'unknown error'}`
+        );
+      });
     }
 
     const meta: ClassFile = {
@@ -2679,6 +2971,10 @@ export const App: React.FC = () => {
     const file = state.files.find((f) => f.id === id);
     fileHandlesRef.current.delete(id);
     await deleteFileBlob(id);
+    const uidNow = cloudUserIdRef.current;
+    if (uidNow) {
+      void deleteCloudFile(uidNow, id);
+    }
     setState((s) => ({ ...s, files: s.files.filter((f) => f.id !== id) }));
     if (file && vaultHandleRef.current && vaultMode === 'disk' && !vaultNeedsPermission) {
       try {
@@ -2861,6 +3157,152 @@ export const App: React.FC = () => {
     showToast(`Saved ${created.length} flashcard${created.length === 1 ? '' : 's'} to Card Stacks.`);
   };
 
+  const handleClearSampleData = useCallback(() => {
+    const { next, removedCount } = stripSampleData(latestStateRef.current);
+    setSampleSeedingDisabled(true);
+    storageLockedRef.current = false;
+    setStorageLoadFailed(false);
+    setConfirmBlankBanner(false);
+    setState(next);
+    persistNow(next);
+    setSelectedEmailId(null);
+    setSelectedNoteId(null);
+    showToast(
+      removedCount > 0
+        ? `Removed ${removedCount} sample item${removedCount === 1 ? '' : 's'} — your real data is untouched.`
+        : 'No sample data left to remove.'
+    );
+  }, [persistNow, showToast]);
+
+  const handleStartBlank = useCallback(() => {
+    clearAllWriteTimers();
+    vaultHandleRef.current = null;
+    fileHandlesRef.current = new Map();
+    void clearVaultHandle();
+    void clearAllFileBlobs();
+    setVaultMode('browser');
+    setVaultName('');
+    setVaultNeedsPermission(false);
+    setVaultLastSyncedAt(undefined);
+    undoStackRef.current = [];
+    setFocusSession(null);
+    setStudyOverlay('closed');
+    setStudyMinimized(false);
+    setPeekTarget(null);
+    setConfirmBlankBanner(false);
+    quotaWarnedRef.current = false;
+    storageLockedRef.current = false;
+    setStorageLoadFailed(false);
+    setSampleSeedingDisabled(true);
+    const blank = buildEmptyState(latestStateRef.current);
+    setState(blank);
+    persistNow(blank);
+    setSelectedEmailId(null);
+    setSelectedNoteId(null);
+    showToast('Started a clean blank desk. Sample data will not reload here.');
+  }, [clearAllWriteTimers, persistNow, showToast]);
+
+  const handleCloudSyncNow = useCallback(async () => {
+    const uidNow = cloudUserIdRef.current;
+    if (!uidNow) return;
+    if (cloudPushTimerRef.current !== null) {
+      window.clearTimeout(cloudPushTimerRef.current);
+      cloudPushTimerRef.current = null;
+      await pushStateToCloud(latestStateRef.current, uidNow);
+      return;
+    }
+    if (cloudPendingOnboardingRef.current) {
+      await hydrateFromCloud(uidNow, cloudEmailRef.current);
+      return;
+    }
+    try {
+      const remote = await fetchCloudWorkspace(uidNow);
+      if (remote && remote.revision > cloudRevisionRef.current) {
+        await hydrateFromCloud(uidNow, cloudEmailRef.current, { onlyIfNewer: true });
+        showToast('Pulled newer changes from the cloud.');
+      } else {
+        await pushStateToCloud(latestStateRef.current, uidNow);
+        showToast('Cloud workspace is up to date.');
+      }
+    } catch (err) {
+      setCloudSyncState('error');
+      setCloudSyncError(err instanceof Error ? err.message : 'Sync failed.');
+    }
+  }, [hydrateFromCloud, pushStateToCloud, showToast]);
+
+  const handleCloudUploadClean = useCallback(async () => {
+    const uidNow = cloudUserIdRef.current;
+    if (!uidNow) return;
+    const { next, removedCount } = stripSampleData(latestStateRef.current);
+    setSampleSeedingDisabled(true);
+    storageLockedRef.current = false;
+    setStorageLoadFailed(false);
+    cloudPendingOnboardingRef.current = false;
+    setCloudPendingOnboarding(false);
+    skipNextCloudPushRef.current = true;
+    setState(next);
+    persistNow(next);
+    await pushStateToCloud(next, uidNow);
+    showToast(
+      removedCount > 0
+        ? `Stripped ${removedCount} sample item${removedCount === 1 ? '' : 's'} and saved your real data to the cloud.`
+        : 'Saved your workspace to the cloud.'
+    );
+  }, [persistNow, pushStateToCloud, showToast]);
+
+  const handleCloudStartBlank = useCallback(async () => {
+    const uidNow = cloudUserIdRef.current;
+    if (!uidNow) return;
+    clearAllWriteTimers();
+    vaultHandleRef.current = null;
+    fileHandlesRef.current = new Map();
+    void clearVaultHandle();
+    void clearAllFileBlobs();
+    setVaultMode('browser');
+    setVaultName('');
+    setVaultNeedsPermission(false);
+    setVaultLastSyncedAt(undefined);
+    undoStackRef.current = [];
+    setFocusSession(null);
+    setStudyOverlay('closed');
+    setStudyMinimized(false);
+    setPeekTarget(null);
+    quotaWarnedRef.current = false;
+    storageLockedRef.current = false;
+    setStorageLoadFailed(false);
+    setSampleSeedingDisabled(true);
+    cloudPendingOnboardingRef.current = false;
+    setCloudPendingOnboarding(false);
+    const blank = buildEmptyState(latestStateRef.current);
+    skipNextCloudPushRef.current = true;
+    setState(blank);
+    persistNow(blank);
+    setSelectedEmailId(null);
+    setSelectedNoteId(null);
+    await pushStateToCloud(blank, uidNow);
+    showToast('Blank desk created in Almanac Cloud.');
+  }, [clearAllWriteTimers, persistNow, pushStateToCloud, showToast]);
+
+  const handleCloudSignOut = useCallback(async () => {
+    if (!supabase) return;
+    if (cloudPushTimerRef.current !== null) {
+      window.clearTimeout(cloudPushTimerRef.current);
+      cloudPushTimerRef.current = null;
+    }
+    await supabase.auth.signOut();
+    cloudUserIdRef.current = null;
+    cloudEmailRef.current = null;
+    cloudRevisionRef.current = 0;
+    cloudPendingOnboardingRef.current = false;
+    setCloudUserId(null);
+    setCloudEmail(null);
+    setCloudLastSyncedAt(null);
+    setCloudSyncError(null);
+    setCloudPendingOnboarding(false);
+    setCloudSyncState('signed_out');
+    showToast('Signed out of Almanac Cloud.');
+  }, [showToast]);
+
   return (
     <Shell
       view={view}
@@ -2889,7 +3331,144 @@ export const App: React.FC = () => {
         setSettingsInitialTab('appearance');
         setSettingsOpen(true);
       }}
+      onOpenCloudSettings={
+        isSupabaseConfigured
+          ? () => {
+              setSettingsInitialTab('cloud');
+              setSettingsOpen(true);
+            }
+          : undefined
+      }
+      cloudStatusLabel={cloudStatusLabel}
+      cloudSynced={Boolean(cloudEmail && !cloudPendingOnboarding && cloudSyncState === 'synced')}
     >
+      {/* Storage corruption recovery guard — never overwrites saved data */}
+      {storageLoadFailed && (
+        <div
+          className="alert-strip no-print"
+          role="alert"
+          style={{ background: 'var(--accent-wash)', borderBottom: '1px solid var(--accent)' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="dot-accent" />
+            <span>
+              <strong>Saved data couldn’t be read cleanly.</strong> Auto-save is paused so your previous browser data isn’t overwritten.
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={() => {
+                const raw = getCorruptBackup() ?? '{}';
+                triggerTextDownload(
+                  `almanac-corrupt-backup-${new Date().toISOString().slice(0, 10)}.json`,
+                  raw,
+                  'application/json'
+                );
+              }}
+            >
+              Export raw backup
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              onClick={() => {
+                storageLockedRef.current = false;
+                setStorageLoadFailed(false);
+                setSampleSeedingDisabled(true);
+                persistNow(latestStateRef.current);
+                showToast('Auto-save resumed on a clean desk.');
+              }}
+            >
+              Start fresh &amp; unlock save
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* High-visibility sample data banner so fake demo items are never hard to clear */}
+      {showSampleBanner && (
+        <div
+          className="alert-strip no-print"
+          role="region"
+          aria-label="Sample data controls"
+          style={{ background: 'var(--accent-wash)', borderBottom: '1px solid var(--accent)' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span className="dot-accent" />
+            <span>
+              <strong style={{ color: 'var(--accent-ink)', fontFamily: 'var(--font-mono)', fontSize: 11, letterSpacing: '0.06em', marginRight: 6 }}>
+                SAMPLE DATA
+              </strong>
+              <strong>{sampleCount}</strong> fake preview item{sampleCount === 1 ? '' : 's'} loaded —{' '}
+              {cloudEmail && cloudPendingOnboarding
+                ? 'finish cloud setup or clear them now.'
+                : 'clear them so only your real work stays.'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={handleClearSampleData}
+            >
+              Remove fake data
+            </button>
+            {!confirmBlankBanner ? (
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={() => setConfirmBlankBanner(true)}
+              >
+                Start blank
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  onClick={handleStartBlank}
+                >
+                  Confirm blank
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost"
+                  onClick={() => setConfirmBlankBanner(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+            {isSupabaseConfigured && !cloudEmail && (
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={() => {
+                  setSettingsInitialTab('cloud');
+                  setSettingsOpen(true);
+                }}
+              >
+                Sign in &amp; sync
+              </button>
+            )}
+            {cloudEmail && cloudPendingOnboarding && (
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                onClick={() => {
+                  setSettingsInitialTab('cloud');
+                  setSettingsOpen(true);
+                }}
+              >
+                Set up cloud
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Postmaster Alert Banner */}
       {showAlertStrip && (
         <div className="alert-strip no-print">
@@ -3487,9 +4066,25 @@ export const App: React.FC = () => {
         onDeleteFeed={handleDeleteFeed}
         syncingFeedIds={syncingFeedIds}
         onImportBackup={(next) => {
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          setSampleSeedingDisabled(true);
           setState(next);
+          persistNow(next);
           showToast('Backup restored.');
         }}
+        onClearSampleData={handleClearSampleData}
+        onStartBlank={handleStartBlank}
+        cloudUserEmail={cloudEmail}
+        cloudSyncState={cloudSyncState}
+        cloudLastSyncedAt={cloudLastSyncedAt}
+        cloudSyncError={cloudSyncError}
+        cloudPendingOnboarding={cloudPendingOnboarding}
+        sampleCount={sampleCount}
+        onCloudSyncNow={handleCloudSyncNow}
+        onCloudUploadClean={handleCloudUploadClean}
+        onCloudStartBlank={handleCloudStartBlank}
+        onCloudSignOut={handleCloudSignOut}
         onResetDemo={() => {
           clearAllWriteTimers();
           vaultHandleRef.current = null;
@@ -3510,10 +4105,14 @@ export const App: React.FC = () => {
             pendingSaveRef.current = null;
           }
           quotaWarnedRef.current = false;
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          setSampleSeedingDisabled(false);
           const nextSeed = buildSeedState();
           latestStateRef.current = nextSeed;
           clearState();
           setState(nextSeed);
+          persistNow(nextSeed);
           setSelectedEmailId(null);
           setSelectedNoteId(null);
           showToast('Reset to sample semester data and unlinked local folder.');

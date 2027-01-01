@@ -39,6 +39,9 @@ interface ShellProps {
   onOpenPalette: () => void;
   onOpenShortcuts: () => void;
   onOpenSettings: () => void;
+  onOpenCloudSettings?: () => void;
+  cloudStatusLabel?: string;
+  cloudSynced?: boolean;
   children: React.ReactNode;
 }
 
@@ -70,6 +73,9 @@ export const Shell: React.FC<ShellProps> = ({
   onOpenPalette,
   onOpenShortcuts,
   onOpenSettings,
+  onOpenCloudSettings,
+  cloudStatusLabel,
+  cloudSynced = false,
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -235,6 +241,35 @@ export const Shell: React.FC<ShellProps> = ({
                   Open
                 </span>
               )}
+            </button>
+          )}
+
+          {cloudStatusLabel && onOpenCloudSettings && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ width: '100%', justifyContent: 'space-between', paddingLeft: 6 }}
+              onClick={onOpenCloudSettings}
+              title="Open Cloud sync settings"
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '999px',
+                    flexShrink: 0,
+                    background: cloudSynced ? '#2f7d4c' : 'var(--accent)',
+                  }}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {cloudStatusLabel}
+                </span>
+              </span>
+              <span className="font-mono" style={{ fontSize: 9.5, color: 'var(--ink-faint)' }}>
+                Cloud
+              </span>
             </button>
           )}
 
@@ -568,6 +603,34 @@ export const Shell: React.FC<ShellProps> = ({
                 <span className="kbd" style={{ width: 18, height: 18, fontSize: 11 }}>?</span>
                 <span style={{ flex: 1, fontWeight: 500 }}>Keyboard Shortcuts</span>
               </button>
+
+              {cloudStatusLabel && onOpenCloudSettings && (
+                <button
+                  type="button"
+                  className="ledger-row"
+                  style={{ width: '100%', alignItems: 'center' }}
+                  onClick={() => {
+                    onOpenCloudSettings();
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: '999px',
+                      marginLeft: 4,
+                      marginRight: 4,
+                      background: cloudSynced ? '#2f7d4c' : 'var(--accent)',
+                    }}
+                  />
+                  <span style={{ flex: 1, fontWeight: 500 }}>{cloudStatusLabel}</span>
+                  <span className="font-mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    Cloud
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"

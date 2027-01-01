@@ -9,6 +9,7 @@
     "preview": "vite preview --host"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
     "@types/katex": "^0.16.8",
     "@types/three": "^0.188.0",
     "katex": "^0.19.1",
