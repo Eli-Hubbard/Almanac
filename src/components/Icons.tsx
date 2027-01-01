@@ -283,8 +283,11 @@ export const IconDots = ({ size = 15, className }: IconProps) => (
   </svg>
 );
 
-export const IconSidebar = ({ size = 14, className }: IconProps) => (
+export const IconSidebar = ({ size = 14, className, pinned = false }: IconProps & { pinned?: boolean }) => (
   <svg {...base(size)} className={className}>
+    {pinned && (
+      <rect x="3" y="4" width="6" height="16" fill="currentColor" stroke="none" opacity="0.22" />
+    )}
     <rect x="3" y="4" width="18" height="16" />
     <path d="M9 4v16" />
   </svg>

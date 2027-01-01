@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AgentId, CalendarEvent, ThemeMode, ViewId } from '../types';
 import { formatMin, getWeekKeys, nowMinutes, parseDateKey, todayKey, weekdayShort } from '../lib/date';
 import {
@@ -12,11 +12,14 @@ import {
   IconMore,
   IconNote,
   IconSearch,
+  IconSidebar,
   IconSliders,
   IconSun,
   IconTasks,
   IconX,
 } from './Icons';
+
+const SIDEBAR_COLLAPSED_KEY = 'almanac_sidebar_collapsed_v1';
 
 interface ShellProps {
   view: ViewId;
@@ -79,6 +82,94 @@ export const Shell: React.FC<ShellProps> = ({
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [railPeek, setRailPeek] = useState(false);
+  const closePeekTimerRef = useRef<number | null>(null);
+  const suppressHoverUntilRef = useRef(0);
+
+  const cancelClosePeek = useCallback(() => {
+    if (closePeekTimerRef.current !== null) {
+      window.clearTimeout(closePeekTimerRef.current);
+      closePeekTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleClosePeek = useCallback(() => {
+    cancelClosePeek();
+    closePeekTimerRef.current = window.setTimeout(() => {
+      closePeekTimerRef.current = null;
+      setRailPeek(false);
+    }, 220);
+  }, [cancelClosePeek]);
+
+  const openPeek = useCallback(() => {
+    if (!railCollapsed || Date.now() < suppressHoverUntilRef.current) return;
+    cancelClosePeek();
+    setRailPeek(true);
+  }, [railCollapsed, cancelClosePeek]);
+
+  const persistCollapsed = useCallback((next: boolean) => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const handleToggleCollapse = useCallback(() => {
+    cancelClosePeek();
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      persistCollapsed(next);
+      setRailPeek(false);
+      suppressHoverUntilRef.current = next ? Date.now() + 380 : 0;
+      return next;
+    });
+  }, [cancelClosePeek, persistCollapsed]);
+
+  const handlePinOpen = useCallback(() => {
+    cancelClosePeek();
+    setRailCollapsed(false);
+    setRailPeek(false);
+    suppressHoverUntilRef.current = 0;
+    persistCollapsed(false);
+  }, [cancelClosePeek, persistCollapsed]);
+
+  useEffect(() => {
+    return () => cancelClosePeek();
+  }, [cancelClosePeek]);
+
+  // Reset hover peek when entering focus mode or mobile viewport
+  useEffect(() => {
+    if (focusMode) {
+      cancelClosePeek();
+      setRailPeek(false);
+    }
+  }, [focusMode, cancelClosePeek]);
+
+  // Keyboard toggle: Cmd+\ or Ctrl+\ to collapse / pin sidebar; Escape closes hover peek
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && railCollapsed && railPeek) {
+        cancelClosePeek();
+        setRailPeek(false);
+        return;
+      }
+      if (focusMode || e.repeat) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        handleToggleCollapse();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focusMode, railCollapsed, railPeek, cancelClosePeek, handleToggleCollapse]);
 
   // Close mobile More sheet when resizing to desktop width or pressing Escape
   useEffect(() => {
@@ -108,17 +199,60 @@ export const Shell: React.FC<ShellProps> = ({
 
   const titleFor = (id: ViewId) => NAV_ITEMS.find((n) => n.id === id)?.label ?? 'Almanac';
 
+  const shellClass = `app-shell ${focusMode ? 'is-focus' : ''} ${!focusMode && railCollapsed ? 'is-rail-collapsed' : ''} ${!focusMode && railCollapsed && railPeek ? 'is-rail-peek' : ''}`;
+
   return (
-    <div className={`app-shell ${focusMode ? 'is-focus' : ''}`}>
+    <div className={shellClass}>
+      {/* Collapsed left edge hover strip — opens the full sidebar smoothly on hover */}
+      {!focusMode && railCollapsed && (
+        <div
+          className="rail-edge-strip"
+          onMouseEnter={openPeek}
+          onMouseLeave={() => {
+            if (railPeek) scheduleClosePeek();
+          }}
+        >
+          <button
+            type="button"
+            className="rail-pin-btn"
+            onClick={handlePinOpen}
+            onFocus={openPeek}
+            aria-label="Pin sidebar open"
+            aria-expanded={railPeek}
+            title="Hover edge to peek · Click to pin open (⌘\)"
+            style={{ position: 'relative' }}
+          >
+            <IconSidebar size={15} />
+            {replyNeededCount > 0 && (
+              <span
+                className="dot-accent"
+                style={{ position: 'absolute', top: 4, right: 4, width: 5.5, height: 5.5 }}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          <span className="rail-edge-grip" aria-hidden="true" />
+        </div>
+      )}
+
       {/* Desktop Left Editorial Index Rail */}
       {!focusMode && (
-      <aside className="rail" aria-label="Primary navigation">
+      <aside
+        className="rail"
+        aria-label="Primary navigation"
+        onMouseEnter={() => {
+          if (railCollapsed && railPeek) cancelClosePeek();
+        }}
+        onMouseLeave={() => {
+          if (railCollapsed && railPeek) scheduleClosePeek();
+        }}
+      >
         <div className="rail-top">
           <div className="rail-brand">
             <button
               type="button"
               onClick={() => onChangeView('desk')}
-              style={{ width: '100%' }}
+              style={{ flex: 1, minWidth: 0, textAlign: 'left' }}
               aria-label="Go to Desk"
             >
               <div className="rail-brand-title">
@@ -129,6 +263,20 @@ export const Shell: React.FC<ShellProps> = ({
               <div className="eyebrow" style={{ marginTop: 4 }}>
                 {termLabel}
               </div>
+            </button>
+            <button
+              type="button"
+              className="rail-pin-btn"
+              onClick={railCollapsed ? handlePinOpen : handleToggleCollapse}
+              aria-label={railCollapsed ? 'Pin sidebar open' : 'Collapse sidebar'}
+              aria-pressed={!railCollapsed}
+              title={
+                railCollapsed
+                  ? 'Pin sidebar open (⌘\\)'
+                  : 'Collapse sidebar — hover left edge to peek (⌘\\)'
+              }
+            >
+              <IconSidebar size={15} pinned={!railCollapsed} />
             </button>
           </div>
 
@@ -226,7 +374,10 @@ export const Shell: React.FC<ShellProps> = ({
               type="button"
               className="btn btn-sm btn-accent"
               style={{ width: '100%', justifyContent: 'space-between' }}
-              onClick={() => onOpenAgent(view === 'calendar' ? 'calendar' : view === 'notes' ? 'course' : 'inbox')}
+              onClick={() => {
+                setRailPeek(false);
+                onOpenAgent(view === 'calendar' ? 'calendar' : view === 'notes' ? 'course' : 'inbox');
+              }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <span>✦</span>
@@ -249,7 +400,10 @@ export const Shell: React.FC<ShellProps> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               style={{ width: '100%', justifyContent: 'space-between', paddingLeft: 6 }}
-              onClick={onOpenCloudSettings}
+              onClick={() => {
+                setRailPeek(false);
+                onOpenCloudSettings();
+              }}
               title="Open Cloud sync settings"
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
@@ -277,7 +431,10 @@ export const Shell: React.FC<ShellProps> = ({
             type="button"
             className="btn btn-sm"
             style={{ width: '100%', justifyContent: 'space-between' }}
-            onClick={onOpenPalette}
+            onClick={() => {
+              setRailPeek(false);
+              onOpenPalette();
+            }}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <IconSearch size={13} />
@@ -293,7 +450,10 @@ export const Shell: React.FC<ShellProps> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               style={{ flex: 1, justifyContent: 'flex-start', paddingLeft: 6 }}
-              onClick={onOpenSettings}
+              onClick={() => {
+                setRailPeek(false);
+                onOpenSettings();
+              }}
             >
               <IconSliders size={13} />
               Settings
@@ -301,7 +461,10 @@ export const Shell: React.FC<ShellProps> = ({
             <button
               type="button"
               className="btn btn-soft btn-sm"
-              onClick={onOpenShortcuts}
+              onClick={() => {
+                setRailPeek(false);
+                onOpenShortcuts();
+              }}
               title="Keyboard shortcuts (? or ⌘/)"
               aria-label="Keyboard shortcuts"
               style={{ padding: '0 9px', fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600 }}

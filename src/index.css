@@ -48,6 +48,7 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --rail-w: 256px;
+  --rail-collapsed-w: 44px;
   --topbar-h: 58px;
   --bottombar-h: 64px;
 
@@ -1020,7 +1021,50 @@ select:focus-visible {
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--paper);
-  transition: background-color 520ms var(--ease-lux);
+  transition: grid-template-columns 280ms var(--ease-lux), background-color 520ms var(--ease-lux);
+}
+
+.app-shell.is-rail-collapsed:not(.is-focus) {
+  grid-template-columns: var(--rail-collapsed-w) minmax(0, 1fr);
+}
+
+.rail-edge-strip {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  width: var(--rail-collapsed-w);
+  background: var(--paper-tint);
+  border-right: 1px solid var(--rule-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 22px;
+  z-index: 25;
+  transition: background-color 220ms var(--ease-lux);
+}
+
+.rail-edge-strip:hover {
+  background: var(--paper-deep);
+}
+
+.rail-edge-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--ink-faint);
+  opacity: 0.22;
+  transition: opacity 200ms var(--ease-lux), height 220ms var(--ease-lux), background-color 200ms var(--ease-lux);
+}
+
+.rail-edge-strip:hover .rail-edge-grip {
+  opacity: 0.55;
+  height: 52px;
+  background: var(--accent);
 }
 
 .rail {
@@ -1037,8 +1081,57 @@ select:focus-visible {
   transition: background-color 520ms var(--ease-lux);
 }
 
+.app-shell.is-rail-collapsed .rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--rail-w);
+  z-index: 45;
+  border-right: 1px solid var(--rule-soft);
+  box-shadow: var(--shadow-float);
+  transform: translateX(calc(-100% - 16px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 300ms var(--ease-lux), opacity 220ms var(--ease-lux), background-color 520ms var(--ease-lux);
+}
+
+.app-shell.is-rail-collapsed.is-rail-peek .rail {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .rail-brand {
-  padding: 22px 20px 18px;
+  padding: 22px 14px 18px 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rail-pin-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--ink-faint);
+  transition: background-color 160ms var(--ease-lux), color 160ms var(--ease-lux), transform 140ms var(--ease-lux);
+}
+
+.rail-pin-btn:hover {
+  background: rgba(24, 22, 20, 0.06);
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .rail-pin-btn:hover {
+  background: rgba(240, 237, 230, 0.08);
+}
+
+.rail-pin-btn:active {
+  transform: scale(0.94);
 }
 
 .rail-brand-title {
@@ -2130,14 +2223,17 @@ select:focus-visible {
 @media (max-width: 860px) {
   :root {
     --rail-w: 0px;
+    --rail-collapsed-w: 0px;
   }
 
-  .app-shell {
+  .app-shell,
+  .app-shell.is-rail-collapsed:not(.is-focus) {
     display: block;
     min-height: 100vh;
   }
 
-  .rail {
+  .rail,
+  .rail-edge-strip {
     display: none;
   }
 
@@ -2368,6 +2464,7 @@ select:focus-visible {
 
 @media print {
   .rail,
+  .rail-edge-strip,
   .mobile-header,
   .mobile-bottom,
   .no-print {

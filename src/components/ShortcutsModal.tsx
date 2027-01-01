@@ -47,6 +47,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, showAssist
       title: 'Global actions',
       items: [
         { keys: ['⌘', 'K'], label: 'Quick capture & search' },
+        { keys: ['⌘', '\\'], label: 'Collapse / pin sidebar' },
         { keys: ['?'], label: 'Open keyboard shortcuts (or ⌘/)' },
         { keys: ['⌘', 'Z'], label: 'Undo last action' },
         { keys: ['P'], label: 'Plan my day (daily ritual)' },
