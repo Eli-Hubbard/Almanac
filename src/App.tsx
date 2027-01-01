@@ -19,15 +19,18 @@ import {
   VaultMode,
   ViewId,
 } from './types';
-import { buildSeedState } from './data/seedData';
+import { buildEmptyState, buildSeedState, isSampleEmail, stripSampleData } from './data/seedData';
 import {
   clearAllFileBlobs,
   clearState,
   deleteFileBlob,
+  getCorruptBackup,
   getFileBlob,
-  loadState,
+  isSampleSeedingDisabled,
+  loadStateDetailed,
   putFileBlob,
   saveState,
+  setSampleSeedingDisabled,
 } from './lib/storage';
 import {
   clearVaultHandle,
@@ -132,9 +135,22 @@ function sweepMidnightDoneTasks(tasks: TaskItem[], todayStr: string): TaskItem[]
 }
 
 export const App: React.FC = () => {
+  const initialLoadRef = useRef<{ failed: boolean } | null>(null);
   const [state, setState] = useState<AlmanacState>(() => {
-    const saved = loadState();
-    if (!saved) return buildSeedState();
+    const { state: saved, loadFailed } = loadStateDetailed();
+    initialLoadRef.current = { failed: loadFailed };
+    if (loadFailed) {
+      return buildEmptyState();
+    }
+    if (!saved) {
+      const returningFromGoogle =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('google') === 'connected';
+      if (isSampleSeedingDisabled() || returningFromGoogle) {
+        return buildEmptyState();
+      }
+      return buildSeedState();
+    }
     // Resurface any already-expired snoozed emails on load
     const nowMs = Date.now();
     const emails = saved.emails.map((e) => {
@@ -338,7 +354,35 @@ export const App: React.FC = () => {
     setState((s) => ({ ...s, agentSettings: { ...s.agentSettings, theme: next } }));
   };
 
+  const storageLockedRef = useRef<boolean>(false);
+  const [storageLoadFailed, setStorageLoadFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialLoadRef.current?.failed) {
+      storageLockedRef.current = true;
+      setStorageLoadFailed(true);
+    }
+  }, []);
+
+  const persistNow = useCallback((nextState: AlmanacState) => {
+    if (storageLockedRef.current) return;
+    if (pendingSaveRef.current !== null) {
+      window.clearTimeout(pendingSaveRef.current);
+      pendingSaveRef.current = null;
+    }
+    latestStateRef.current = nextState;
+    saveState(nextState, () => {
+      if (!quotaWarnedRef.current && !unmountedRef.current) {
+        quotaWarnedRef.current = true;
+        setToast({
+          text: 'Browser storage is full — export a backup or connect a local folder to avoid losing edits.',
+        });
+      }
+    });
+  }, []);
+
   const flushPendingSave = useCallback(() => {
+    if (storageLockedRef.current) return;
     if (pendingSaveRef.current === null) return;
     window.clearTimeout(pendingSaveRef.current);
     pendingSaveRef.current = null;
@@ -355,11 +399,13 @@ export const App: React.FC = () => {
   // Debounced localStorage persistence (450ms) to avoid synchronous JSON.stringify on every keystroke/tick
   useEffect(() => {
     latestStateRef.current = state;
+    if (storageLockedRef.current) return;
     if (pendingSaveRef.current !== null) {
       window.clearTimeout(pendingSaveRef.current);
     }
     pendingSaveRef.current = window.setTimeout(() => {
       pendingSaveRef.current = null;
+      if (storageLockedRef.current) return;
       saveState(latestStateRef.current, () => {
         if (!quotaWarnedRef.current && !unmountedRef.current) {
           quotaWarnedRef.current = true;
@@ -1019,13 +1065,14 @@ export const App: React.FC = () => {
       let addedCount = 0;
       let replyAddedCount = 0;
       setState((s) => {
+        const cleanedBase = s.emails.filter((e) => !isSampleEmail(e.id) || (e.sentReplies?.length ?? 0) > 0);
         const existingKeys = new Set(
-          s.emails
+          cleanedBase
             .filter((e) => e.gmailMessageId)
             .map((e) => `${(e.accountEmail ?? '').toLowerCase()}::${e.gmailMessageId}`)
         );
         const existingBare = new Set(
-          s.emails.filter((e) => e.gmailMessageId && !e.accountEmail).map((e) => e.gmailMessageId!)
+          cleanedBase.filter((e) => e.gmailMessageId && !e.accountEmail).map((e) => e.gmailMessageId!)
         );
         const newItems: EmailMessage[] = [];
         for (const raw of incoming) {
@@ -1056,8 +1103,10 @@ export const App: React.FC = () => {
           if (analyzed.needsReply) replyAddedCount += 1;
         }
         addedCount = newItems.length;
-        if (newItems.length === 0) return s;
-        return { ...s, emails: [...newItems, ...s.emails] };
+        const removedSampleCount = s.emails.length - cleanedBase.length;
+        if (newItems.length === 0 && removedSampleCount === 0) return s;
+        setSampleSeedingDisabled(true);
+        return { ...s, emails: [...newItems, ...cleanedBase] };
       });
       if (!silent) {
         if (addedCount > 0) {
@@ -2847,6 +2896,51 @@ export const App: React.FC = () => {
         setSettingsOpen(true);
       }}
     >
+      {/* Storage corruption recovery guard — never overwrites saved data */}
+      {storageLoadFailed && (
+        <div
+          className="alert-strip no-print"
+          role="alert"
+          style={{ background: 'var(--accent-wash)', borderBottom: '1px solid var(--accent)' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="dot-accent" />
+            <span>
+              <strong>Saved data couldn’t be read cleanly.</strong> Auto-save is paused so your previous browser data isn’t overwritten.
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={() => {
+                const raw = getCorruptBackup() ?? '{}';
+                triggerTextDownload(
+                  `almanac-corrupt-backup-${new Date().toISOString().slice(0, 10)}.json`,
+                  raw,
+                  'application/json'
+                );
+              }}
+            >
+              Export raw backup
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              onClick={() => {
+                storageLockedRef.current = false;
+                setStorageLoadFailed(false);
+                setSampleSeedingDisabled(true);
+                persistNow(latestStateRef.current);
+                showToast('Auto-save resumed on a clean desk.');
+              }}
+            >
+              Start fresh &amp; unlock save
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Postmaster Alert Banner */}
       {showAlertStrip && (
         <div className="alert-strip no-print">
@@ -3441,8 +3535,53 @@ export const App: React.FC = () => {
         onDeleteFeed={handleDeleteFeed}
         syncingFeedIds={syncingFeedIds}
         onImportBackup={(next) => {
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          setSampleSeedingDisabled(true);
           setState(next);
+          persistNow(next);
           showToast('Backup restored.');
+        }}
+        onClearSampleData={() => {
+          const { next, removedCount } = stripSampleData(latestStateRef.current);
+          setSampleSeedingDisabled(true);
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          setState(next);
+          persistNow(next);
+          setSelectedEmailId(null);
+          setSelectedNoteId(null);
+          showToast(
+            removedCount > 0
+              ? `Removed ${removedCount} sample item${removedCount === 1 ? '' : 's'} — your real data is untouched.`
+              : 'No sample data left to remove.'
+          );
+        }}
+        onStartBlank={() => {
+          clearAllWriteTimers();
+          vaultHandleRef.current = null;
+          fileHandlesRef.current = new Map();
+          void clearVaultHandle();
+          void clearAllFileBlobs();
+          setVaultMode('browser');
+          setVaultName('');
+          setVaultNeedsPermission(false);
+          setVaultLastSyncedAt(undefined);
+          undoStackRef.current = [];
+          setFocusSession(null);
+          setStudyOverlay('closed');
+          setStudyMinimized(false);
+          setPeekTarget(null);
+          quotaWarnedRef.current = false;
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          setSampleSeedingDisabled(true);
+          const blank = buildEmptyState(latestStateRef.current);
+          setState(blank);
+          persistNow(blank);
+          setSelectedEmailId(null);
+          setSelectedNoteId(null);
+          showToast('Started a clean blank desk. Sample data will not reload here.');
         }}
         onResetDemo={() => {
           clearAllWriteTimers();
@@ -3464,10 +3603,14 @@ export const App: React.FC = () => {
             pendingSaveRef.current = null;
           }
           quotaWarnedRef.current = false;
+          storageLockedRef.current = false;
+          setStorageLoadFailed(false);
+          setSampleSeedingDisabled(false);
           const nextSeed = buildSeedState();
           latestStateRef.current = nextSeed;
           clearState();
           setState(nextSeed);
+          persistNow(nextSeed);
           setSelectedEmailId(null);
           setSelectedNoteId(null);
           showToast('Reset to sample semester data and unlinked local folder.');
